@@ -474,7 +474,13 @@ getent hosts example.com
 ```
 
 - [ ] `vpn status` warns `DNS is blocked by a leftover DNS guard. Fix: vpn cleanup`.
-- [ ] The lookup fails in about a second or less (rejected, not leaked).
+- [ ] The lookup fails without an answer (blocked, not leaked). How fast
+      depends on the profile: with `persist-tun` (Proton's profiles have it)
+      the dead tun0 stays up with the VPN's routes, so the lookup to the
+      VPN's DNS goes into it and times out after about 20 s. Without
+      `persist-tun`, tun0 goes away with OpenVPN, and the guard rejects the
+      lookup in about a second. Until `vpn cleanup`, other traffic goes into
+      the dead tunnel too, and a browser may need a reload afterwards.
 - [ ] After `vpn cleanup`: the guard status is `off`, `resolvconf -l
       tun0.protonvpn` prints nothing, `vpn status` shows no DNS warning,
       and the lookup works.
