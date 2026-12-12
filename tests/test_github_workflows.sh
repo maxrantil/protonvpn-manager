@@ -146,6 +146,15 @@ else
     warn "ShellCheck not installed, skipping"
 fi
 
+# The action's default version is "stable", which moves; a new release can fail
+# every pull request without any code change, so the version must be pinned.
+SHELLCHECK_STEP=$(grep -A4 'ludeeus/action-shellcheck' "$PROJECT_ROOT/.github/workflows/shell-quality.yml")
+if grep -Eq '^[[:space:]]+version:[[:space:]]+v[0-9]+\.[0-9]+\.[0-9]+[[:space:]]*$' <<< "$SHELLCHECK_STEP"; then
+    pass "ShellCheck action pins an exact ShellCheck version"
+else
+    fail "ShellCheck action does not pin an exact ShellCheck version (version: vX.Y.Z)"
+fi
+
 echo ""
 
 # Test 5: Test Suite Execution
