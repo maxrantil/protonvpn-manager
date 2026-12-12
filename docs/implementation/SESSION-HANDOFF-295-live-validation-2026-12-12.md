@@ -33,7 +33,7 @@
 
 **Tests**: ✅ No code changed this session (76/76 unit, SESSION-HANDOFF-295-fr5-r3-2026-11-23.md)
 **Branch**: ✅ Clean after this handoff commit
-**CI/CD**: ❌ The ShellCheck job on #296 fails until PR #305 is merged and #296 is rebased on master. All other checks were green.
+**CI/CD**: ✅ PR #305 (ShellCheck pin) merged as `1c01976`; #296 rebased on master and every check green on `04aff16`. #296 marked ready on 2026-12-12.
 **Machine**: VPN disconnected at the end of step 7, with guards and kill switch off. Doctor Hubert reconnects with `vpn connect se`.
 
 ### Agent Validation Status
@@ -44,20 +44,19 @@
 
 ## 🚀 Next Session Priorities
 
-1. **Doctor Hubert merges PR #305** (ShellCheck pin).
-2. Rebase #296 on master, push, and confirm CI is green.
-3. `gh pr ready 296`: the body already has `Fixes #295`.
-4. By hand (Doctor Hubert): add the guard-removal lines to `~/vpn-recover.sh` (TROUBLESHOOTING Scenario 4).
-5. After #296 merges: #294 (resume from suspend), then the #297 PRD, then #298-#302, #304 and #306.
+1. **Doctor Hubert reviews and merges PR #296** (squash). The body says `Fixes #295`, with the live results.
+2. After the merge, check that #295 closed.
+3. By hand (Doctor Hubert): add the guard-removal lines to `~/vpn-recover.sh` (TROUBLESHOOTING Scenario 4).
+4. Next: #294 (resume from suspend), then the #297 PRD, then #298-#302, #304 and #306.
 
 ## 📝 Startup Prompt for Next Session
 
-Read CLAUDE.md to understand our workflow, then finish #295: the live check (MACHINE-VALIDATION §10) passed on 2026-12-12, and all that's left is CI and the ready flip.
-**Immediate priority**: once PR #305 (ShellCheck pin) is merged, rebase draft PR #296 on master, confirm CI is green, and mark it ready (about 30 min).
-**Context**: the branch is installed and validated live. Step 6 found that persist-tun makes crash lookups time out instead of being rejected: docs corrected, follow-up #306.
-**Reference docs**: docs/implementation/SESSION-HANDOFF-295-live-validation-2026-12-12.md, docs/MACHINE-VALIDATION.md §10
-**Ready state**: `feat/issue-295-dns-leak` is clean and pushed. The ShellCheck job fails until #305 merges.
-**Expected scope**: PR #296 ready for review. Then #294 (suspend/resume) if time allows.
+Read CLAUDE.md to understand our workflow, then start #294 (after a resume from suspend the VPN never comes back and normal internet doesn't return either).
+**Immediate priority**: confirm PR #296 (#295 DNS leak) is merged and #295 closed, then reproduce and plan #294 (½-1 day).
+**Context**: #295 passed its live check on 2026-12-12 and #296 is ready. The memory notes say resume tears down tun0, and the kill switch stays off by decision (2026-11-15).
+**Reference docs**: docs/implementation/SESSION-HANDOFF-295-live-validation-2026-12-12.md, issue #294, docs/MACHINE-VALIDATION.md
+**Ready state**: branch `feat/issue-295-dns-leak` installed on the machine. Start #294 from a fresh master once #296 is merged.
+**Expected scope**: a root-cause analysis for #294 and a failing test. Ask Doctor Hubert before any live suspend test.
 
 ## 📚 Key Reference Documents
 
