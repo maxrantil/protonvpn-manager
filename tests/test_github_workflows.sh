@@ -148,7 +148,10 @@ fi
 
 # The action's default version is "stable", which moves; a new release can fail
 # every pull request without any code change, so the version must be pinned.
-SHELLCHECK_STEP=$(grep -A4 'ludeeus/action-shellcheck' "$PROJECT_ROOT/.github/workflows/shell-quality.yml")
+# Read only the ShellCheck step: from its "uses:" line up to the next step or job.
+SHELLCHECK_STEP=$(awk '/ludeeus\/action-shellcheck/ { in_step = 1; next }
+    in_step && /^[[:space:]]*-[[:space:]]|^[^[:space:]]|^  [^[:space:]]/ { exit }
+    in_step { print }' "$PROJECT_ROOT/.github/workflows/shell-quality.yml")
 if grep -Eq '^[[:space:]]+version:[[:space:]]+v[0-9]+\.[0-9]+\.[0-9]+[[:space:]]*$' <<< "$SHELLCHECK_STEP"; then
     pass "ShellCheck action pins an exact ShellCheck version"
 else
