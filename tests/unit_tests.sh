@@ -228,6 +228,7 @@ run_unit_tests() {
         unit/test_dns_mismatch.sh
         unit/test_dns_repair_hook.sh
         unit/test_hook_helpers.sh
+        unit/test_server_route_restore.sh
         unit/test_install_nm_dns.sh
         unit/test_process_detection.sh
         unit/test_profile_resolution.sh
