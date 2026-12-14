@@ -358,6 +358,18 @@ vpn_dns_state() {
     fi
 
     if [[ $running != yes ]]; then
+        # OpenVPN died without cleaning up (kill -9, a crash). With
+        # persist-tun its tunnel, and often its 0/1 + 128/1 routes, stay:
+        # then all traffic goes into the dead tunnel, not only DNS (#306)
+        local tunnel=${VPN_TUNNEL_INTERFACE:-tun0}
+        if ip -o link show dev "$tunnel" > /dev/null 2>&1; then
+            if [[ -n $(ip -4 -o route show 0.0.0.0/1 dev "$tunnel" 2> /dev/null) ]]; then
+                VPN_DNS_WARNINGS+=("A crashed VPN tunnel ($tunnel) still takes all traffic: nothing gets through, DNS included. Fix: vpn cleanup")
+            else
+                VPN_DNS_WARNINGS+=("A tunnel ($tunnel) is left from a crashed connection. Fix: vpn cleanup")
+            fi
+            return 0
+        fi
         if [[ $VPN_DNS_GUARD == on* ]]; then
             VPN_DNS_WARNINGS+=("DNS is blocked by a leftover DNS guard. Fix: vpn cleanup")
         fi

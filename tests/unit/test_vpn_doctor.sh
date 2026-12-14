@@ -67,10 +67,29 @@ fi
 EOF
 	chmod 755 "$WORK/bin/pgrep"
 	local cmd
-	for cmd in openvpn curl ip; do
+	for cmd in openvpn curl; do
 		printf '#!/bin/bash\necho "%s 2.6.0 stub"\n' "$cmd" > "$WORK/bin/$cmd"
 		chmod 755 "$WORK/bin/$cmd"
 	done
+	# ip: a version for the dependency check; no tun0 and no VPN routes
+	# (FAKE_TUN0=1: a leftover tun0 with the VPN's 0/1 route), never the
+	# machine's own interfaces
+	cat > "$WORK/bin/ip" << 'EOF'
+#!/bin/bash
+case " $* " in
+	*" link show "*)
+		[[ -n ${FAKE_TUN0:-} && " $* " == *tun0* ]] || exit 1
+		echo "28: tun0: <POINTOPOINT,NOARP> mtu 1500"
+		;;
+	*" route show 0.0.0.0/1 "* | *" route show 128.0.0.0/1 "*)
+		[[ -n ${FAKE_TUN0:-} ]] && echo "${*: -3:1} via 10.96.0.1"
+		;;
+	*" route "* | *" addr "* | *" -o "*) ;;
+	*) echo "ip 2.6.0 stub" ;;
+esac
+exit 0
+EOF
+	chmod 755 "$WORK/bin/ip"
 	# sudo: never the real one. `sudo -n ip(6)tables -S OUTPUT` (the DNS
 	# guard's status) prints an OUTPUT chain, with the guard when
 	# FAKE_DNS_GUARD=on; without FAKE_DNS_GUARD there are no credentials.
@@ -93,7 +112,7 @@ run_doctor() {
 	OUT=$(env -u VPN_CONFIG_DIR -u LOCATIONS_DIR HOME="$WORK/home" \
 		XDG_STATE_HOME="$WORK/home/.local/state" PATH="$WORK/bin:$PATH" \
 		FAKE_OPENVPN_PIDS="$pids" FAKE_PGREP_BROKEN="${FAKE_PGREP_BROKEN:-}" \
-		FAKE_DNS_GUARD="${FAKE_DNS_GUARD:-}" NO_COLOR=1 \
+		FAKE_DNS_GUARD="${FAKE_DNS_GUARD:-}" FAKE_TUN0="${FAKE_TUN0:-}" NO_COLOR=1 \
 		bash "$DOCTOR" --no-network "$@" 2>&1 < /dev/null)
 	RC=$?
 }
@@ -207,6 +226,13 @@ if [[ $OUT == *"leftover DNS guard. Fix: vpn cleanup"* ]]; then
 	test_pass "disconnected with the guard on: leftover guard warning"
 else
 	test_fail "disconnected with the guard on: leftover guard warning" "$(grep -A3 'DNS' <<< "$OUT")"
+fi
+FAKE_TUN0=1 FAKE_DNS_GUARD=on run_doctor ""
+expect_rc "crashed tunnel" 2
+if [[ $OUT == *"A crashed VPN tunnel (tun0) still takes all traffic"*"Fix: vpn cleanup"* ]]; then
+	test_pass "OpenVPN gone, tun0 and its routes left: the crashed tunnel is named (#306)"
+else
+	test_fail "OpenVPN gone, tun0 and its routes left: the crashed tunnel is named (#306)" "$(grep -A3 'DNS' <<< "$OUT")"
 fi
 FAKE_DNS_GUARD=off run_doctor "4242"
 expect_rc "connected, guard off" 2
