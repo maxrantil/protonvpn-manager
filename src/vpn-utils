@@ -412,6 +412,89 @@ vpn_is_healthy() {
     [[ -n $(ip -o link show dev "$VPN_TUNNEL_INTERFACE" up 2> /dev/null) ]]
 }
 
+# --- Helpers shared by the root hooks and the kill switch (#307) ---
+
+# True if $1 is a dotted-quad IPv4 address (octets read as base 10, 0-255)
+is_ipv4() {
+    local IFS=. octet
+    [[ $1 =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
+    for octet in $1; do
+        ((10#$octet <= 255)) || return 1
+    done
+}
+
+# True if $1 exists, is not a symlink, is owned by root and its mode has
+# none of the permission bits in the octal mask $2 (022: nobody but root
+# may write it; 077: nobody but root may use it at all)
+path_private() {
+    local path=$1 mask=$2 uid="" mode=""
+    [[ $mask =~ ^[0-7]{3,4}$ ]] || return 1
+    [[ -e $path && ! -L $path ]] || return 1
+    read -r uid mode < <(stat -c '%u %a' -- "$path" 2> /dev/null) || return 1
+    [[ $uid == 0 && $mode =~ ^[0-7]{3,4}$ ]] || return 1
+    ((((8#$mode) & (8#$mask)) == 0))
+}
+
+# True if $1 exists, is not a symlink, is owned by root and is not writable
+# by group or others: then only root can have chosen what it holds
+is_root_private() {
+    path_private "$1" 022
+}
+
+# Create the runtime directory $1 if needed (mode 700) and check that it is
+# ours and private: a directory, not a symlink, owned by the current user,
+# not writable by group or others. Nobody else may then plant a lock, times
+# or log file in it.
+run_dir_private() {
+    local dir=$1 mode=""
+    (umask 077 && mkdir -p -- "$dir") 2> /dev/null || return 1
+    [[ -d $dir && ! -L $dir && -O $dir ]] || return 1
+    mode=$(stat -c %a -- "$dir" 2> /dev/null) || return 1
+    [[ $mode =~ ^[0-7]{3,4}$ ]] || return 1
+    ((((8#$mode) & 8#022) == 0))
+}
+
+# Print the valid entries of the times file $1, oldest first: plain epoch
+# seconds not in the future (a clock moved back drops them). A missing or
+# symlinked file has none. Args: $1 = file, $2 = now
+rate_times() {
+    local line
+    [[ -f $1 && ! -L $1 ]] || return 0
+    while IFS= read -r line || [[ -n $line ]]; do
+        [[ $line =~ ^[1-9][0-9]{0,11}$ ]] || continue
+        ((line <= $2)) || continue
+        printf '%s\n' "$line"
+    done < "$1"
+}
+
+# True if the times file $1 already holds $2 (max) entries within the last
+# $3 (window) seconds. Read-only: a run that is limited leaves no trace.
+rate_exceeded() {
+    local file=$1 max=$2 window=$3 now t recent=0
+    [[ $max =~ ^[1-9][0-9]{0,3}$ && $window =~ ^[1-9][0-9]{0,5}$ ]] || return 1
+    now=$(date +%s)
+    while IFS= read -r t; do
+        ((now - t < window)) && recent=$((recent + 1))
+    done < <(rate_times "$file" "$now")
+    ((recent >= max))
+}
+
+# Record a run now in the times file $1, keeping only its last $2 (max)
+# valid entries ($3, the window, is checked for symmetry with
+# rate_exceeded). The file is replaced, never written through a symlink,
+# and is mode 600.
+rate_record() {
+    local file=$1 max=$2 window=$3 now
+    local -a kept=()
+    [[ $max =~ ^[1-9][0-9]{0,3}$ && $window =~ ^[1-9][0-9]{0,5}$ ]] || return 1
+    now=$(date +%s)
+    mapfile -t kept < <(rate_times "$file" "$now")
+    kept+=("$now")
+    [[ ${#kept[@]} -le $max ]] || kept=("${kept[@]: -max}")
+    rm -f -- "$file"
+    (umask 077 && printf '%s\n' "${kept[@]}" > "$file") 2> /dev/null || return 1
+}
+
 # Export functions for use in other scripts
 export -f notify_event
 export -f log_message
@@ -431,3 +514,10 @@ export -f same_nameservers
 export -f vpn_dns_mismatch
 export -f vpn_dns_state
 export -f vpn_is_healthy
+export -f is_ipv4
+export -f path_private
+export -f is_root_private
+export -f run_dir_private
+export -f rate_times
+export -f rate_exceeded
+export -f rate_record

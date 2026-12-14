@@ -114,10 +114,12 @@ reset_state() {
 # shell (e.g. holding the lock). Prints "rc=<status>".
 run_repair() {
     env -i PATH="$SANDBOX_PATH" STATE="$STATE" FAKE_FW_DIR="$FW" WORK="$WORK" HOOK="$HOOK" \
-        RESOLV_OVERRIDE="${RESOLV_OVERRIDE:-}" RUN_DIR_OVERRIDE="${RUN_DIR_OVERRIDE:-}" \
+        UTILS="$PROJECT_ROOT/src/vpn-utils" RESOLV_OVERRIDE="${RESOLV_OVERRIDE:-}" RUN_DIR_OVERRIDE="${RUN_DIR_OVERRIDE:-}" \
         PRE="${1:-:}" "$BASH" -c '
         set -euo pipefail
         # shellcheck disable=SC1090
+        # The hook sources vpn-utils (shared helpers) before its own functions
+        source "$UTILS"
         source <(sed -n "/^[a-z_]*() {\$/,/^}\$/p" "$HOOK")
         # The hook'"'"'s own rate-limit policy
         source <(grep -E "^RATE_(MAX|WINDOW)=[0-9]+\$" "$HOOK")
