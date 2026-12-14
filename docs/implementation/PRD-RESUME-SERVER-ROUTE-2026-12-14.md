@@ -3,7 +3,7 @@
 **Document Version**: 0.2 (draft, revised after agent review)
 **Date**: 2026-12-14
 **Author**: Doctor Hubert (with Claude Code assistance)
-**Status**: Draft, awaiting agent review and Doctor Hubert's approval
+**Status**: Approved 2026-12-14 by Doctor Hubert (v0.2)
 **Related Issue**: #294 (related: #306, #295)
 
 ---
@@ -250,5 +250,5 @@ general-purpose-agent: 3.5/5 on v0.1, all 12 findings applied in v0.2.
 
 ## 8. Approval
 
-- [ ] Doctor Hubert approves the PRD (FR1-FR6, the scope, option 1)
+- [x] Doctor Hubert approves the PRD (2026-12-14) (FR1-FR7, the scope, option 1)
 - [ ] Then the PDR, with the core agents (R1-R5 resolved)
