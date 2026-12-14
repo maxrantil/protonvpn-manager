@@ -2,7 +2,7 @@
 
 **Date**: 2026-12-14 (previous: SESSION-HANDOFF-203-accessibility-wording-2026-12-14.md)
 **Issue**: #308
-**PR**: opened this session
+**PR**: #320
 **Branch**: `feat/issue-308-reconnect-health`
 
 ## ✅ Completed Work
@@ -21,8 +21,8 @@
   - Older `vpn-utils` falls back to today's rule.
 - **Tests**:
   - `test_server_route_restore` 81: the probe, the grace boundaries through an explicit `now`, the record rules.
-  - `test_server_route_hook` 104: the record is written on rc 10 only and not re-armed.
-  - `test_auto_reconnect` 101: the decision, the flow order through a trace, a real held lock bounding the wait, a FIFO lock, the config values, `connectivity-change`.
+  - `test_server_route_hook` 105: the record is written on rc 10 only and not re-armed.
+  - `test_auto_reconnect` 102: the decision, the flow order through a trace, a real held lock bounding the wait, a FIFO lock, the config values, `connectivity-change`.
   - The chain test 18: `41`'s restore, then `50`'s grace.
   - The lab 8/8.
 - **Docs**: README, MACHINE-VALIDATION §9 (a live check with auto-reconnect on), CHANGELOG, the PRD note, the PDR §6 deviations.
@@ -39,7 +39,9 @@
 ### Agent Validation Status
 
 - PDR: architecture-designer 3.5, security-validator 3.5, test-automation-qa 3.5. All blockers fixed (PDR §8).
-- Code-quality review at the PR.
+- code-quality-analyzer (PR): 3.5/5.
+  - The BLOCKER is fixed: a failed restore logged a false error through a `;;&` fallthrough in `41`, and a test now covers it.
+  - Applied: a shared `openvpn_pid_read` (with the skew fallback tested), comments on the timeout budget and on the wait's return, and consistent arithmetic.
 
 ## 🚀 Next Session Priorities
 
