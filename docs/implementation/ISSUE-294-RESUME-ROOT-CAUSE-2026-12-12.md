@@ -3,7 +3,7 @@
 **Date**: 2026-12-12
 **Issue**: #294
 **Branch**: `feat/issue-294-resume-recovery`
-**Status**: cause confirmed in a lab. A live suspend check is still pending and needs Doctor Hubert's go-ahead.
+**Status**: cause confirmed in a lab and on the machine (2026-12-12). The fix has been tested in the lab only.
 
 ## Summary
 
@@ -59,6 +59,37 @@ only on the first connect, so if anything removes it, nothing puts it back.
   routed back into tun0, which is exactly what a missing host route causes.
 - 2026-12-12 connect log: OpenVPN adds `149.50.216.193/32 via 172.20.10.1` once,
   at "Initialization Sequence Completed".
+
+### Live check (2026-12-12 to 2026-12-14)
+
+A root probe logged the routing state every 5 s across a real suspend. Kernel
+times are seconds since boot; boot was at 2026-12-12 11:17:55.
+
+| Time | Event |
+| --- | --- |
+| 13:48:52 (9057.20) | elogind: "The system will suspend now!" |
+| 13:48:52 (9057.21) | `Dead loop on virtual device tun0`, ten times |
+| 13:48:52 (9057.27) | `wlan0: deauthenticating ... by local choice (DEAUTH_LEAVING)` |
+| (9262.80) | `tun0: deleting peer ... reason 2`, during resume |
+| 13:52:20 (9265.22) | System returned from suspend |
+| 13:52:25 | Probe: `openvpn=alive tun0=DOWN route_get=[149.50.216.193 via 10.96.0.1 dev tun0] hostroute=[] default=[] https=000` |
+| 13:52:45 (9290.37) | Suspended again, 25 s after resume, before wifi was back |
+| 2026-12-14 10:11 | Resumed. The probe's 1 h deadline had passed, so it exited without acting. Doctor Hubert reconnected by hand |
+
+What this confirms and corrects:
+
+- **Confirmed**: after resume OpenVPN is still running, its host route to the
+  server is gone, the server routes into tun0, and nothing gets out.
+- **Correction**: the route goes **when the machine goes to sleep**, not on
+  resume. NetworkManager takes wifi down as part of going to sleep, which
+  removes the wlan0 routes, and the "Dead loop" starts at that moment. So a
+  wifi `up` event always follows a resume, which is the point where a hook can
+  re-add the route.
+- **Not exercised live**: the fix. Wifi hadn't come back during the 25 s before
+  the second suspend (no default route), and on the next resume the probe had
+  already timed out. That is a flaw in the probe: its deadline is wall-clock
+  time, and wall-clock time keeps running while the machine sleeps. The lab
+  result stands for the fix itself.
 
 ## Why the existing recovery paths don't help
 
