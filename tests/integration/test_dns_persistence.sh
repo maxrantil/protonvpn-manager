@@ -125,7 +125,7 @@ cat > "$FAKES/sudo" << 'EOF'
 #!/bin/bash
 [[ $1 == -n ]] && shift
 case "$1" in
-    true | iptables | ip6tables | iptables-restore | ip6tables-restore | resolvconf | ip) exec "$@" ;;
+    true | iptables | ip6tables | iptables-restore | ip6tables-restore | resolvconf | ip | tailscale) exec "$@" ;;
     install | rm)
         # Only paths inside the test directory, never through ..
         for a in "${@:2}"; do
@@ -137,6 +137,21 @@ esac
 echo "sudo:$*" >> "$CALLS"
 exit 1
 EOF
+# tailscale: tailscaled runs only while $WORK_DIR/ts_corpdns exists (it holds
+# CorpDNS, true|false). "set" calls go to the fake firewall's call log, so
+# their order against the firewall changes can be checked.
+cat > "$FAKES/tailscale" << 'EOF'
+#!/bin/bash
+state=$WORK_DIR/ts_corpdns
+[[ -f $state ]] || { echo "failed to connect to local tailscaled" >&2; exit 1; }
+case "$1 $2" in
+    "debug prefs") printf '{\n\t"CorpDNS": %s\n}\n' "$(cat "$state")" ;;
+    "set --accept-dns=false") echo "tailscale $*" >> "$FAKE_FW_DIR/calls"; echo false > "$state" ;;
+    "set --accept-dns=true") echo "tailscale $*" >> "$FAKE_FW_DIR/calls"; echo true > "$state" ;;
+esac
+exit 0
+EOF
+chmod +x "$FAKES/tailscale"
 cat > "$FAKES/ip" << 'EOF'
 #!/bin/bash
 args=" $* "
@@ -222,7 +237,7 @@ reset_state() {
     : > "$CALLS"
     : > "$PROCS"
     : > "$WORK_DIR/home/.config/vpn/config"
-    rm -f "$PID_FILE"
+    rm -f "$PID_FILE" "$WORK_DIR/ts_corpdns"
     printf 'nameserver %s\n' "$LAN_NS" > "$NM_RESOLV"
     printf '%s\n' "$SIG" > "$RESOLV"
 }
@@ -289,12 +304,12 @@ kill_9_state() {
 # ---------------------------------------------------------------------------
 test_sandbox() {
     local tool found bad=""
-    for tool in iptables ip6tables iptables-restore ip6tables-restore sudo resolvconf ip pgrep ps kill pkill; do
+    for tool in iptables ip6tables iptables-restore ip6tables-restore sudo resolvconf ip pgrep ps kill pkill tailscale; do
         # type -P: the program, not a shell builtin (kill)
         found=$(env PATH="$SANDBOX_PATH" bash -c "type -P $tool")
         [[ $found == "$FAKES/$tool" ]] || bad+=" $tool=$found"
     done
-    for tool in nmcli nft tailscale openvpn wg-quick; do
+    for tool in nmcli nft openvpn wg-quick; do
         found=$(env PATH="$SANDBOX_PATH" bash -c "command -v $tool")
         [[ -z $found ]] || bad+=" $tool=$found"
     done
@@ -422,16 +437,23 @@ source "$1/vpn-connector" > /dev/null 2>&1
 set +e
 handle_connection_success prof 1 1 ""
 EOF
+# Args: $1 (optional) = the kill switch setting (default 1: on),
+#       $2 (optional) = tailscale: tailscaled runs and manages DNS
 connect() {
     reset_state
     rc_add NetworkManager "$LAN_NS"
     start_fake_openvpn
     touch "$LINKS/tun0"
     rc_add tun0.protonvpn "$VPN_NS" -x
-    RUN_ENV=(VPN_KILL_SWITCH=1)
+    [[ ${2:-} == tailscale ]] && echo true > "$WORK_DIR/ts_corpdns"
+    RUN_ENV=(VPN_KILL_SWITCH="${1:-1}")
     run_src "$DRIVER" "$SRC_DIR"
     RUN_ENV=()
 }
+
+# Line number of the first call in the fake firewall's call log matching $1
+# (an extended regex); 0 when none
+first_call() { grep -nE -- "$1" "$FW/calls" 2> /dev/null | head -1 | cut -d: -f1 | grep . || echo 0; }
 
 test_connect_sequence() {
     local out
@@ -444,6 +466,34 @@ test_connect_sequence() {
     output_jumps v4 | grep -qx VPN_KILL_SWITCH && output_jumps v6 | grep -qx VPN_IPV6_GUARD
     report $? "connect: the kill switch and the IPv6 guard are on too" "$(output_jumps v4; output_jumps v6); $out"
     stop_fake_openvpns
+}
+
+# Kill switch off (the default): the guards and the Tailscale pause still
+# apply, in order, and disconnect removes them all (#302)
+test_connect_sequence_kill_switch_off() {
+    local out ipv6 pause dns
+    out=$(connect 0 tailscale 2>&1)
+    ipv6=$(first_call '^ip6tables(-restore)? .*VPN_IPV6_GUARD')
+    pause=$(first_call '^tailscale set --accept-dns=false')
+    dns=$(first_call '^ip6?tables(-restore)? .*VPN_DNS_GUARD')
+    [[ $ipv6 -gt 0 && $pause -gt $ipv6 && $dns -gt $pause ]]
+    report $? "kill switch off: the IPv6 guard, the Tailscale pause, then the DNS guard, in that order" \
+        "ipv6=$ipv6 pause=$pause dns=$dns; calls: $(tr '\n' '|' < "$FW/calls"); $out"
+    ! output_jumps v4 | grep -qx VPN_KILL_SWITCH && ! output_jumps v6 | grep -qx VPN_KILL_SWITCH_V6
+    report $? "kill switch off: no kill switch jump in either family" "$(output_jumps v4; output_jumps v6)"
+    [[ $(output_jumps v4 | head -1) == VPN_DNS_GUARD && $(output_jumps v6 | head -1) == VPN_DNS_GUARD ]] &&
+        output_jumps v6 | grep -qx VPN_IPV6_GUARD
+    report $? "kill switch off: the DNS guard is first in both families, the IPv6 guard is on" \
+        "v4: $(output_jumps v4 | tr '\n' ' ') v6: $(output_jumps v6 | tr '\n' ' ')"
+
+    local rc=0
+    out=$(run_src vpn disconnect 2>&1) || rc=$?
+    [[ $rc -eq 0 ]] && ! fw_rules v4 | grep -q VPN_ && ! fw_rules v6 | grep -q VPN_
+    report $? "kill switch off: disconnect removes every chain and jump" "exit $rc; $(fw_rules v4; fw_rules v6); $out"
+    grep -qx 'tailscale set --accept-dns=true' "$FW/calls" && [[ $(cat "$WORK_DIR/ts_corpdns") == true ]]
+    report $? "kill switch off: disconnect gives Tailscale its DNS back" "$(tr '\n' '|' < "$FW/calls")"
+    [[ ! -e $RC_DIR/tun0.protonvpn ]]
+    report $? "kill switch off: disconnect removes the VPN's DNS entry" "$(ls "$RC_DIR")"
 }
 
 test_disconnect_removes_everything() {
@@ -473,6 +523,7 @@ test_cleanup_keeps_state_of_running_wireguard
 test_cleanup_stops_hung_openvpn
 test_stale_check_keeps_state_while_tun0_exists
 test_connect_sequence
+test_connect_sequence_kill_switch_off
 test_disconnect_removes_everything
 
 echo ""
