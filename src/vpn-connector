@@ -635,7 +635,7 @@ list_profiles() {
                     country_info=" (${BASH_REMATCH[1]^^} → ${BASH_REMATCH[2]^^})"
                     secure_core=" [SECURE CORE]"
                 fi
-            elif echo "$name" | grep -iq "secure\|core"; then
+            elif grep -iq "secure\|core" <<< "$name"; then
                 # Legacy secure core detection
                 secure_core=" [SECURE CORE]"
                 # Extract country info from filename for legacy patterns
@@ -673,7 +673,7 @@ detect_secure_core_profiles() {
         if echo "$name" | grep -E '^[a-z]{2}-[a-z]{2}-[0-9]+' > /dev/null; then
             echo "$profile"
         # Fallback: check for legacy secure core indicators in filename or content
-        elif echo "$name" | grep -iq "secure\|core\|tor"; then
+        elif grep -iq "secure\|core\|tor" <<< "$name"; then
             echo "$profile"
         elif grep -q "# Secure Core" "$profile" 2> /dev/null; then
             echo "$profile"
@@ -709,7 +709,7 @@ interactive_profile_selection() {
         ((++count))
 
         local secure_core=""
-        if echo "$name" | grep -iq "secure\|core"; then
+        if grep -iq "secure\|core" <<< "$name"; then
             secure_core=" [SECURE CORE]"
         fi
 
@@ -1548,7 +1548,7 @@ connect_wireguard_profile() {
             sleep 3
 
             # Verify connection is up (requires sudo to access WireGuard interface)
-            if sudo wg show "$interface_name" | grep -q "peer\|endpoint"; then
+            if grep -q "peer\|endpoint" < <(sudo wg show "$interface_name"); then
                 echo -e "\033[1;32m✓ Successfully connected to WireGuard $interface_name\033[0m"
                 log_message "Successfully connected to WireGuard $interface_name on attempt $attempt" "$CONNECTION_LOG"
 

@@ -323,7 +323,7 @@ run_status() { # extra env assignments as arguments
 }
 
 test_status_reports_process_without_tunnel() {
-	rm -f "$STATUS_NET"/*
+	rm -f "${STATUS_NET:?}"/*
 	run_status
 	# (the PID may be a real session's: /var/run/openvpn.pid is read first)
 	if [[ $STATUS_RC -eq 0 ]] && grep -qE "Process ID: [0-9]+" <<< "$STATUS_OUT" &&
@@ -342,7 +342,7 @@ test_status_reports_process_without_tunnel() {
 
 # While a connection comes up, tun0 exists before it has an address or route
 test_status_tunnel_without_address() {
-	rm -f "$STATUS_NET"/* && touch "$STATUS_NET/tunnel"
+	rm -f "${STATUS_NET:?}"/* && touch "${STATUS_NET:?}/tunnel"
 	run_status
 	if [[ $STATUS_RC -eq 0 ]] && grep -q "Status: CONNECTED" <<< "$STATUS_OUT" && grep -q "Interface: tun0" <<< "$STATUS_OUT"; then
 		test_pass "status: tunnel without address or route yet (exit 0)"
@@ -360,7 +360,7 @@ test_status_tunnel_without_address() {
 
 # `grep -c` prints 0 and exits 1 when nothing matches: the count must appear once
 test_status_counts_tunnels_once() {
-	rm -f "$STATUS_NET"/*
+	rm -f "${STATUS_NET:?}"/*
 	run_status
 	if grep -qx "  Active tunnels: 0" <<< "$STATUS_OUT" && ! grep -qx "0" <<< "$STATUS_OUT"; then
 		test_pass "status: 'Active tunnels: 0' printed once, no stray 0 line"
@@ -376,7 +376,7 @@ test_status_accessible_multiple_processes() {
 	second=$!
 	sleep 0.3
 	echo "$second" >> "$STATUS_WORK/fake.pid"
-	rm -f "$STATUS_NET"/*
+	rm -f "${STATUS_NET:?}"/*
 	run_status VPN_ACCESSIBLE_MODE=1
 	kill "$second" 2> /dev/null
 	echo "$STATUS_FAKE_PID" > "$STATUS_WORK/fake.pid"

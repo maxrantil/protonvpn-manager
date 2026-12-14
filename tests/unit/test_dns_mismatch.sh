@@ -429,7 +429,7 @@ test_status_lines() {
     [[ $out == *"DNS Guard: on (not first in OUTPUT)"* && $out == *"WARNING: first warning"* && $out != *"⚠"* ]]
     report $? "accessible status prints plain text lines" "$out"
     for fn in show_status show_status_accessible; do
-        sed -n "/^$fn() {\$/,/^}\$/p" "$SRC_DIR/vpn-manager" | grep -q 'show_dns_state'
+        grep -q 'show_dns_state' < <(sed -n "/^$fn() {\$/,/^}\$/p" "$SRC_DIR/vpn-manager")
         report $? "$fn shows the DNS state"
     done
 }

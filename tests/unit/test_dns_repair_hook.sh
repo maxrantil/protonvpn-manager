@@ -101,7 +101,7 @@ SANDBOX_PATH="$FAKES:$SYSBIN"
 
 # Fresh state: VPN healthy, its entry registered, resolv.conf a plain file
 reset_state() {
-    rm -rf "$STATE" "$FW" "$WORK/run"
+    rm -rf "${STATE:?}" "${FW:?}" "${WORK:?}/run"
     mkdir -p "$STATE" "$FW"
     printf 'nameserver 10.96.0.1\n' > "$STATE/entry"
     printf 'nameserver 10.96.0.1\n' > "$WORK/resolv.conf"

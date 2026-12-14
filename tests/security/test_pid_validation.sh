@@ -817,7 +817,7 @@ test_zombie_process_detection() {
 		local discovered
 		discovered=$(validate_and_discover_processes 2>/dev/null || echo "")
 
-		if echo "$discovered" | grep -q "$zombie_pid"; then
+		if grep -q "$zombie_pid" <<< "$discovered"; then
 			log_test "PASS" "Zombie process discovered by validation"
 			TESTS_PASSED=$((TESTS_PASSED + 1))
 		else

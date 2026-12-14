@@ -117,7 +117,7 @@ test_cache_management_workflow() {
 
     # Check for either "No performance cache found" or an empty cache (0 entries)
     # Note: vpn-connector auto-creates an empty cache file on startup
-    if echo "$cache_info" | grep -q "No performance cache found\|Entries: 0"; then
+    if grep -q "No performance cache found\|Entries: 0" <<< "$cache_info"; then
         log_test "PASS" "$CURRENT_TEST: Should handle missing/empty cache"
         ((TESTS_PASSED++))
     else

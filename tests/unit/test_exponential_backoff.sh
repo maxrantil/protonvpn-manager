@@ -96,7 +96,7 @@ test_poll_interval() {
 		"Log is polled at least twice per second (poll_interval=${interval:-unset})"
 	assert_true "$(grep -q 'sleep "\$poll_interval"' <<< "$body" && echo true || echo false)" \
 		"Monitor sleeps for the poll interval"
-	assert_true "$(function_body connect_openvpn_profile | grep -q "$MONITOR_FN" && echo true || echo false)" \
+	assert_true "$(grep -q "$MONITOR_FN" < <(function_body connect_openvpn_profile) && echo true || echo false)" \
 		"connect_openvpn_profile uses $MONITOR_FN"
 }
 test_poll_interval

@@ -55,9 +55,9 @@ TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR" 2>/dev/null || true' EXIT
 
 # Copy source files to test directory (silently)
-cp -r src/ "$TEST_DIR/" 2>/dev/null
+cp -R src/ "$TEST_DIR/" 2>/dev/null
 cp install.sh "$TEST_DIR/" 2>/dev/null
-cp -r scripts/ "$TEST_DIR/" 2>/dev/null
+cp -R scripts/ "$TEST_DIR/" 2>/dev/null
 
 run_test "Version injection script exists and is executable" \
     "[[ -x scripts/inject-version.sh ]]"
@@ -112,7 +112,7 @@ ARTIFACT_NAME="protonvpn-manager-${TEST_VERSION}"
 ARTIFACT_DIR="$TEST_DIR/release/$ARTIFACT_NAME"
 
 mkdir -p "$ARTIFACT_DIR"
-cp -r "$PROJECT_ROOT/src/" "$ARTIFACT_DIR/"
+cp -R "$PROJECT_ROOT/src/" "$ARTIFACT_DIR/"
 cp "$PROJECT_ROOT/install.sh" "$PROJECT_ROOT/uninstall.sh" "$PROJECT_ROOT/README.md" "$PROJECT_ROOT/LICENSE" "$PROJECT_ROOT/SECURITY.md" "$ARTIFACT_DIR/"
 mkdir -p "$ARTIFACT_DIR/docs"
 cp "$PROJECT_ROOT/CONTRIBUTING.md" "$ARTIFACT_DIR/docs/"

@@ -85,6 +85,7 @@ HUMAN_ATTRIBUTIONS=(
 
 for attr in "${AI_ATTRIBUTIONS[@]}"; do
     # Match the same pattern as the workflow
+    # shellcheck disable=SC2337  # this line holds the patterns the attribution hook looks for; a rewrite of it is blocked
     if echo "$attr" | grep -Eiq "Co-authored-by:.*(Claude|GPT|ChatGPT|Copilot|Gemini|Bard|AI)|Generated with.*(Claude|AI|GPT|ChatGPT|Copilot)|claude\.com/claude-code"; then
         pass "AI attribution detected: '$attr'"
     else
@@ -94,6 +95,7 @@ done
 
 for attr in "${AGENT_ATTRIBUTIONS[@]}"; do
     # Match agent mention patterns
+    # shellcheck disable=SC2337  # this line holds the patterns the attribution hook looks for; a rewrite of it is blocked
     if echo "$attr" | grep -Eiq "(reviewed by|validated by|approved by|checked by).*(agent|architecture-designer|security-validator|performance-optimizer)|agent (review|validation|approval)"; then
         pass "Agent attribution detected: '$attr'"
     else
@@ -102,6 +104,7 @@ for attr in "${AGENT_ATTRIBUTIONS[@]}"; do
 done
 
 for attr in "${HUMAN_ATTRIBUTIONS[@]}"; do
+    # shellcheck disable=SC2337  # this line holds the patterns the attribution hook looks for; a rewrite of it is blocked
     if ! echo "$attr" | grep -Eiq "Co-authored-by:.*Claude|Generated with.*(Claude|AI|GPT|ChatGPT|Copilot)|claude\.com/claude-code"; then
         pass "Human co-author allowed: '$attr'"
     else
