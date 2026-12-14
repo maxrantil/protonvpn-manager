@@ -483,18 +483,23 @@ vpn-kill-switch dns-guard status
 getent hosts example.com
 ```
 
-- [ ] `vpn status` warns `DNS is blocked by a leftover DNS guard. Fix: vpn cleanup`.
+- [ ] `vpn status` warns `A crashed VPN tunnel (tun0) still takes all traffic:
+      nothing gets through, DNS included. Fix: vpn cleanup` (#306). Without
+      `persist-tun`, where tun0 goes away with OpenVPN, it warns
+      `DNS is blocked by a leftover DNS guard. Fix: vpn cleanup` instead.
 - [ ] The lookup fails without an answer, and nothing leaves outside the
       tunnel. `time` shows about 20 s with `persist-tun`, about 1 s without.
 - [ ] After `vpn cleanup`: the guard status is `off`, `resolvconf -l
       tun0.protonvpn` prints nothing, `vpn status` shows no DNS warning,
-      and the lookup works.
+      and the lookup works. `vpn cleanup` printed
+      `Removed the route to the last VPN server (<ip>)`, and `ip route` no
+      longer lists `<server-ip> via <router>` (#306).
 
 Why the timing differs: with `persist-tun` (Proton's profiles have it) the
 dead tun0 stays up with the VPN's routes, so the lookup goes into it and times
 out; without it, tun0 goes away with OpenVPN and the guard rejects the lookup.
-Until `vpn cleanup`, all other traffic stalls too, and a browser may need a
-reload afterwards (#306).
+Until `vpn cleanup`, all other traffic stalls too, which is why `vpn status`
+names the crashed tunnel. A browser may need a reload afterwards.
 
 ### Step 7: a leftover guard removed by the hook (kill switch off)
 

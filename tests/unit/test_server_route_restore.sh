@@ -45,9 +45,14 @@ SYSBIN="$WORK/sysbin"
 STATE="$WORK/state"
 mkdir -p "$FAKES" "$SYSBIN"
 ln -s /usr/bin/* "$SYSBIN"/ 2> /dev/null
-for tool in ip iptables ip6tables nft sudo doas su pkexec openvpn nmcli resolvconf; do
+for tool in ip iptables ip6tables nft sudo doas su pkexec openvpn nmcli resolvconf stat; do
     rm -f "$SYSBIN/$tool"
 done
+# sudo: records the command in $STATE/calls, then runs it unprivileged
+printf '#!/bin/bash\necho "sudo $*" >> "$STATE/calls"\nexec "$@"\n' > "$FAKES/sudo"
+chmod +x "$FAKES/sudo"
+# stat: tests/fakes/fake-stat-root (owner 0 unless listed in $STATE/not_root)
+ln -s "$PROJECT_ROOT/tests/fakes/fake-stat-root" "$FAKES/stat"
 
 # ip (as the function calls it, with -4 -o):
 # - "route get <addr>": prints $STATE/route_get.<addr>, else $STATE/route_get;
@@ -59,7 +64,17 @@ done
 cat > "$FAKES/ip" << 'EOF'
 #!/bin/bash
 args=" $* "
-if [[ $args == *" get "* ]]; then
+if [[ $args == *" link show "* ]]; then
+    # tun0 exists unless $STATE/no_tun0; no WireGuard interface
+    [[ $args == *"type wireguard"* ]] && exit 0
+    [[ -e $STATE/no_tun0 ]] && exit 1
+    echo "28: tun0: <POINTOPOINT,NOARP> mtu 1500"
+elif [[ $args =~ \ show\ ([0-9.]+)/32\  ]]; then
+    cat "$STATE/host.${BASH_REMATCH[1]}" 2> /dev/null
+elif [[ $args == *" del "* ]]; then
+    echo "ip $*" >> "$STATE/calls"
+    [[ -e $STATE/del_fails ]] && exit 2
+elif [[ $args == *" get "* ]]; then
     [[ -e $STATE/get_fails ]] && exit 2
     addr=${*: -1}
     if [[ -f $STATE/route_get.$addr ]]; then
@@ -296,6 +311,137 @@ expect "default_routes <iface> fills in the device ip leaves out" \
     test "$out" = "100${TAB}eth1${TAB}192.168.50.1"
 out=$(run_snippet 'default_routes "-x"')
 expect "default_routes refuses an invalid interface filter" test -z "$out"
+
+# 20. Cleanup: remove the host route a crashed OpenVPN left (#306)
+# remove_stale_server_routes reads the session log OpenVPN wrote and
+# removes "<server>/32 via <gw> dev <if>" when it is still there.
+SESSION="$WORK/session"
+reset_cleanup() {
+    reset_state
+    rm -rf "$SESSION"
+    mkdir -m 750 "$SESSION"
+    cat > "$SESSION/openvpn.log" << 'EOF'
+2026-12-12 11:46:21 [node-se-08] Peer Connection Initiated with [AF_INET]149.50.216.193:1194
+2026-12-12 11:46:22 net_route_v4_add: 149.50.216.193/32 via 172.20.10.1 dev [NULL] table 0 metric -1
+2026-12-12 11:46:22 net_route_v4_add: 0.0.0.0/1 via 10.96.0.1 dev [NULL] table 0 metric -1
+2026-12-12 11:46:22 net_route_v4_add: 128.0.0.0/1 via 10.96.0.1 dev [NULL] table 0 metric -1
+EOF
+    chmod 640 "$SESSION/openvpn.log"
+    printf '149.50.216.193 via 172.20.10.1 dev wlan0 \n' > "$STATE/host.149.50.216.193"
+}
+run_cleanup() {
+    env -i PATH="$FAKES:$SYSBIN" STATE="$STATE" VPN_UTILS="$VPN_UTILS" SESSION="$SESSION" "$BASH" -c '
+        set -euo pipefail
+        # shellcheck disable=SC1090
+        source "$VPN_UTILS"
+        VPN_SESSION_DIR=$SESSION
+        VPN_TUNNEL_INTERFACE=tun0
+        rc=0
+        remove_stale_server_routes || rc=$?
+        echo "rc=$rc"
+    ' 2>&1
+}
+dels() { grep -c '^sudo ip .* del ' "$STATE/calls" || true; }
+
+reset_cleanup
+out=$(run_cleanup)
+expect "cleanup removes the server host route the crashed OpenVPN left" \
+    grep -qx 'sudo ip -4 route del 149.50.216.193/32 via 172.20.10.1 dev wlan0' "$STATE/calls"
+expect "only that one route (not 0/1 or 128/1), once" test "$(dels)" -eq 1
+expect "it says what it removed" grep -q 'Removed the route to the last VPN server (149.50.216.193)' <<< "$out"
+
+reset_cleanup
+rm -f "$STATE/host.149.50.216.193"
+out=$(run_cleanup)
+expect "no route left: nothing removed (rc 0)" bash -c '[[ $(grep -c "^sudo ip .* del " "$0") -eq 0 && $1 == *rc=0* ]]' "$STATE/calls" "$out"
+
+reset_cleanup
+printf '149.50.216.193 via 10.96.0.1 dev tun0 \n' > "$STATE/host.149.50.216.193"
+out=$(run_cleanup)
+expect "a route through the tunnel itself is not touched" test "$(dels)" -eq 0
+
+reset_cleanup
+printf '149.50.216.193 dev wlan0 scope link \n' > "$STATE/host.149.50.216.193"
+out=$(run_cleanup)
+expect "an on-link route (no gateway) is not touched" test "$(dels)" -eq 0
+
+reset_cleanup
+rm -f "$SESSION/openvpn.log"
+out=$(run_cleanup)
+expect "no session log: nothing removed (rc 0)" bash -c '[[ $(grep -c "^sudo ip .* del " "$0") -eq 0 && $1 == *rc=0* ]]' "$STATE/calls" "$out"
+
+reset_cleanup
+mv "$SESSION/openvpn.log" "$WORK/real.log"
+ln -s "$WORK/real.log" "$SESSION/openvpn.log"
+out=$(run_cleanup)
+expect "a symlinked session log is not read" test "$(dels)" -eq 0
+
+reset_cleanup
+echo "$SESSION/openvpn.log" > "$STATE/not_root"
+out=$(run_cleanup)
+expect "a session log not owned by root is not read" test "$(dels)" -eq 0
+
+reset_cleanup
+chmod 777 "$SESSION"
+out=$(run_cleanup)
+expect "a session dir others may write is not trusted" test "$(dels)" -eq 0
+
+reset_cleanup
+printf 'Peer Connection Initiated with [AF_INET]1.2.3.4;id:1194\nnet_route_v4_add: 127.0.0.1/32 via 10.0.0.1 dev [NULL]\nnet_route_v4_add: 0.0.0.0/32 via 10.0.0.1 dev [NULL]\n' > "$SESSION/openvpn.log"
+printf '127.0.0.1 via 10.0.0.1 dev wlan0 \n' > "$STATE/host.127.0.0.1"
+out=$(run_cleanup)
+expect "only unicast server addresses from the log are acted on" test "$(dels)" -eq 0
+
+reset_cleanup
+printf '149.50.216.193 via 1.2.3.4;x dev wlan0 \n' > "$STATE/host.149.50.216.193"
+out=$(run_cleanup)
+expect "a hostile gateway in ip output is never passed on" test "$(dels)" -eq 0
+
+# A route the server pushed (net_route_v4_add, not the server itself) is
+# never removed: it may match a user's own static route
+reset_cleanup
+printf 'Peer Connection Initiated with [AF_INET]149.50.216.193:1194\nnet_route_v4_add: 203.0.113.7/32 via 172.20.10.1 dev [NULL]\n' > "$SESSION/openvpn.log"
+printf '203.0.113.7 via 172.20.10.1 dev wlan0 \n' > "$STATE/host.203.0.113.7"
+out=$(run_cleanup)
+expect "only the server's own route is removed, not other /32 routes from the log" \
+    bash -c '[[ $(grep -c "^sudo ip .* del " "$0") -eq 1 ]] && grep -q "del 149.50.216.193/32" "$0"' "$STATE/calls"
+
+reset_cleanup
+chmod 200 "$SESSION/openvpn.log"
+out=$(run_cleanup)
+chmod 640 "$SESSION/openvpn.log"
+expect "an unreadable log: nothing removed, and it says the route was not checked" \
+    bash -c '[[ $(grep -c "^sudo ip .* del " "$0") -eq 0 && $1 == *"was not checked"* ]]' "$STATE/calls" "$out"
+
+# clear_stale_vpn_state removes the route only when no VPN runs
+run_stale() {
+    env -i PATH="$FAKES:$SYSBIN" STATE="$STATE" VPN_UTILS="$VPN_UTILS" SESSION="$SESSION" "$BASH" -c '
+        set -euo pipefail
+        # shellcheck disable=SC1090
+        source "$VPN_UTILS"
+        VPN_SESSION_DIR=$SESSION
+        VPN_DIR=/nonexistent
+        release_vpn_network_state() { :; }
+        clear_stale_vpn_state
+    ' 2>&1
+}
+reset_cleanup
+printf '#!/bin/bash\n[[ -e $STATE/openvpn_runs ]]\n' > "$FAKES/pgrep"
+chmod +x "$FAKES/pgrep"
+touch "$STATE/openvpn_runs"
+out=$(run_stale)
+expect "clear_stale_vpn_state: OpenVPN running, the server route stays" test "$(dels)" -eq 0
+rm -f "$STATE/openvpn_runs"
+touch "$STATE/no_tun0"
+out=$(run_stale)
+expect "clear_stale_vpn_state: no OpenVPN and no tun0, the server route goes" test "$(dels)" -eq 1
+rm -f "$FAKES/pgrep"
+
+reset_cleanup
+touch "$STATE/del_fails"
+out=$(run_cleanup)
+expect "a failed removal is reported and cleanup goes on (rc 0)" \
+    bash -c '[[ $0 == *"Could not remove the route to 149.50.216.193"* && $0 == *rc=0* ]]' "$out"
 
 echo
 echo "Tests run: $TESTS_RUN, passed: $TESTS_PASSED, failed: $TESTS_FAILED"

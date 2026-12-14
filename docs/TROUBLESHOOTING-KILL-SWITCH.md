@@ -135,7 +135,8 @@ DNS guard (`VPN_DNS_GUARD`) rejects DNS outside the tunnel; with no VPN it
 blocks all DNS that doesn't go through Tailscale.
 
 ```bash
-vpn status                          # "DNS is blocked by a leftover DNS guard. Fix: vpn cleanup"
+vpn status                          # "A crashed VPN tunnel (tun0) still takes all traffic ..." or
+                                    # "DNS is blocked by a leftover DNS guard. Fix: vpn cleanup"
 vpn-kill-switch dns-guard status    # on
 
 vpn cleanup                         # removes the DNS entry, both guards and the kill switch
@@ -144,7 +145,10 @@ getent hosts example.com
 ```
 
 `vpn cleanup` stops any OpenVPN and removes a leftover `tun0` first, then
-releases these. `vpn status` alone never removes them.
+releases these, and removes the route to the last VPN server that the crash
+left behind. `vpn status` alone never removes them. With Proton's profiles
+(`persist-tun`) the dead `tun0` keeps the VPN's routes, so until then *all*
+traffic stalls, not only DNS: `vpn status` says so.
 
 With the kill switch **off**, the `40-vpn-dns-repair` NetworkManager hook also
 removes a leftover guard on the next DNS change (with the network
