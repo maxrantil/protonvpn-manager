@@ -1090,9 +1090,12 @@ routes but never re-adds that one route, so without help nothing gets
 through, VPN or plain internet (#294). The `41-vpn-server-route` dispatcher
 hook puts the route back through the new gateway when the link comes back
 (`up`, `dhcp4-change`, `connectivity-change`), and OpenVPN reconnects within
-its normal retry (well under 90 seconds). This works with the kill switch and
-auto-reconnect off. Until then all other traffic stays in the dead tunnel, so
-nothing leaves unprotected. It also fixes the route after a move to another
+its normal retry, typically within a minute (the live check is in
+[docs/MACHINE-VALIDATION.md](docs/MACHINE-VALIDATION.md) §11). This works with
+the kill switch and auto-reconnect off. Until then all other traffic stays in
+the dead tunnel, so nothing leaves unprotected. The hook acts only while the
+tunnel still holds its routes; if they are gone it logs that and leaves the
+fix to `vpn reconnect`. It also fixes the route after a move to another
 network.
 
 `install.sh` installs it whenever NetworkManager runs, with or without
@@ -1102,11 +1105,17 @@ runs and its session files are root's alone, never while `50-vpn-reconnect`
 is reconnecting, and at most 3 times in 30 seconds. It logs to syslog (tag
 `vpn-server-route`) and to `/run/protonvpn-manager/server-route.log` (the last
 200 lines). If the VPN still doesn't come back, `vpn reconnect` does it by
-hand.
+hand. To remove the hook without uninstalling:
+`sudo rm /etc/NetworkManager/dispatcher.d/41-vpn-server-route` (NetworkManager
+needs no restart).
 
 ## Troubleshooting
 
 ### Connection Issues
+
+**No VPN and no internet right after a resume from suspend:** run
+`vpn reconnect`. The `41-vpn-server-route` hook normally prevents this; see
+[Scenario 6](docs/TROUBLESHOOTING-KILL-SWITCH.md#scenario-6-no-vpn-and-no-internet-after-a-resume).
 
 #### VPN Won't Connect
 

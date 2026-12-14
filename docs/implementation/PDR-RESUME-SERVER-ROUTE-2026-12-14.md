@@ -435,6 +435,46 @@ Sequences:
   instead (2.5). Accepted because `50` is opt-in and both paths end connected.
   The `vpn_is_healthy` change is deferred to a follow-up issue.
 
+### Changes made during implementation (PR #310, after its agent review)
+
+- **D4**: `skip` output. For "no usable address" the gateway is given
+  (`skip<TAB>-<TAB><gw><TAB><iface>`). Only "no gateway" has `-` for both,
+  which is how the hook tells the two apart. 2.2 step 3 had `-` for both.
+- **D5**: `rate_record <file> <max>` takes two arguments. #307 dropped the
+  unused window.
+- **D6, added safeguard**: the hook restores only while OpenVPN's redirect
+  routes (`0.0.0.0/1` and `128.0.0.0/1` through the tunnel) are still in
+  place (security review). Without them OpenVPN would reconnect with nothing
+  routed through it. Then the hook logs the problem and leaves the fix to
+  `vpn reconnect`.
+- **D7**: server addresses. Every `remote` IPv4 unicast address that needs
+  it gets a route, private ranges included, for self-hosted servers
+  (FR4 as approved). The Proton profiles list one IP. With the kill switch
+  on, only the connected server is let through anyway.
+- **D8**: leading zeros. Addresses and gateways reach `ip` in plain decimal
+  (`ipv4_canonical`), because `ip` may read `010` as octal.
+- **D9**: one parser for default routes. `default_routes [iface]` in
+  `vpn-utils` serves both the hook's uplink choice and the restore function's
+  gateway (architecture and code-quality reviews). A metric too long to be a
+  number counts as the worst.
+- **D10**: the pre-gate checks the PID file names a running process (with
+  `read` and `-d /proc/<pid>`, no fork). The hook trims its log on every
+  write, gives `logger` 2 s, and logs an unexpected return code and an old
+  `vpn-utils` (performance and code-quality reviews).
+- **Docs**: the troubleshooting section is Scenario 6 (Scenario 5 was
+  taken), and it opens with `vpn reconnect`.
+- **R5 test**: `test_hardening.sh` (13b/13c) asserts the exact
+  `-A VPN_KILL_SWITCH -d <ip> -p <proto> -m <proto> --dport <port> -j ACCEPT`
+  rule. `test_server_route_hook.sh` also checks that the rule templates have
+  no `-o` or `-s`.
+- **Known limits**:
+  - Bridges, bonds and VLANs are virtual devices, so an uplink of that kind
+    is not handled (`vpn reconnect` still is).
+  - A profile with only hostnames or IPv6 servers logs a warning on each
+    network event (bounded by the 200-line log).
+  - The end-to-end test (`test_server_route_lab.sh`) skips on CI runners
+    without unprivileged user namespaces or `openvpn`, with a warning.
+
 ## 8. Risks
 
 - **NetworkManager might not send `up` after resume**: `dhcp4-change` and
@@ -518,6 +558,6 @@ slow and slow is fast".
 
 - [x] PDR approved 2026-12-14 (D1-D3; Q1-Q3 decided in §9)
 - [x] Follow-up issue #308: `vpn_is_healthy` recognises a wedged or recovering tunnel (D3)
-- [ ] Issue #307 and PR A: shared hook helpers (refactor, no behaviour change)
-- [ ] PR B: #294 implementation on `feat/issue-294-resume-recovery`, rebased on PR A (TDD, §1 order)
+- [x] Issue #307 and PR A (#309): shared hook helpers (refactor, no behaviour change)
+- [x] PR B: #294 implementation on `feat/issue-294-resume-recovery` (PR #310, TDD, §1 order); rebase on master after PR A
 - [ ] Phase doc and session handoff after each PR

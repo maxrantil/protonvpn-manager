@@ -216,7 +216,8 @@ best-vpn-profile clear
 `install.sh` doesn't install these two (it does install `40-vpn-dns-repair`,
 see §10, and `41-vpn-server-route`, see §11). Only do this if you want
 auto-reconnect. After a resume, `41` restores the server route first; `50`
-then still reconnects, because the tunnel is down while it recovers (#308).
+then still reconnects, because the tunnel is down while it recovers (#308
+tracks making `50` recognise a tunnel that is recovering).
 
 ```bash
 sudo install -o root -g root -m 755 etc/elogind/system-sleep/50-vpn-sleep /lib/elogind/system-sleep/
@@ -255,8 +256,8 @@ Before you start:
       `ls /usr/lib/modules`). Until then REJECT may not load (#291): the guard
       falls back to DROP and prints `Note: REJECT is unavailable ...`, and
       step 1 reports slow lookups to the router.
-- [ ] This branch is installed (§1), and the installer installed the drop-in
-      and `40-vpn-dns-repair`.
+- [ ] This branch is installed (§1), and the installer installed the drop-in,
+      `40-vpn-dns-repair` and `41-vpn-server-route`.
 - [ ] Connected with this tool (`vpn connect se`), and `vpn status` shows
       `DNS guard: on` and no DNS warning.
 - [ ] Note whether a syslog daemon runs (`ls /dev/log`). Without one, the
@@ -538,6 +539,10 @@ and there was no internet at all until `vpn reconnect`. Now the
 back. This needs a real suspend, and the kill switch and auto-reconnect stay
 **off**, as usual. It does not need `50-vpn-reconnect`.
 
+- [ ] The installed `vpn-utils` matches the hook (otherwise the hook does
+      nothing and logs `older than this hook`):
+      `bash -c 'source /usr/local/bin/vpn-utils && declare -F vpn_restore_server_route default_routes'`
+      prints both names.
 - [ ] Connect and note the server: `vpn connect se`, then
       `grep 'Peer Connection Initiated' /run/protonvpn-manager-session/openvpn.log | tail -1`
       (the address after `[AF_INET]`).
@@ -545,12 +550,12 @@ back. This needs a real suspend, and the kill switch and auto-reconnect stay
       90 seconds after the wifi is back.
 - [ ] Without any command from you:
       ```bash
-      ip route get <server-ip>           # "dev wlan0", not "dev tun0"
+      ip route get <server-ip>           # "dev <your wifi interface>", not "dev tun0"
       curl -sI https://example.com | head -1
       cat /run/protonvpn-manager/server-route.log
       ```
       The page loads over the VPN, and the log has
-      `Restored the VPN server route: <server-ip> via <gateway> dev wlan0`.
+      `Restored the VPN server route: <server-ip> via <gateway> dev <interface>`.
 - [ ] Note which events the log shows before the restore (a `No uplink` or
       `No gateway` line means `up` came before DHCP; the restore came on a
       later `dhcp4-change` or `connectivity-change`).

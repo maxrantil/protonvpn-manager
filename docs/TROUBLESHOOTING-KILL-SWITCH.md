@@ -193,25 +193,32 @@ the `41-vpn-server-route` hook (Scenario 6) in place.
 
 ### Scenario 6: No VPN and no internet after a resume
 
+**Fix it now:**
+
+```bash
+vpn reconnect                       # if that fails: vpn cleanup && vpn connect se
+```
+
 Suspend took the wifi down, which drops the route to the VPN server. OpenVPN
 still runs and keeps its tunnel routes, but can't reach the server: nothing
 gets through, VPN or plain internet (#294). The `41-vpn-server-route` hook
 normally puts the route back when the wifi returns, and OpenVPN reconnects by
-itself within about a minute.
+itself, typically within a minute.
 
-If that doesn't happen:
+To see why it didn't (before or after the fix):
 
 ```bash
-ip route get <server-ip>            # "dev tun0" means the route is missing
-cat /run/protonvpn-manager/server-route.log
+ip route get 1.1.1.1                # "dev tun0" with no internet: the tunnel is stuck
 ls /etc/NetworkManager/dispatcher.d/41-vpn-server-route
-
-vpn reconnect                       # fixes it by hand
+ls /run/protonvpn-manager/          # server-route.log exists once the hook has acted
+cat /run/protonvpn-manager/server-route.log
 ```
 
-The server IP is the address after `[AF_INET]` in the last line of
-`grep 'Peer Connection Initiated' /run/protonvpn-manager-session/openvpn.log`.
-The hook's log says what it did:
+To check the server's own route, its IP is the address after `[AF_INET]` in
+the last line of
+`grep 'Peer Connection Initiated' /run/protonvpn-manager-session/openvpn.log`;
+`ip route get <server-ip>` shows `dev tun0` while the route is missing. The
+hook's log says what it did:
 
 - `Restored the VPN server route`: the route is back; OpenVPN reconnects
   within its retry time.
@@ -219,6 +226,11 @@ The hook's log says what it did:
   NetworkManager event retries.
 - `rate limit`: more than 3 restores in 30 seconds; the next event after
   that retries.
+- `Could not restore`, `No IPv4 server address` or `routes through the
+  tunnel are gone`: the hook can't fix this one; run `vpn reconnect`.
+
+No log file at all, with the hook installed: the installed `vpn-utils` may be
+older than the hook (that warning goes to syslog only). Re-run `./install.sh`.
 
 No log file and no hook: re-run `./install.sh`. It installs the hook whenever
 NetworkManager runs, also with `--no-nm-dns`.
