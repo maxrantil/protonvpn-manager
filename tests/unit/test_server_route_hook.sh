@@ -91,6 +91,7 @@ reset_state() {
     chmod 600 "$WORK/session/profile.ovpn"
     printf 'default via 172.20.10.1 dev wlan0 proto dhcp metric 600\ndefault via 172.17.0.1 dev docker0 metric 50\n' > "$STATE/routes"
     touch "$STATE/tunnel" "$STATE/ours" "$STATE/calls" "$STATE/syslog"
+    echo 4242 > "$WORK/openvpn.pid"
 }
 
 # Run the hook's run_hook as the hook does (set -euo pipefail), with its
@@ -106,13 +107,15 @@ run_hook_fn() {
         # shellcheck disable=SC1090
         source <(sed -n "/^[a-z_]*() {\$/,/^}\$/p" "$HOOK")
         # shellcheck disable=SC1090
-        source <(grep -E "^(RATE_MAX|RATE_WINDOW|LOG_MAX_LINES)=[0-9]+\$" "$HOOK")
+        source <(grep -E "^(RATE_MAX|RATE_WINDOW|LOG_MAX_LINES|RESTORE_REARM)=[0-9]+\$" "$HOOK")
         SYS_VIRTUAL_NET=$WORK/sys
         RUN_DIR=$WORK/run
         LOCK_FILE=$RUN_DIR/server-route.lock
         TIMES_FILE=$RUN_DIR/server-route.times
         LOG_FILE=$RUN_DIR/server-route.log
         RECONNECT_LOCK=$RUN_DIR/reconnect.lock
+        RESTORED_FILE=$RUN_DIR/server-route.restored
+        VPN_PID_FILE=$WORK/openvpn.pid
         SESSION_DIR=$WORK/session
         VPN_SESSION_PROFILE=$SESSION_DIR/profile.ovpn
         VPN_TUNNEL_INTERFACE=tun0
@@ -279,6 +282,32 @@ test_resume() {
     check "a no-op run is not recorded" "" test "$(wc -l < "$WORK/run/server-route.times")" -eq 1
 }
 test_resume
+
+echo -e "${T_BLUE}run_hook: the restore record for 50-vpn-reconnect (#308)${T_NC}"
+test_restore_record() {
+    local out rec="$WORK/run/server-route.restored"
+    reset_state
+    out=$(run_hook_fn)
+    check "a restore writes \"<epoch> <OpenVPN PID>\" to server-route.restored, mode 600" "$(cat "$rec" 2> /dev/null)" \
+        bash -c '[[ $(cat "$0") =~ ^[0-9]+\ 4242$ && $(stat -c %a "$0") == 600 ]]' "$rec"
+    local first
+    first=$(cat "$rec")
+    rm -f "$WORK/run/server-route.times"
+    suspend_route() { grep -v '^91.90.123.50 ' "$STATE/routes" > "$STATE/routes.new" || true; mv "$STATE/routes.new" "$STATE/routes"; }
+    suspend_route
+    out=$(run_hook_fn)
+    check "a second restore soon after, same OpenVPN: the record is not re-armed" "" test "$(cat "$rec")" = "$first"
+    reset_state
+    touch "$STATE/replace_fails"
+    out=$(run_hook_fn)
+    check "a failed restore (rc 2) writes no record" "" test ! -e "$rec"
+    reset_state
+    rm -f "$STATE/tunnel"
+    echo '91.90.123.50 via 172.20.10.1 dev wlan0' >> "$STATE/routes"
+    out=$(run_hook_fn)
+    check "nothing to restore (rc 0) writes no record" "" test ! -e "$rec"
+}
+test_restore_record
 
 echo -e "${T_BLUE}run_hook: gating${T_NC}"
 test_gating() {
