@@ -480,14 +480,16 @@ test_kill_switch_on_passes_silently() {
 #     "user-run" (ours, but not running as root))
 # $3: tun0 ("up", "down", "missing")
 # $4: WireGuard ("none", "foreign")
+# HEALTH_FN (optional): the function to call instead, e.g. openvpn_is_ours
 run_vpn_is_healthy() {
     local pidfile_state="$1" process="$2" tun0="$3" wg="$4"
     local work
     work=$(mktemp -d)
     mkdir -p "$work/bin" "$work/proc"
 
-    if ! grep -q '^vpn_is_healthy() {$' "$VPN_UTILS"; then
-        echo "vpn_is_healthy() not found in $VPN_UTILS"
+    local fn="${HEALTH_FN:-vpn_is_healthy}"
+    if ! grep -q "^$fn() {\$" "$VPN_UTILS"; then
+        echo "$fn() not found in $VPN_UTILS"
         rm -rf "$work"
         return
     fi
@@ -562,7 +564,7 @@ STUB
         VPN_TUNNEL_INTERFACE=tun0
         PATH="$work/bin:$PATH"
         # Called as the hook calls it: as an if condition
-        if vpn_is_healthy > /dev/null 2>&1; then
+        if "$fn" > /dev/null 2>&1; then
             echo "rc=0"
         else
             echo "rc=1"
@@ -618,6 +620,45 @@ test_vpn_is_healthy_only_for_this_tools_vpn() {
         trusted user-run up none
 }
 
+# openvpn_is_ours: vpn_is_healthy without its "tunnel is up" step (#294).
+# After a resume tun0 is DOWN while this tool's OpenVPN still runs, which is
+# exactly when the server route hook must act.
+test_openvpn_is_ours() {
+    HEALTH_FN=openvpn_is_ours assert_vpn_is_healthy "Ours: this tool's openvpn, tun0 up" 0 \
+        trusted ours up none
+    HEALTH_FN=openvpn_is_ours assert_vpn_is_healthy "Ours: this tool's openvpn, tun0 down (after resume)" 0 \
+        trusted ours down none
+    HEALTH_FN=openvpn_is_ours assert_vpn_is_healthy "Ours: this tool's openvpn, no tun0" 0 \
+        trusted ours missing none
+    HEALTH_FN=openvpn_is_ours assert_vpn_is_healthy "Not ours: stale PID file" 1 \
+        trusted stale down none
+    HEALTH_FN=openvpn_is_ours assert_vpn_is_healthy "Not ours: no PID file" 1 \
+        missing stale up none
+    HEALTH_FN=openvpn_is_ours assert_vpn_is_healthy "Not ours: openvpn with another config" 1 \
+        trusted other-config down none
+    HEALTH_FN=openvpn_is_ours assert_vpn_is_healthy "Not ours: the PID is not openvpn" 1 \
+        trusted not-openvpn down none
+    HEALTH_FN=openvpn_is_ours assert_vpn_is_healthy "Not ours: PID file not owned by root" 1 \
+        user-owned ours down none
+    HEALTH_FN=openvpn_is_ours assert_vpn_is_healthy "Not ours: symlinked PID file" 1 \
+        symlink ours down none
+    HEALTH_FN=openvpn_is_ours assert_vpn_is_healthy "Not ours: an openvpn a user runs" 1 \
+        trusted user-run down none
+
+    start_test "vpn_is_healthy is openvpn_is_ours plus the tunnel check"
+    local body
+    body=$(sed -n '/^vpn_is_healthy() {$/,/^}$/p' "$VPN_UTILS")
+    if grep -q 'openvpn_is_ours || return 1' <<< "$body" &&
+        grep -q 'export -f openvpn_is_ours' "$VPN_UTILS"; then
+        log_test "PASS" "$CURRENT_TEST"
+        TESTS_PASSED=$((TESTS_PASSED + 1))
+    else
+        log_test "FAIL" "$CURRENT_TEST: vpn_is_healthy must call openvpn_is_ours, and it must be exported"
+        FAILED_TESTS+=("$CURRENT_TEST")
+        TESTS_FAILED=$((TESTS_FAILED + 1))
+    fi
+}
+
 # The health check lives in vpn-utils, shared with 40-vpn-dns-repair; the
 # reconnect hook keeps its fixed constants and uses the shared function
 test_vpn_is_healthy_shared() {
@@ -662,6 +703,7 @@ main() {
     test_kill_switch_off_vpn_down_logs_refusal
     test_kill_switch_on_passes_silently
     test_vpn_is_healthy_only_for_this_tools_vpn
+    test_openvpn_is_ours
     test_vpn_is_healthy_shared
 
     # Config management tests
