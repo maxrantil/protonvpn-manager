@@ -71,6 +71,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The README no longer claims WCAG AA compliance (#203): it describes the
+  screen-reader status report and `NO_COLOR` support, and says no formal
+  audit has been done.
 - `vpn status` shows the external IP last (#197): its lookup can wait up to
   5 s on the network, so everything else now shows at once.
 - `vpn secure` fails when no Secure Core profiles exist instead of silently
