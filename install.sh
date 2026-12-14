@@ -39,6 +39,9 @@ NM_OTHER_CONF_DIRS=(/usr/lib/NetworkManager/conf.d /run/NetworkManager/conf.d)
 NM_DISPATCHER_DIR="/etc/NetworkManager/dispatcher.d"
 NM_DNS_DROPIN="protonvpn-manager-dns.conf"
 DNS_REPAIR_HOOK="40-vpn-dns-repair"
+# Restores the VPN server's route when a link comes back after a resume
+# (#294). Not part of the DNS setup: installed whatever --no-nm-dns says.
+SERVER_ROUTE_HOOK="41-vpn-server-route"
 RESOLV_CONF="/etc/resolv.conf"
 # The VPN's resolvconf entry (<tunnel>.protonvpn, from vpn-dns-update)
 VPN_DNS_ENTRY="tun0.protonvpn"
@@ -104,11 +107,16 @@ install_dns_helper() {
 	fi
 }
 
+# Whether NetworkManager is installed and running
+nm_running() {
+	command -v nmcli &>/dev/null && nmcli -t general status &>/dev/null
+}
+
 # Why the NetworkManager DNS setup must not run here. Prints the reason and
 # returns 0 when it must be skipped; returns 1 when every condition holds.
 nm_dns_skip_reason() {
 	local file
-	if ! command -v nmcli &>/dev/null || ! nmcli -t general status &>/dev/null; then
+	if ! nm_running; then
 		echo "NetworkManager is not running"
 		return 0
 	fi
@@ -251,6 +259,9 @@ install_nm_dns() {
 uninstall_nm_dns() {
 	local dropin="$NM_CONF_DIR/$NM_DNS_DROPIN" hook="$NM_DISPATCHER_DIR/$DNS_REPAIR_HOOK"
 	local tunnel="${VPN_DNS_ENTRY%%.*}"
+	if [[ -e $NM_DISPATCHER_DIR/$SERVER_ROUTE_HOOK ]]; then
+		log_info "Kept: $NM_DISPATCHER_DIR/$SERVER_ROUTE_HOOK (not part of the DNS setup; uninstall.sh removes it)"
+	fi
 	if [[ ! -e $dropin && ! -e $hook ]]; then
 		log_info "NetworkManager DNS setup not installed; nothing to undo"
 		return 0
@@ -326,7 +337,27 @@ Usage: ./install.sh [--no-nm-dns | --uninstall-nm-dns]
   (no option)         install everything, including the NetworkManager DNS setup
   --no-nm-dns         install everything except the NetworkManager DNS setup (and undo it)
   --uninstall-nm-dns  only undo the NetworkManager DNS setup
+The 41-vpn-server-route hook (VPN recovery after a resume) is installed with
+or without --no-nm-dns, and --uninstall-nm-dns leaves it in place.
 EOF
+}
+
+# Install the 41-vpn-server-route hook (#294): when a link comes back after
+# a resume, it restores the VPN server's route so the VPN recovers by
+# itself. Needs only NetworkManager (not openresolv), and is installed with
+# or without --no-nm-dns. Never fails the installer.
+install_server_route_hook() {
+	local hook="$NM_DISPATCHER_DIR/$SERVER_ROUTE_HOOK"
+	if ! nm_running; then
+		log_warning "Skipping $SERVER_ROUTE_HOOK: NetworkManager is not running. After a resume, run: vpn reconnect"
+		return 0
+	fi
+	if ! ensure_root_dir "$NM_DISPATCHER_DIR" ||
+		! install_root_file 755 "etc/NetworkManager/dispatcher.d/$SERVER_ROUTE_HOOK" "$hook"; then
+		log_warning "Could not install $hook. After a resume, run: vpn reconnect"
+		return 0
+	fi
+	log_info "Installed: $hook (the VPN recovers by itself after a resume)"
 }
 
 # Main installation
@@ -373,6 +404,7 @@ main() {
 	else
 		uninstall_nm_dns
 	fi
+	install_server_route_hook
 	setup_system_config
 	setup_config
 

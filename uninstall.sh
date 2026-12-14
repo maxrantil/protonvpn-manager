@@ -196,6 +196,16 @@ remove_vpn_directory() {
 		fi
 		sudo rmdir /usr/local/lib/protonvpn-manager 2>/dev/null || true
 	fi
+	# The 41-vpn-server-route hook install.sh puts in NetworkManager (#294),
+	# and a temp file a failed install may have left
+	if [[ -f /etc/NetworkManager/dispatcher.d/41-vpn-server-route ]]; then
+		if sudo rm -f /etc/NetworkManager/dispatcher.d/41-vpn-server-route; then
+			removed=$((removed + 1))
+		fi
+	fi
+	if [[ -e /etc/NetworkManager/dispatcher.d/.41-vpn-server-route.tmp ]]; then
+		sudo rm -f /etc/NetworkManager/dispatcher.d/.41-vpn-server-route.tmp 2>/dev/null || true
+	fi
 	if [[ -f /etc/protonvpn-manager.conf ]]; then
 		if sudo rm -f /etc/protonvpn-manager.conf; then
 			removed=$((removed + 1))
