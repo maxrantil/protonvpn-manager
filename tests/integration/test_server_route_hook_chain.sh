@@ -54,8 +54,8 @@ SANDBOX_PATH="$FAKES:$SYSBIN"
 # Connected over wifi: this tool's OpenVPN runs (PID file, session), the
 # server's host route goes via the wifi gateway
 reset_state() {
-    rm -rf "$STATE" "$WORK/run" "$WORK/session" "$WORK/sys" "$WORK/openvpn.pid"
-    mkdir -p "$STATE" "$WORK/sys/docker0" "$WORK/sys/tun0" "$WORK/sys/lo"
+    rm -rf "$STATE" "$WORK/run" "$WORK/session" "$WORK/sys" "$WORK/openvpn.pid" "$WORK/proc"
+    mkdir -p "$STATE" "$WORK/sys/docker0" "$WORK/sys/tun0" "$WORK/sys/lo" "$WORK/proc/4242"
     mkdir -m 750 "$WORK/session"
     printf 'client\nremote 91.90.123.50 1194\nremote 91.90.123.50 80\npersist-tun\n' > "$WORK/session/profile.ovpn"
     chmod 600 "$WORK/session/profile.ovpn"
@@ -84,7 +84,7 @@ dispatch() {
         source <(sed -n "/^[a-z_]*() {\$/,/^}\$/p" "$HOOK")
         SYS_VIRTUAL_NET=$WORK/sys
         event_ok "$1" "$2" || exit 0
-        pre_gate "$WORK/openvpn.pid" "$WORK/session" || exit 0
+        pre_gate "$WORK/openvpn.pid" "$WORK/session" "$WORK/proc" || exit 0
         # shellcheck disable=SC1090
         source "$UTILS"
         # shellcheck disable=SC1090
@@ -161,6 +161,16 @@ done
 check "5 flaps within the window: 3 restores, then the rate limit" "$(cat "$STATE/calls")" \
     bash -c '[[ $(grep -c " replace " "$0") -eq 3 ]] && grep -q "rate limit" "$1"' "$STATE/calls" "$STATE/syslog"
 
+echo -e "${T_BLUE}The tunnel lost its own routes${T_NC}"
+reset_state
+suspend
+touch "$STATE/no_vpn_routes"
+dhcp 172.20.10.1
+out=$(dispatch wlan0 up)
+check "no 0/1 and 128/1 through tun0: the server route is not restored, vpn reconnect is advised" \
+    "$(cat "$STATE/syslog")" \
+    bash -c '[[ $(grep -c " replace " "$0") -eq 0 ]] && grep -q "Fix: vpn reconnect" "$1"' "$STATE/calls" "$STATE/syslog"
+
 echo -e "${T_BLUE}No VPN of ours, or events the hook ignores${T_NC}"
 reset_state
 rm -f "$STATE/ours"
@@ -174,6 +184,13 @@ suspend
 dhcp 172.20.10.1
 out=$(dispatch wlan0 up)
 check "no PID file: the pre-gate stops it before anything is sourced" "" \
+    bash -c '[[ $(grep -c " replace " "$0") -eq 0 && ! -e $1 ]]' "$STATE/calls" "$WORK/run"
+reset_state
+rm -rf "$WORK/proc/4242"
+suspend
+dhcp 172.20.10.1
+out=$(dispatch wlan0 up)
+check "a stale PID file (OpenVPN gone): the pre-gate stops it before anything is sourced" "" \
     bash -c '[[ $(grep -c " replace " "$0") -eq 0 && ! -e $1 ]]' "$STATE/calls" "$WORK/run"
 reset_state
 suspend

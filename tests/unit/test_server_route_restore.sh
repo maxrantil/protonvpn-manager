@@ -272,6 +272,31 @@ out=$(run_restore wlan0)
 expect "addresses and gateways with leading zeros are passed in plain decimal" \
     grep -qx 'ip -4 route replace 91.90.123.50/32 via 172.20.10.1 dev wlan0' "$STATE/calls"
 
+# 18. A metric too long to be a number is the worst, never metric 0
+reset_state
+printf 'default via 10.1.1.1 dev wlan0 proto dhcp metric 42949672950000000000\ndefault via 10.2.2.2 dev wlan0 proto dhcp metric 600\n' > "$STATE/routes"
+out=$(run_restore wlan0)
+expect "a metric of 20 digits never wins over metric 600" grep -q ' via 10.2.2.2 dev wlan0$' "$STATE/calls"
+
+# 19. default_routes: the one parser for default routes (shared with the hook)
+run_snippet() {
+    env -i PATH="$FAKES:$SYSBIN" STATE="$STATE" VPN_UTILS="$VPN_UTILS" "$BASH" -c '
+        set -euo pipefail
+        # shellcheck disable=SC1090
+        source "$VPN_UTILS"
+        '"$1" 2>&1
+}
+reset_state
+printf 'default via 172.20.10.1 dev wlan0 proto dhcp src 172.20.10.5 metric 600\ndefault via 192.168.050.001 dev eth1 proto dhcp metric 100\ndefault dev ppp0 scope link\ndefault via 1.2.3.4;x dev eth2 metric 5\ndefault via 10.0.0.1 dev -x metric 1\ndefault via 10.9.9.9 dev eth3 onlink\n' > "$STATE/routes"
+out=$(run_snippet 'default_routes')
+expect "default_routes lists usable routes as metric, dev, gateway (tab-separated)" \
+    test "$out" = "600${TAB}wlan0${TAB}172.20.10.1"$'\n'"100${TAB}eth1${TAB}192.168.50.1"$'\n'"0${TAB}eth3${TAB}10.9.9.9"
+out=$(run_snippet 'default_routes eth1')
+expect "default_routes <iface> fills in the device ip leaves out" \
+    test "$out" = "100${TAB}eth1${TAB}192.168.50.1"
+out=$(run_snippet 'default_routes "-x"')
+expect "default_routes refuses an invalid interface filter" test -z "$out"
+
 echo
 echo "Tests run: $TESTS_RUN, passed: $TESTS_PASSED, failed: $TESTS_FAILED"
 if [[ $TESTS_FAILED -gt 0 ]]; then

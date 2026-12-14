@@ -2,40 +2,70 @@
 # ABOUTME: Stateful stand-in for ip's route commands, for tests only (#294): a routing table in $STATE/routes
 # ABOUTME: Never touches the real routing table; installed as "ip" in a test's fake PATH
 
-# ip, stateful. $STATE/routes holds the routing table, one route per line
-# ("default via <gw> dev <if> metric <n>", "<addr> via <gw> dev <if>").
-# $STATE/tunnel exists while OpenVPN's /1 routes send everything into tun0.
-# - "route show default [dev X]": default lines (without "dev X" when
+# $STATE/routes holds the routing table, one route per line, as ip prints
+# them: "default via <gw> dev <if> [proto ..] [metric <n>]",
+# "<addr> via <gw> dev <if>" or, on-link, "<addr> dev <if>".
+# $STATE/tunnel exists while OpenVPN's /1 routes send everything into tun0;
+# $STATE/no_vpn_routes makes those /1 routes missing (tun0 lost them).
+# - "route show default [dev X]": the default lines (without "dev X" when
 #   filtered by it, as the real ip prints them)
-# - "route get <addr>": its /32 if present, else tun0 when $STATE/tunnel
-#   exists, else the lowest-metric default
+# - "route show 0.0.0.0/1 dev tun0" (and 128.0.0.0/1): the VPN's redirect
+#   route, "via 10.96.0.1" without the dev part, unless $STATE/no_vpn_routes
+# - "route get <addr>": its own route if present (via or on-link), else tun0
+#   when $STATE/tunnel exists, else the lowest-metric default route
 # - "route replace <addr>/32 via <gw> dev <if>": updates the table, recorded
-#   in $STATE/calls ("fd9-open" when the hook's lock fd leaked into ip)
+#   in $STATE/calls ("fd9-open" when the hook's lock fd leaked into ip);
+#   fails without a gateway and device, or when $STATE/replace_fails exists
 
 args=" $* "
 routes=$STATE/routes
 touch "$routes"
+
+# The metric of a default route line (none: 0)
+metric_of() {
+    local -a f
+    local i
+    read -ra f <<< "$1"
+    for ((i = 0; i < ${#f[@]} - 1; i++)); do
+        [[ ${f[i]} == metric ]] && echo "${f[i + 1]}" && return
+    done
+    echo 0
+}
+
 if [[ $args == *" replace "* ]]; then
     line="ip $*"
     [[ -e /proc/self/fd/9 ]] && line+=" fd9-open"
     echo "$line" >> "$STATE/calls"
     [[ -e $STATE/replace_fails ]] && exit 2
     while [[ $# -gt 0 && $1 != replace ]]; do shift; done
-    addr=${2%/32} gw=$4 dev=$6
-    grep -v "^$addr via " "$routes" > "$routes.new" || true
+    addr=${2%/32}
+    [[ ${3:-} == via && -n ${4:-} && ${5:-} == dev && -n ${6:-} ]] || exit 2
+    gw=$4 dev=$6
+    grep -v "^$addr " "$routes" > "$routes.new" || true
     echo "$addr via $gw dev $dev" >> "$routes.new"
     mv "$routes.new" "$routes"
 elif [[ $args == *" get "* ]]; then
     addr=${*: -1}
-    if line=$(grep -m1 "^$addr via " "$routes"); then
+    if line=$(grep -m1 "^$addr " "$routes"); then
         echo "$line src 192.0.2.5 uid 0 \\    cache "
     elif [[ -e $STATE/tunnel ]]; then
         echo "$addr via 10.96.0.1 dev tun0 src 10.96.0.26 uid 0 \\    cache "
     else
-        line=$(grep '^default ' "$routes" | sort -t' ' -k7n | head -1)
-        read -ra f <<< "$line"
-        [[ -n $line ]] && echo "$addr via ${f[2]} dev ${f[4]} src 192.0.2.5 uid 0 \\    cache "
+        best="" best_metric=""
+        while IFS= read -r line; do
+            m=$(metric_of "$line")
+            if [[ -z $best ]] || ((m < best_metric)); then
+                best=$line
+                best_metric=$m
+            fi
+        done < <(grep '^default ' "$routes")
+        if [[ -n $best ]]; then
+            read -ra f <<< "$best"
+            echo "$addr via ${f[2]} dev ${f[4]} src 192.0.2.5 uid 0 \\    cache "
+        fi
     fi
+elif [[ $args =~ \ show\ (0\.0\.0\.0|128\.0\.0\.0)/1\  ]]; then
+    [[ -e $STATE/no_vpn_routes ]] || echo "${BASH_REMATCH[1]}/1 via 10.96.0.1 "
 elif [[ $args =~ \ default\ dev\ ([^ ]+)\ $ ]]; then
     dev=${BASH_REMATCH[1]}
     grep "^default .* dev $dev " "$routes" | sed "s/ dev $dev / /"

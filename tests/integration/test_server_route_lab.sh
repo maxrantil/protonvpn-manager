@@ -92,7 +92,12 @@ ip link set lo up
 unshare -n sleep 600 &
 server_ns=$!
 pids+=("$server_ns")
-sleep 0.3
+# Wait (bounded) until the child is in its own network namespace
+for _ in $(seq 50); do
+    [[ $(readlink "/proc/$server_ns/ns/net" 2> /dev/null) != "$(readlink /proc/self/ns/net)" ]] &&
+        [[ -n $(readlink "/proc/$server_ns/ns/net" 2> /dev/null) ]] && break
+    sleep 0.1
+done
 S() { nsenter -t "$server_ns" -n -- "$@"; }
 ip link add wl0 type veth peer name gw0 netns "$server_ns"
 S ip link set lo up
@@ -104,8 +109,12 @@ ip link set wl0 up
 ip route add default via 10.0.0.1 dev wl0
 
 S openvpn --config "$LAB/server.conf" --log "$LAB/server.log" --daemon --writepid "$LAB/server.pid"
-sleep 0.5
-pids+=("$(cat "$LAB/server.pid" 2> /dev/null)")
+for _ in $(seq 50); do
+    grep -q 'Initialization Sequence Completed' "$LAB/server.log" 2> /dev/null && [[ -s $LAB/server.pid ]] && break
+    sleep 0.1
+done
+[[ -s $LAB/server.pid ]] || { result "fail setup: the server did not start"; exit 1; }
+pids+=("$(cat "$LAB/server.pid")")
 
 # This tool's session, as vpn-connector leaves it
 mkdir -m 750 /run/protonvpn-manager-session
@@ -132,6 +141,12 @@ if [[ $(route_dev) == tun0 ]]; then
     result "ok after the resume the server routes into tun0 (#294)"
 else
     result "fail after the resume the server routes into tun0 (#294): dev=$(route_dev)"
+fi
+# Negative control: without the hook the tunnel is dead
+if tunnel_ok; then
+    result "fail before the hook runs the tunnel is dead (negative control): it answered"
+else
+    result "ok before the hook runs the tunnel is dead (negative control)"
 fi
 
 # NetworkManager's up event, before DHCP put the default route back
@@ -191,10 +206,10 @@ while IFS= read -r line; do
         echo -e "  ${T_RED}✗${T_NC} ${line#fail }"
     fi
 done < "$LAB/results" 2> /dev/null
-if [[ $rc -ne 0 && $failed -eq 0 && $passed -lt 7 ]]; then
+if [[ $rc -ne 0 && $failed -eq 0 && $passed -lt 8 ]]; then
     failed=$((failed + 1))
     echo -e "  ${T_RED}✗${T_NC} the lab stopped early (rc=$rc): $(tail -5 "$LAB/inner.out" | tr '\n' '|')"
 fi
 echo
 echo "Results: $passed/$((passed + failed)) passed"
-[[ $failed -eq 0 && $passed -ge 7 ]]
+[[ $failed -eq 0 && $passed -ge 8 ]]

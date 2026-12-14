@@ -36,7 +36,9 @@ root_owned_safe() {
     (((8#${owner_mode#* } & 8#022) == 0))
 }
 
-# A real uplink: not loopback, a tunnel or a virtual device
+# A real uplink: not loopback, a tunnel or a virtual device. Bridges, bonds
+# and VLANs are virtual devices too: an uplink of that kind is not handled
+# (vpn reconnect still is).
 # Args: $1 = interface name (already checked against the name pattern)
 uplink_candidate() {
     [[ $1 != lo && $1 != tun* && $1 != tap* ]] || return 1
@@ -57,14 +59,18 @@ event_ok() {
 }
 
 # Cheap check before anything is sourced: no VPN, nothing to do. Bash
-# tests only, no forks (these events are frequent).
-# Args: $1 = OpenVPN PID file, $2 = session directory
+# builtins only, no forks (these events are frequent). The PID file must
+# name a running process; the full check (openvpn_is_ours) comes later.
+# Args: $1 = OpenVPN PID file, $2 = session directory, $3 = /proc
 pre_gate() {
-    [[ -f $1 && ! -L $1 && -s $1 && -d $2 && ! -L $2 ]]
+    local pid=""
+    [[ -f $1 && ! -L $1 && -s $1 && -d $2 && ! -L $2 ]] || return 1
+    read -r pid < "$1" || [[ -n $pid ]] || return 1
+    [[ $pid =~ ^[1-9][0-9]{0,9}$ && -d $3/$pid ]]
 }
 
 event_ok "$INTERFACE" "$ACTION" || exit 0
-pre_gate /var/run/openvpn.pid /run/protonvpn-manager-session || exit 0
+pre_gate /var/run/openvpn.pid /run/protonvpn-manager-session /proc || exit 0
 
 # Never sources user-writable code: no development-mode fallback
 VPN_DIR=/usr/local/bin
@@ -72,9 +78,12 @@ VPN_DIR=/usr/local/bin
 root_owned_safe "$VPN_DIR" && root_owned_safe "$VPN_DIR/vpn-utils" || exit 0
 # shellcheck source=src/vpn-utils
 source "$VPN_DIR/vpn-utils"
-# An older installed vpn-utils without these: do nothing
-declare -F openvpn_is_ours vpn_restore_server_route path_private run_dir_private \
-    rate_exceeded rate_record is_unicast_ipv4 > /dev/null || exit 0
+# An older installed vpn-utils without these: do nothing (logged)
+if ! declare -F openvpn_is_ours vpn_restore_server_route default_routes path_private \
+    run_dir_private rate_exceeded rate_record is_unicast_ipv4 is_ipv4 ipv4_canonical > /dev/null; then
+    timeout 2 logger -t vpn-server-route -- "[WARN] $VPN_DIR/vpn-utils is older than this hook; re-run install.sh" 2> /dev/null || true
+    exit 0
+fi
 
 # Fixed paths, set after sourcing (tests reassign them)
 RUN_DIR=/run/protonvpn-manager
@@ -101,16 +110,19 @@ LOG_MAX_LINES=200
 # Set once RUN_DIR is known to be private: only then is the log file used
 LOG_READY=0
 
-# Log to syslog, and to the private log file once RUN_DIR is checked.
-# Never fails the hook. Args: $1 = level, $2 = message
+# Log to syslog, and to the private log file once RUN_DIR is checked (then
+# trimmed to its last LOG_MAX_LINES lines). Never fails the hook; logger
+# gets 2 seconds, so a stalled syslog can't hold up NetworkManager.
+# Args: $1 = level, $2 = message
 hook_log() {
-    logger -t vpn-server-route -- "[$1] $2" 2> /dev/null 9>&- || true
+    timeout 2 logger -t vpn-server-route -- "[$1] $2" 2> /dev/null 9>&- || true
     [[ $LOG_READY == 1 ]] || return 0
     # Never write through a symlink or into anything but a regular file
     if [[ -L $LOG_FILE || (-e $LOG_FILE && ! -f $LOG_FILE) ]]; then
         return 0
     fi
-    (umask 077 && printf '%s [%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" >> "$LOG_FILE") 2> /dev/null || true
+    (umask 077 && printf '%s [%s] %s\n' "$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1)" "$1" "$2" >> "$LOG_FILE") 2> /dev/null || true
+    trim_log
 }
 
 # Keep the log file to its last LOG_MAX_LINES lines (a temp file renamed
@@ -118,10 +130,11 @@ hook_log() {
 trim_log() {
     local lines tmp
     [[ $LOG_READY == 1 && -f $LOG_FILE && ! -L $LOG_FILE ]] || return 0
-    lines=$(wc -l < "$LOG_FILE" 2> /dev/null) || return 0
+    lines=$(wc -l < "$LOG_FILE" 2> /dev/null 9>&-) || return 0
     ((lines > LOG_MAX_LINES)) || return 0
-    tmp=$(umask 077 && mktemp -- "$LOG_FILE.XXXXXX" 2> /dev/null) || return 0
-    if ! tail -n "$LOG_MAX_LINES" -- "$LOG_FILE" > "$tmp" 2> /dev/null || ! mv -f -- "$tmp" "$LOG_FILE" 2> /dev/null; then
+    tmp=$(umask 077 && mktemp -- "$LOG_FILE.XXXXXX" 2> /dev/null 9>&-) || return 0
+    if ! tail -n "$LOG_MAX_LINES" -- "$LOG_FILE" > "$tmp" 2> /dev/null 9>&- ||
+        ! mv -f -- "$tmp" "$LOG_FILE" 2> /dev/null 9>&-; then
         rm -f -- "$tmp"
     fi
     return 0
@@ -137,44 +150,42 @@ session_trusted() {
 # Is 50-vpn-reconnect running (holding its lock)? The lock file is only
 # opened, read-only, when it is a regular file: never created, never
 # followed through a symlink, never a FIFO that would block.
+# Returns: 0 when 50-vpn-reconnect holds the lock
 reconnect_busy() {
-    local busy=1
+    local held=no
     [[ -f $RECONNECT_LOCK && ! -L $RECONNECT_LOCK ]] || return 1
     { exec 8< "$RECONNECT_LOCK"; } 2> /dev/null || return 1
-    flock -n 8 || busy=0
+    if ! flock -n 8; then
+        held=yes
+    fi
     exec 8<&-
-    return "$busy"
+    [[ $held == yes ]]
+}
+
+# Are OpenVPN's redirect routes (0.0.0.0/1 and 128.0.0.0/1 through the
+# tunnel) still in place? Only then does everything but the server stay in
+# the tunnel. Without them OpenVPN would reconnect with nothing routed
+# through it, so the hook does not restore the server route then.
+tunnel_routes_present() {
+    local net
+    for net in 0.0.0.0/1 128.0.0.0/1; do
+        [[ -n $(ip -4 -o route show "$net" dev "$VPN_TUNNEL_INTERFACE" 2> /dev/null 9>&-) ]] || return 1
+    done
 }
 
 # The interface the kernel prefers for the internet: the lowest-metric
-# default route through a real uplink with a usable gateway (no metric
-# counts as 0). Prints its name, or nothing.
+# usable default route (default_routes, vpn-utils) through a real uplink,
+# never the tunnel. Prints its name, or nothing.
 pick_uplink() {
-    local line dev via metric best="" pick="" i
-    local -a tok=()
-    while IFS= read -r line; do
-        read -ra tok <<< "$line"
-        [[ ${tok[0]:-} == default ]] || continue
-        dev=""
-        via=""
-        metric=0
-        for ((i = 1; i < ${#tok[@]} - 1; i++)); do
-            if [[ ${tok[i]} == dev ]]; then
-                dev=${tok[i + 1]}
-            elif [[ ${tok[i]} == via ]]; then
-                via=${tok[i + 1]}
-            elif [[ ${tok[i]} == metric && ${tok[i + 1]} =~ ^[0-9]{1,9}$ ]]; then
-                metric=$((10#${tok[i + 1]}))
-            fi
-        done
-        [[ $dev =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ && $dev != "$VPN_TUNNEL_INTERFACE" ]] || continue
+    local metric dev via best="" pick=""
+    while IFS=$'\t' read -r metric dev via; do
+        [[ $dev != "$VPN_TUNNEL_INTERFACE" ]] || continue
         uplink_candidate "$dev" || continue
-        is_unicast_ipv4 "$via" || continue
         if [[ -z $best ]] || ((metric < best)); then
             best=$metric
             pick=$dev
         fi
-    done < <(ip -4 -o route show default 2> /dev/null 9>&- || true)
+    done < <(default_routes)
     [[ -z $pick ]] || printf '%s\n' "$pick"
 }
 
@@ -220,6 +231,11 @@ run_hook() {
     # Another run is restoring
     flock -n 9 || return 0
 
+    if ! tunnel_routes_present; then
+        hook_log WARN "The VPN's routes through the tunnel are gone; not restoring the server route. Fix: vpn reconnect"
+        return 0
+    fi
+
     local uplink out rc=0
     uplink=$(pick_uplink)
     if [[ -z $uplink ]]; then
@@ -232,11 +248,12 @@ run_hook() {
     fi
 
     out=$(vpn_restore_server_route "$uplink" 9>&-) || rc=$?
-    if [[ $rc -eq 10 || $rc -eq 2 ]]; then
-        rate_record "$TIMES_FILE" "$RATE_MAX" || true
-    fi
+    case "$rc" in
+        0) ;;
+        2 | 10) rate_record "$TIMES_FILE" "$RATE_MAX" || true ;;
+        *) hook_log ERROR "vpn_restore_server_route returned $rc for $uplink; nothing restored. Fix: vpn reconnect" ;;
+    esac
     log_result "$out"
-    trim_log
     return 0
 }
 

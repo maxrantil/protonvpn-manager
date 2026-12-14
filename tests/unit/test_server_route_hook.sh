@@ -159,13 +159,17 @@ test_shape() {
     event_line=$(grep -n '^event_ok ' "$HOOK" | head -1 | cut -d: -f1)
     gate_line=$(grep -n '^pre_gate ' "$HOOK" | head -1 | cut -d: -f1)
     source_line=$(grep -n '^source ' "$HOOK" | head -1 | cut -d: -f1)
-    guard_line=$(grep -n '^declare -F ' "$HOOK" | head -1 | cut -d: -f1)
+    guard_line=$(grep -nE '^(if ! )?declare -F ' "$HOOK" | head -1 | cut -d: -f1)
     check "the event is checked, then the pre-gate, before vpn-utils is sourced" \
         "event=$event_line gate=$gate_line source=$source_line" \
         test -n "$event_line" -a -n "$gate_line" -a -n "$source_line" \
         -a "${event_line:-0}" -lt "${gate_line:-0}" -a "${gate_line:-0}" -lt "${source_line:-0}"
-    check "the pre-gate uses the fixed PID file and session dir" "" \
-        grep -qx 'pre_gate /var/run/openvpn.pid /run/protonvpn-manager-session || exit 0' "$HOOK"
+    check "the pre-gate uses the fixed PID file, session dir and /proc" "" \
+        grep -qx 'pre_gate /var/run/openvpn.pid /run/protonvpn-manager-session /proc || exit 0' "$HOOK"
+    check "the version-skew guard names every vpn-utils function the hook needs" "" \
+        bash -c 'g=$(sed -n "/^if ! declare -F /,/> \/dev\/null/p" "$0"); for f in openvpn_is_ours vpn_restore_server_route default_routes path_private run_dir_private rate_exceeded rate_record is_unicast_ipv4 is_ipv4 ipv4_canonical; do grep -qw "$f" <<< "$g" || exit 1; done' "$HOOK"
+    check "logger runs under a timeout (a stalled syslog can't hold up NetworkManager)" "" \
+        bash -c 'grep -q "timeout [0-9] logger " "$0" && ! grep -qE "^\s+logger " "$0"' "$HOOK"
     check "a version-skew guard follows the source line" "guard=$guard_line source=$source_line" \
         test -n "$guard_line" -a "${guard_line:-0}" -gt "${source_line:-0}" -a "${guard_line:-0}" -le "$((${source_line:-0} + 3))"
     local name value line
@@ -212,13 +216,21 @@ echo -e "${T_BLUE}Pre-gate (before sourcing)${T_NC}"
 test_pre_gate() {
     reset_state
     echo 4242 > "$WORK/pid"
-    check "passes with a non-empty PID file and the session dir" "" fn pre_gate "$WORK/pid" "$WORK/session"
-    check "stops without a PID file" "" bash -c '! fn pre_gate "$0/nopid" "$0/session" > /dev/null' "$WORK"
+    mkdir -p "$WORK/proc/4242"
+    check "passes with a live PID in the PID file and the session dir" "" \
+        fn pre_gate "$WORK/pid" "$WORK/session" "$WORK/proc"
+    echo 4343 > "$WORK/dead.pid"
+    check "stops when the PID file names a process that is gone (stale)" "" \
+        bash -c '! fn pre_gate "$0/dead.pid" "$0/session" "$0/proc" > /dev/null' "$WORK"
+    printf '4242;id\n' > "$WORK/odd.pid"
+    check "stops when the PID file holds more than a number" "" \
+        bash -c '! fn pre_gate "$0/odd.pid" "$0/session" "$0/proc" > /dev/null' "$WORK"
+    check "stops without a PID file" "" bash -c '! fn pre_gate "$0/nopid" "$0/session" "$0/proc" > /dev/null' "$WORK"
     : > "$WORK/empty.pid"
-    check "stops with an empty PID file" "" bash -c '! fn pre_gate "$0/empty.pid" "$0/session" > /dev/null' "$WORK"
-    check "stops without the session dir" "" bash -c '! fn pre_gate "$0/pid" "$0/nosession" > /dev/null' "$WORK"
+    check "stops with an empty PID file" "" bash -c '! fn pre_gate "$0/empty.pid" "$0/session" "$0/proc" > /dev/null' "$WORK"
+    check "stops without the session dir" "" bash -c '! fn pre_gate "$0/pid" "$0/nosession" "$0/proc" > /dev/null' "$WORK"
     ln -sf "$WORK/pid" "$WORK/link.pid"
-    check "stops with a symlinked PID file" "" bash -c '! fn pre_gate "$0/link.pid" "$0/session" > /dev/null' "$WORK"
+    check "stops with a symlinked PID file" "" bash -c '! fn pre_gate "$0/link.pid" "$0/session" "$0/proc" > /dev/null' "$WORK"
     check "the pre-gate forks nothing (bash tests only)" "" \
         bash -c '! sed -n "/^pre_gate() {\$/,/^}\$/p" "$0" | grep -qE "\\$\\(|stat|cat |head "' "$HOOK"
 }
@@ -231,6 +243,10 @@ test_uplink() {
         test "$(fn pick_uplink)" = wlan0
     printf 'default via 172.20.10.1 dev wlan0 proto dhcp metric 600\ndefault via 192.168.1.1 dev eth0 proto dhcp metric 100\n' > "$STATE/routes"
     check "wifi and Ethernet both up: the lowest metric wins (eth0)" "" test "$(fn pick_uplink)" = eth0
+    printf 'default via 192.168.1.1 dev eth0 proto dhcp metric 100\ndefault via 172.20.10.1 dev wlan0 proto dhcp metric 600\n' > "$STATE/routes"
+    check "the same with the routes listed the other way round" "" test "$(fn pick_uplink)" = eth0
+    check "pick_uplink uses the shared default_routes parser" "" \
+        bash -c 'sed -n "/^pick_uplink() {\$/,/^}\$/p" "$0" | grep -q default_routes' "$HOOK"
     printf 'default via 172.20.10.1 dev wlan0 proto dhcp metric 600\ndefault dev ppp0 scope link metric 10\n' > "$STATE/routes"
     check "a default route without a gateway is not an uplink" "" test "$(fn pick_uplink)" = wlan0
     printf 'default via 10.96.0.1 dev tun0 metric 1\ndefault via 1.2.3.4;x dev eth0 metric 5\n' > "$STATE/routes"
@@ -307,6 +323,18 @@ test_gating() {
     check "a symlinked run dir: nothing happens" "" test ! -s "$STATE/calls"
 }
 test_gating
+
+echo -e "${T_BLUE}run_hook: only while the VPN's own routes remain${T_NC}"
+test_vpn_routes() {
+    local out
+    reset_state
+    touch "$STATE/no_vpn_routes"
+    out=$(run_hook_fn)
+    check "tun0 lost its 0/1 and 128/1 routes: no restore, a warning with the fix" "$(cat "$STATE/syslog")" \
+        bash -c '[[ -f $0 && ! -s $0 ]] && grep -q "routes through the tunnel are gone.*vpn reconnect" "$1"' \
+        "$STATE/calls" "$STATE/syslog"
+}
+test_vpn_routes
 
 echo -e "${T_BLUE}run_hook: locks${T_NC}"
 test_locks() {
@@ -399,6 +427,19 @@ test_logging() {
         test -z "$(find "$WORK/run" -name 'server-route.log.*')"
 
     reset_state
+    mkdir -p "$WORK/run" && chmod 700 "$WORK/run"
+    seq 1 250 | sed 's/^/old line /' > "$WORK/run/server-route.log"
+    : > "$STATE/routes"
+    out=$(run_hook_fn)
+    check "the log is trimmed on a path that restores nothing, too" "$(wc -l < "$WORK/run/server-route.log")" \
+        bash -c '[[ $(wc -l < "$0") -le 200 ]] && tail -1 "$0" | grep -q "No uplink"' "$WORK/run/server-route.log"
+
+    reset_state
+    out=$(run_hook_fn 'vpn_restore_server_route() { return 7; }')
+    check "an unexpected status from the restore is logged as an error" "$(cat "$STATE/syslog")" \
+        bash -c 'grep -q "vpn_restore_server_route returned 7" "$1" && [[ $0 == *rc=0* ]]' "$out" "$STATE/syslog"
+
+    reset_state
     touch "$STATE/replace_fails"
     out=$(run_hook_fn)
     check "a failed restore is logged as an error with the fix, and the hook still returns 0" \
@@ -406,6 +447,14 @@ test_logging() {
         bash -c 'grep -q "Could not restore the VPN server route.*vpn reconnect" "$1" && [[ $0 == *rc=0* ]]' "$out" "$STATE/syslog"
 }
 test_logging
+
+echo -e "${T_BLUE}Kill switch (PDR R5)${T_NC}"
+# The kill switch lets the server through by destination only (the exact
+# rule is asserted in test_hardening.sh, 13b/13c): a server route restored
+# through a new gateway is not blocked by a rule tied to the old one
+check "the kill switch's server rules match the destination only (no -o, no -s)" "" \
+    bash -c 'r=$(grep -E "CHAIN_NAME -d \\\$allow_ip" "$0"); [[ -n $r ]] && ! grep -qE " -[os] " <<< "$r"' \
+    "$PROJECT_ROOT/src/vpn-kill-switch"
 
 echo -e "${T_BLUE}41 runs before 50${T_NC}"
 test_order() {

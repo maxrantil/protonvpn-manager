@@ -561,22 +561,64 @@ ipv4_canonical() {
     printf '%d.%d.%d.%d\n' "$((10#$a))" "$((10#$b))" "$((10#$c))" "$((10#$d))"
 }
 
+# The usable IPv4 default routes, one per line: <metric> <dev> <gateway>,
+# tab-separated, the gateway in plain decimal. Usable: a valid interface
+# name and a unicast gateway (via); a default route without one (a
+# point-to-point link) is left out. No metric counts as 0; a metric too long
+# to be a plain number counts as the worst. With <iface>, only the routes on
+# it (ip leaves "dev <iface>" out of those lines).
+# Args: $1 (optional) = interface
+default_routes() {
+    local filter=${1:-} line dev via metric i
+    local -a tok=() cmd=(ip -4 -o route show default)
+    if [[ -n $filter ]]; then
+        [[ $filter =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ ]] || return 0
+        cmd+=(dev "$filter")
+    fi
+    while IFS= read -r line; do
+        read -ra tok <<< "$line"
+        [[ ${tok[0]:-} == default ]] || continue
+        dev=$filter
+        via=""
+        metric=0
+        for ((i = 1; i < ${#tok[@]} - 1; i++)); do
+            if [[ ${tok[i]} == dev && -z $filter ]]; then
+                dev=${tok[i + 1]}
+            elif [[ ${tok[i]} == via ]]; then
+                via=${tok[i + 1]}
+            elif [[ ${tok[i]} == metric ]]; then
+                if [[ ${tok[i + 1]} =~ ^[0-9]{1,18}$ ]]; then
+                    metric=$((10#${tok[i + 1]}))
+                else
+                    metric=999999999999999999
+                fi
+            fi
+        done
+        [[ $dev =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ ]] || continue
+        is_unicast_ipv4 "$via" || continue
+        printf '%s\t%s\t%s\n' "$metric" "$dev" "$(ipv4_canonical "$via")"
+    done < <("${cmd[@]}" 2> /dev/null 9>&-)
+}
+
 # Make the VPN server reachable again through the uplink <iface>. After a
 # resume or a network change the server's host route ("<server>/32 via
 # <gateway>") is gone or stale; OpenVPN (persist-tun) keeps tun0 and its
 # /1 routes and never re-adds it, so its own packets loop into tun0 (#294).
 #
-# Reads the server addresses from VPN_SESSION_PROFILE (the caller checked
-# that it is trusted) and VPN_TUNNEL_INTERFACE. For every server address
-# that routes into the tunnel, or through anything but <iface>'s default
-# gateway, runs: ip -4 route replace <addr>/32 via <gateway> dev <iface>.
-# A server on <iface>'s own subnet (no gateway) is left alone.
+# The caller passes a real uplink (not a virtual device; the hook picks it)
+# and has checked that VPN_SESSION_PROFILE is trusted; VPN_TUNNEL_INTERFACE
+# names the tunnel. For every server address that routes into the tunnel,
+# or through anything but <iface>'s default gateway, runs:
+#   ip -4 route replace <addr>/32 via <gateway> dev <iface>
+# A server on <iface>'s own subnet (no gateway) is left alone. Every
+# "remote" address that needs it gets a route, private ranges included
+# (self-hosted servers); the Proton profiles list one IP.
 #
 # Output, one tab-separated line per event: <verb> <addr> <gateway> <iface>
 #   restored  the route was replaced
 #   failed    ip refused the replace
-#   skip      nothing to do: no gateway on <iface> ("-" for addr and
-#             gateway), or no usable server address ("-" for addr)
+#   skip      nothing to do: no gateway on <iface> (addr and gateway "-"),
+#             or no usable server address (addr "-", the gateway given)
 # Returns: 0 nothing changed, 10 at least one route restored (none
 # failed), 2 at least one replace failed, 1 invalid <iface>
 vpn_restore_server_route() {
@@ -586,33 +628,21 @@ vpn_restore_server_route() {
     local -A seen=()
     [[ $iface =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ && $iface != "$tunnel" ]] || return 1
 
-    # The gateway: the lowest-metric default route on <iface> with a usable
-    # via (no metric counts as 0)
-    while IFS= read -r line; do
-        read -ra tok <<< "$line"
-        [[ ${tok[0]:-} == default ]] || continue
-        via=""
-        metric=0
-        for ((i = 1; i < ${#tok[@]} - 1; i++)); do
-            if [[ ${tok[i]} == via ]]; then
-                via=${tok[i + 1]}
-            elif [[ ${tok[i]} == metric && ${tok[i + 1]} =~ ^[0-9]{1,9}$ ]]; then
-                metric=$((10#${tok[i + 1]}))
-            fi
-        done
-        is_unicast_ipv4 "$via" || continue
+    # The gateway: the lowest-metric usable default route on <iface>
+    while IFS=$'\t' read -r metric dev via; do
         if [[ -z $best ]] || ((metric < best)); then
             best=$metric
-            gw=$(ipv4_canonical "$via")
+            gw=$via
         fi
-    done < <(ip -4 -o route show default dev "$iface" 2> /dev/null || true)
+    done < <(default_routes "$iface")
     if [[ -z $gw ]]; then
         printf 'skip\t-\t-\t%s\n' "$iface"
         return 0
     fi
 
-    # The server addresses: "remote <addr> ..." lines (not comments), IPv4
-    # unicast only, each once, in profile order. At most 64 KiB is read.
+    # The server addresses: lines whose first word is "remote" (so comments
+    # never count; a "remote" in a <connection> block does), IPv4 unicast
+    # only, each once, in profile order. At most 64 KiB is read.
     if [[ -f $VPN_SESSION_PROFILE ]]; then
         while IFS= read -r line || [[ -n $line ]]; do
             line=${line%$'\r'}
@@ -623,7 +653,7 @@ vpn_restore_server_route() {
             [[ -z ${seen[$addr]:-} ]] || continue
             seen[$addr]=1
             addrs+=("$addr")
-        done < <(head -c 65536 -- "$VPN_SESSION_PROFILE" 2> /dev/null || true)
+        done < <(head -c 65536 -- "$VPN_SESSION_PROFILE" 2> /dev/null)
     fi
     if ((${#addrs[@]} == 0)); then
         printf 'skip\t-\t%s\t%s\n' "$gw" "$iface"
@@ -631,7 +661,7 @@ vpn_restore_server_route() {
     fi
 
     for addr in "${addrs[@]}"; do
-        line=$(ip -4 -o route get "$addr" 2> /dev/null | head -1) || line=""
+        line=$(ip -4 -o route get "$addr" 2> /dev/null 9>&- | head -1) || line=""
         [[ -n $line ]] || continue
         read -ra tok <<< "$line"
         dev=""
@@ -651,7 +681,7 @@ vpn_restore_server_route() {
                 continue
             fi
         fi
-        if ip -4 route replace "$addr/32" via "$gw" dev "$iface" 2> /dev/null; then
+        if ip -4 route replace "$addr/32" via "$gw" dev "$iface" 2> /dev/null 9>&-; then
             printf 'restored\t%s\t%s\t%s\n' "$addr" "$gw" "$iface"
             restored=1
         else
@@ -696,4 +726,5 @@ export -f rate_prune
 export -f rate_record
 export -f is_unicast_ipv4
 export -f ipv4_canonical
+export -f default_routes
 export -f vpn_restore_server_route
