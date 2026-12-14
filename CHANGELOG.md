@@ -96,6 +96,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- After OpenVPN crashed (kill -9) with `persist-tun`, `vpn status` and
+  `vpn doctor` only said DNS was blocked; the dead tunnel kept the VPN's
+  routes and took all traffic. They now name the crashed tunnel, with
+  `Fix: vpn cleanup` (#306). `vpn cleanup` also removes the route to the
+  last VPN server that the crash left behind.
 - No VPN and no internet after a resume from suspend (#294): the wifi going
   down dropped OpenVPN's route to the VPN server, and with `persist-tun` it
   never re-added it, so its packets looped into the dead tunnel until
