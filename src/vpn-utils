@@ -265,6 +265,8 @@ clear_stale_vpn_state() {
         echo -e "\033[1;33mRemoving a kill switch left from an earlier connection (no VPN is running)\033[0m"
     fi
     release_vpn_network_state > /dev/null 2>&1 || true
+    # OpenVPN's host route to its server, which a crash leaves behind (#306)
+    remove_stale_server_routes || true
 }
 
 # Read KEY=value from the user's ~/.config/vpn/config (quotes stripped),
@@ -706,6 +708,52 @@ vpn_restore_server_route() {
     return 0
 }
 
+# Remove the host route to the VPN server that a crashed OpenVPN left
+# behind ("<server>/32 via <gateway> dev <if>"; #306). Call only when no VPN
+# runs. The server addresses come from OpenVPN's session log (root-owned,
+# in the root-owned session directory): the server it connected to and the
+# /32 routes it added. Only a host route through a gateway, outside the
+# tunnel, is removed; anything unreadable or untrusted removes nothing.
+# Uses VPN_SESSION_DIR (default /run/protonvpn-manager-session) and
+# VPN_TUNNEL_INTERFACE (default tun0). Always returns 0.
+remove_stale_server_routes() {
+    local dir=${VPN_SESSION_DIR:-/run/protonvpn-manager-session}
+    local tunnel=${VPN_TUNNEL_INTERFACE:-tun0} log addr line via dev i
+    local -a tok=()
+    local -A seen=()
+    log=$dir/openvpn.log
+    [[ -d $dir && -f $log ]] || return 0
+    path_private "$dir" 022 && path_private "$log" 022 || return 0
+    while IFS= read -r addr; do
+        is_unicast_ipv4 "$addr" || continue
+        addr=$(ipv4_canonical "$addr")
+        [[ -z ${seen[$addr]:-} ]] || continue
+        seen[$addr]=1
+        line=$(ip -4 -o route show "$addr/32" 2> /dev/null | head -1) || line=""
+        read -ra tok <<< "$line"
+        [[ ${tok[0]:-} == "$addr" ]] || continue
+        via=""
+        dev=""
+        for ((i = 1; i < ${#tok[@]} - 1; i++)); do
+            if [[ ${tok[i]} == via && -z $via ]]; then
+                via=${tok[i + 1]}
+            elif [[ ${tok[i]} == dev && -z $dev ]]; then
+                dev=${tok[i + 1]}
+            fi
+        done
+        is_unicast_ipv4 "$via" || continue
+        [[ $dev =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ && $dev != "$tunnel" ]] || continue
+        via=$(ipv4_canonical "$via")
+        if sudo ip -4 route del "$addr/32" via "$via" dev "$dev" 2> /dev/null; then
+            echo "Removed the route to the last VPN server ($addr)"
+        else
+            echo "Could not remove the route to $addr (via $via dev $dev); it is harmless"
+        fi
+    done < <(head -c 1048576 -- "$log" 2> /dev/null |
+        sed -nE 's/.*Peer Connection Initiated with \[AF_INET\]([0-9.]+):[0-9]+.*/\1/p; s/.*net_route_v4_add: ([0-9.]+)\/32 via .*/\1/p')
+    return 0
+}
+
 # Export functions for use in other scripts
 export -f notify_event
 export -f log_message
@@ -740,3 +788,4 @@ export -f is_unicast_ipv4
 export -f ipv4_canonical
 export -f default_routes
 export -f vpn_restore_server_route
+export -f remove_stale_server_routes
