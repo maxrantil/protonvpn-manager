@@ -48,6 +48,16 @@ ln -s /usr/bin/* "$SYSBIN"/ 2> /dev/null
 for tool in ip iptables ip6tables nft sudo doas su pkexec openvpn nmcli resolvconf stat; do
     rm -f "$SYSBIN/$tool"
 done
+# ping: records its arguments (and "fd9-open" when fd 9 leaked) in
+# $STATE/pings; exits $STATE/ping_rc (default 0)
+cat > "$FAKES/ping" << 'EOF'
+#!/bin/bash
+line="ping $*"
+[[ -e /proc/self/fd/9 ]] && line+=" fd9-open"
+echo "$line" >> "$STATE/pings"
+exit "$(cat "$STATE/ping_rc" 2> /dev/null || echo 0)"
+EOF
+chmod +x "$FAKES/ping"
 # sudo: records the command in $STATE/calls, then runs it unprivileged
 printf '#!/bin/bash\necho "sudo $*" >> "$STATE/calls"\nexec "$@"\n' > "$FAKES/sudo"
 chmod +x "$FAKES/sudo"
@@ -64,7 +74,9 @@ ln -s "$PROJECT_ROOT/tests/fakes/fake-stat-root" "$FAKES/stat"
 cat > "$FAKES/ip" << 'EOF'
 #!/bin/bash
 args=" $* "
-if [[ $args == *" link show "* ]]; then
+if [[ $args =~ \ show\ 0\.0\.0\.0/1\ dev\  ]]; then
+    cat "$STATE/vpn_route" 2> /dev/null
+elif [[ $args == *" link show "* ]]; then
     # tun0 exists unless $STATE/no_tun0; no WireGuard interface
     [[ $args == *"type wireguard"* ]] && exit 0
     [[ -e $STATE/no_tun0 ]] && exit 1
@@ -442,6 +454,103 @@ touch "$STATE/del_fails"
 out=$(run_cleanup)
 expect "a failed removal is reported and cleanup goes on (rc 0)" \
     bash -c '[[ $0 == *"Could not remove the route to 149.50.216.193"* && $0 == *rc=0* ]]' "$out"
+
+# 21. tunnel_gateway_probe (#308): one ping to the VPN gateway through the tunnel
+run_probe() {
+    env -i PATH="$FAKES:$SYSBIN" STATE="$STATE" VPN_UTILS="$VPN_UTILS" "$BASH" -c '
+        set -euo pipefail
+        # shellcheck disable=SC1090
+        source "$VPN_UTILS"
+        exec 9> /dev/null
+        rc=0
+        tunnel_gateway_probe "$1" || rc=$?
+        echo "rc=$rc"
+    ' _ "$1" 2>&1
+}
+reset_state
+printf '0.0.0.0/1 via 10.96.0.1 \n' > "$STATE/vpn_route"
+out=$(run_probe tun0)
+expect "the probe pings the VPN gateway once, through the tunnel (rc 0)" \
+    bash -c '[[ $0 == *rc=0* ]] && grep -qE "^ping (-[a-zA-Z0-9]+ )*.*-I tun0 .*10\.96\.0\.1( |$)" "$1" && [[ $(wc -l < "$1") -eq 1 ]]' "$out" "$STATE/pings"
+expect "the lock fd does not leak into ping" bash -c '! grep -q fd9-open "$0"' "$STATE/pings"
+echo 1 > "$STATE/ping_rc"
+out=$(run_probe tun0)
+expect "no answer: rc 1" grep -q 'rc=1' <<< "$out"
+rm -f "$STATE/ping_rc" "$STATE/pings"
+: > "$STATE/vpn_route"
+out=$(run_probe tun0)
+expect "no redirect route: inconclusive (rc 2), no ping" bash -c '[[ $0 == *rc=2* && ! -e $1 ]]' "$out" "$STATE/pings"
+printf '0.0.0.0/1 via 1.2.3.4;x \n' > "$STATE/vpn_route"
+out=$(run_probe tun0)
+expect "a hostile gateway: inconclusive (rc 2), no ping" bash -c '[[ $0 == *rc=2* && ! -e $1 ]]' "$out" "$STATE/pings"
+printf '0.0.0.0/1 via 010.096.000.001 \n' > "$STATE/vpn_route"
+out=$(run_probe tun0)
+expect "the gateway reaches ping in plain decimal" grep -q ' 10.96.0.1' "$STATE/pings"
+rm -f "$STATE/pings"
+out=$(run_probe '-x')
+expect "an invalid tunnel name: inconclusive (rc 2), no ping" bash -c '[[ $0 == *rc=2* && ! -e $1 ]]' "$out" "$STATE/pings"
+
+# 22. restore_grace_active (#308): a valid, root-owned restore record for
+# this OpenVPN process (its PID), under <grace> s old
+run_grace() {
+    env -i PATH="$FAKES:$SYSBIN" STATE="$STATE" VPN_UTILS="$VPN_UTILS" "$BASH" -c '
+        set -euo pipefail
+        # shellcheck disable=SC1090
+        source "$VPN_UTILS"
+        if restore_grace_active "$@"; then echo yes; else echo no; fi
+    ' _ "$@" 2>&1
+}
+R="$WORK/restored"
+rm -f "$STATE/not_root"
+echo "1000000 4242" > "$R"
+expect "age grace-1, same OpenVPN: within the grace" test "$(run_grace "$R" 90 4242 1000089)" = yes
+expect "age == grace: outside" test "$(run_grace "$R" 90 4242 1000090)" = no
+expect "age grace+1: outside" test "$(run_grace "$R" 90 4242 1000091)" = no
+expect "another OpenVPN process (PID): no grace" test "$(run_grace "$R" 90 4343 1000010)" = no
+expect "grace 0 turns it off" test "$(run_grace "$R" 0 4242 1000010)" = no
+expect "a leading-zero grace (090) is read as decimal" test "$(run_grace "$R" 090 4242 1000089)" = yes
+expect "a grace that is not a number gives no grace" test "$(run_grace "$R" '1;id' 4242 1000010)" = no
+expect "a future record (clock moved back) gives no grace" test "$(run_grace "$R" 90 4242 999000)" = no
+printf '1000000 4242\n1000080 4242\n' > "$R"
+expect "a record of more than one line gives no grace" test "$(run_grace "$R" 90 4242 1000085)" = no
+printf 'abc 4242\n' > "$R"
+expect "a corrupt record gives no grace" test "$(run_grace "$R" 90 4242 1000010)" = no
+echo "1000000 4242" > "$R"
+echo "$R" > "$STATE/not_root"
+expect "a record not owned by root gives no grace" test "$(run_grace "$R" 90 4242 1000010)" = no
+rm -f "$STATE/not_root" "$R"
+expect "no record: no grace" test "$(run_grace "$R" 90 4242 1000010)" = no
+echo "1000000 4242" > "$WORK/real-restored"
+ln -s "$WORK/real-restored" "$R"
+expect "a symlinked record gives no grace" test "$(run_grace "$R" 90 4242 1000010)" = no
+rm -f "$R"
+
+# 23. restore_record_update (#308, in 41): one grace per incident. The record
+# is rewritten for a new OpenVPN process, or once the old one is older than
+# <rearm> s; never while a recent one for the same process exists (a
+# flapping link can't keep the grace going)
+run_update() {
+    env -i PATH="$FAKES:$SYSBIN" STATE="$STATE" VPN_UTILS="$VPN_UTILS" "$BASH" -c '
+        set -euo pipefail
+        # shellcheck disable=SC1090
+        source "$VPN_UTILS"
+        restore_record_update "$@"
+    ' _ "$@" 2>&1
+}
+run_update "$R" 4242 600 1000000
+expect "no record yet: written as \"<now> <pid>\", mode 600" \
+    bash -c '[[ $(cat "$0") == "1000000 4242" && $(stat -c %a "$0") == 600 ]]' "$R"
+run_update "$R" 4242 600 1000300
+expect "same OpenVPN, 300 s later: not re-armed" test "$(cat "$R")" = "1000000 4242"
+run_update "$R" 4242 600 1000600
+expect "same OpenVPN, 600 s later: re-armed (a new incident)" test "$(cat "$R")" = "1000600 4242"
+run_update "$R" 5151 600 1000610
+expect "a new OpenVPN process: re-armed at once" test "$(cat "$R")" = "1000610 5151"
+printf 'junk\n' > "$R"
+run_update "$R" 4242 600 1000700
+expect "a corrupt record is replaced" test "$(cat "$R")" = "1000700 4242"
+run_update "$R" '42;x' 600 1000800
+expect "an invalid PID writes nothing" test "$(cat "$R")" = "1000700 4242"
 
 echo
 echo "Tests run: $TESTS_RUN, passed: $TESTS_PASSED, failed: $TESTS_FAILED"

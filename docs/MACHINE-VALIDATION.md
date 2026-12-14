@@ -215,9 +215,14 @@ best-vpn-profile clear
 
 `install.sh` doesn't install these two (it does install `40-vpn-dns-repair`,
 see §10, and `41-vpn-server-route`, see §11). Only do this if you want
-auto-reconnect. After a resume, `41` restores the server route first; `50`
-then still reconnects, because the tunnel is down while it recovers (#308
-tracks making `50` recognise a tunnel that is recovering).
+auto-reconnect. After a resume, `41` restores the server route first, and
+`50` then leaves the recovering tunnel alone for `AUTO_RECONNECT_GRACE`
+seconds (default 90; #308).
+
+- [ ] With auto-reconnect on: suspend and resume while connected. Expect
+      `Recovering after a server route restore; not reconnecting` in
+      `~/.local/state/vpn/reconnect.log` and no second connect, and the VPN back
+      within 90 s.
 
 ```bash
 sudo install -o root -g root -m 755 etc/elogind/system-sleep/50-vpn-sleep /lib/elogind/system-sleep/

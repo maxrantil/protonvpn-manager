@@ -784,6 +784,193 @@ test_dispatcher_trust_checks() {
     fi
 }
 
+# --- #308: tell a wedged tunnel from a recovering one -----------------------
+# Run the hook's flow functions with stubs; every stub appends to a trace.
+# Args: $1 = shell code run after the stubs (e.g. "reconnect_after_check down")
+# Env knobs (files in $W): healthy, probe_rc, ours, grace, busy_lock, cooldown_ok
+run_flow() {
+    local W=$1
+    shift
+    env -i PATH=/usr/bin:/bin W="$W" HOOK="$DISPATCHER_HOOK" CODE="$1" "$BASH" -c '
+        set -euo pipefail
+        # shellcheck disable=SC1090
+        source <(sed -n "/^[a-z_]*() {\$/,/^}\$/p" "$HOOK")
+        RUN_DIR=$W/run
+        SERVER_ROUTE_LOCK=$RUN_DIR/server-route.lock
+        RESTORED_FILE=$RUN_DIR/server-route.restored
+        VPN_PID_FILE=$W/openvpn.pid
+        VPN_TUNNEL_INTERFACE=tun0
+        GRACE=90
+        trace() { echo "$*" >> "$W/trace"; }
+        log_event() { trace "log $1 $2"; }
+        vpn_is_healthy() { trace health; [[ -e $W/healthy ]]; }
+        tunnel_gateway_probe() { trace "probe $1"; return "$(cat "$W/probe_rc" 2> /dev/null || echo 0)"; }
+        openvpn_is_ours() { [[ -e $W/ours ]]; }
+        openvpn_pid_read() { tr -cd "0-9" < "$1"; }
+        restore_grace_active() { trace "grace-check $1 $2 $3"; [[ -e $W/grace ]]; }
+        acquire_lock() { trace lock; }
+        check_cooldown() { trace cooldown; [[ ! -e $W/cooldown_blocks ]]; }
+        validate_profile() { trace validate; echo /p.ovpn; }
+        attempt_reconnect() { trace "reconnect $1"; }
+        eval "$CODE"
+    ' 2>&1
+}
+
+new_flow() {
+    local W
+    W=$(mktemp -d)
+    mkdir -p "$W/run"
+    echo 4242 > "$W/openvpn.pid"
+    touch "$W/ours"
+    echo "$W"
+}
+
+assert_flow() {
+    local name=$1 ok=$2 detail=$3
+    start_test "$name"
+    if [[ $ok == yes ]]; then
+        log_test "PASS" "$CURRENT_TEST"
+        TESTS_PASSED=$((TESTS_PASSED + 1))
+    else
+        log_test "FAIL" "$CURRENT_TEST: $detail"
+        FAILED_TESTS+=("$CURRENT_TEST")
+        TESTS_FAILED=$((TESTS_FAILED + 1))
+    fi
+}
+
+test_reconnect_decision() {
+    local W out
+    W=$(new_flow)
+    touch "$W/healthy"
+    out=$(run_flow "$W" 'reconnect_decision')
+    assert_flow "#308 decision: healthy tunnel, probe answers -> healthy" "$([[ $out == healthy ]] && echo yes)" "$out"
+    echo 2 > "$W/probe_rc"
+    out=$(run_flow "$W" 'reconnect_decision')
+    assert_flow "#308 decision: healthy tunnel, probe inconclusive -> healthy (never reconnect on doubt)" "$([[ $out == healthy ]] && echo yes)" "$out"
+    echo 1 > "$W/probe_rc"
+    out=$(run_flow "$W" 'reconnect_decision')
+    assert_flow "#308 decision: tunnel up but the probe fails -> wedged" "$([[ $out == wedged ]] && echo yes)" "$out"
+    rm -f "$W/healthy" "$W/trace"
+    out=$(run_flow "$W" 'reconnect_decision')
+    assert_flow "#308 decision: unhealthy -> down, without probing" \
+        "$([[ $out == down ]] && ! grep -q probe "$W/trace" && echo yes)" "$out; $(cat "$W/trace")"
+    touch "$W/healthy"
+    rm -f "$W/probe_rc"
+    out=$(run_flow "$W" 'unset -f tunnel_gateway_probe; reconnect_decision')
+    assert_flow "#308 decision: an older vpn-utils without the probe -> today's rule (healthy)" "$([[ $out == healthy ]] && echo yes)" "$out"
+    rm -f "$W/trace"
+    run_flow "$W" 'unset -f openvpn_pid_read; touch "$W/grace"; reconnect_after_check down' > /dev/null
+    out=$(tr '\n' '|' < "$W/trace")
+    assert_flow "#308 flow: an older vpn-utils without openvpn_pid_read -> no grace, reconnects as before" \
+        "$([[ $out == *"reconnect /p.ovpn"* ]] && echo yes)" "$out"
+    rm -f "$W/grace"
+    rm -rf "$W"
+}
+
+test_reconnect_after_check_order() {
+    local W out
+    W=$(new_flow)
+    run_flow "$W" 'reconnect_after_check down' > /dev/null
+    out=$(tr '\n' '|' < "$W/trace")
+    assert_flow "#308 flow: lock, grace check, cooldown, validate, reconnect - in that order" \
+        "$([[ $out == "lock|grace-check $W/run/server-route.restored 90 4242|cooldown|validate|reconnect /p.ovpn|" ]] && echo yes)" "$out"
+
+    : > "$W/trace"
+    touch "$W/grace"
+    run_flow "$W" 'reconnect_after_check down' > /dev/null
+    out=$(tr '\n' '|' < "$W/trace")
+    assert_flow "#308 flow: within the grace after a restore -> logged, no reconnect" \
+        "$([[ $out == *"Recovering after a server route restore"* && $out != *reconnect\ /p* && $out != *cooldown* ]] && echo yes)" "$out"
+
+    : > "$W/trace"
+    rm -f "$W/ours"
+    run_flow "$W" 'reconnect_after_check down' > /dev/null
+    out=$(tr '\n' '|' < "$W/trace")
+    assert_flow "#308 flow: a grace record but not this tool's OpenVPN -> reconnects" \
+        "$([[ $out == *"reconnect /p.ovpn"* ]] && echo yes)" "$out"
+
+    : > "$W/trace"
+    touch "$W/ours"
+    rm -f "$W/grace"
+    run_flow "$W" 'reconnect_after_check wedged' > /dev/null
+    out=$(tr '\n' '|' < "$W/trace")
+    assert_flow "#308 flow: wedged and no grace -> says so, then reconnects" \
+        "$([[ $out == *"not passing traffic"* && $out == *"reconnect /p.ovpn"* ]] && echo yes)" "$out"
+
+    # 41 holds its lock (mid-restore): 50 waits at most 1 s, then does not reconnect
+    : > "$W/trace"
+    touch "$W/run/server-route.lock"
+    local start elapsed
+    start=$(date +%s%N)
+    (
+        exec 7> "$W/run/server-route.lock"
+        flock 7
+        sleep 3
+    ) &
+    local holder=$!
+    sleep 0.2
+    run_flow "$W" 'reconnect_after_check down' > /dev/null
+    elapsed=$((($(date +%s%N) - start) / 1000000))
+    kill "$holder" 2> /dev/null
+    wait "$holder" 2> /dev/null
+    out=$(tr '\n' '|' < "$W/trace")
+    assert_flow "#308 flow: 41 still restoring after 1 s -> no reconnect, logged" \
+        "$([[ $out == *"still being restored"* && $out != *"reconnect /p"* ]] && echo yes)" "$out"
+    assert_flow "#308 flow: the wait on 41 is bounded (about 1 s)" \
+        "$([[ $elapsed -lt 2500 ]] && echo yes)" "${elapsed} ms"
+
+    : > "$W/trace"
+    rm -f "$W/run/server-route.lock"
+    mkfifo "$W/run/server-route.lock"
+    DISPATCHER_HOOK="$DISPATCHER_HOOK" timeout 5 bash -c "$(declare -f run_flow); run_flow '$W' 'reconnect_after_check down'" > /dev/null 2>&1
+    out=$(tr '\n' '|' < "$W/trace")
+    assert_flow "#308 flow: a FIFO planted as 41's lock is not opened (no hang)" \
+        "$([[ $out == *"reconnect /p.ovpn"* ]] && echo yes)" "$out"
+    rm -rf "$W"
+}
+
+test_reconnect_grace_config() {
+    local value expected out
+    for pair in "120:120" "0:0" "600:600" "601:90" "abc:90" "090:90" "1;id:90" ":90"; do
+        value=${pair%%:*}
+        expected=${pair#*:}
+        # shellcheck disable=SC2034,SC2153  # read and set by the extracted load_config
+        out=$(
+            DEFAULT_COOLDOWN=30
+            DEFAULT_MAX_ATTEMPTS=3
+            DEFAULT_GRACE=90
+            CONFIG_FILE=$(mktemp)
+            printf 'AUTO_RECONNECT=true\nAUTO_RECONNECT_GRACE=%s\n' "$value" > "$CONFIG_FILE"
+            user_cat() { cat "$1"; }
+            eval "$(sed -n '/^load_config() {/,/^}/p' "$DISPATCHER_HOOK")"
+            load_config
+            rm -f "$CONFIG_FILE"
+            echo "$GRACE"
+        )
+        assert_flow "#308 config: AUTO_RECONNECT_GRACE='$value' -> $expected" "$([[ $out == "$expected" ]] && echo yes)" "got '$out'"
+    done
+}
+
+test_connectivity_change_passes() {
+    local out
+    # shellcheck disable=SC2034  # read by the extracted validate_inputs
+    out=$(
+        INTERFACE="" ACTION=connectivity-change
+        eval "$(sed -n '/^validate_inputs() {/,/^}/p' "$DISPATCHER_HOOK")"
+        validate_inputs
+        echo passed
+    )
+    assert_flow "#308: connectivity-change (no interface) reaches the hook's logic" "$([[ $out == passed ]] && echo yes)" "$out"
+    # shellcheck disable=SC2034  # read by the extracted validate_inputs
+    out=$(
+        INTERFACE="" ACTION=up
+        eval "$(sed -n '/^validate_inputs() {/,/^}/p' "$DISPATCHER_HOOK")"
+        validate_inputs
+        echo passed
+    )
+    assert_flow "#308: up with no interface is still ignored" "$([[ $out != passed ]] && echo yes)" "$out"
+}
+
 # ============================================================================
 # RUN ALL TESTS
 # ============================================================================
@@ -834,6 +1021,10 @@ main() {
     test_security_logs_security_events
     test_dispatcher_no_dev_fallback
     test_dispatcher_trust_checks
+    test_reconnect_decision
+    test_reconnect_after_check_order
+    test_reconnect_grace_config
+    test_connectivity_change_passes
 
     # Print summary
     show_test_summary

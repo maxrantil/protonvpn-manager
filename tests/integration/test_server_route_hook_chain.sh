@@ -90,13 +90,15 @@ dispatch() {
         # shellcheck disable=SC1090
         source <(sed -n "/^[a-z_]*() {\$/,/^}\$/p" "$HOOK")
         # shellcheck disable=SC1090
-        source <(grep -E "^(RATE_MAX|RATE_WINDOW|LOG_MAX_LINES)=[0-9]+\$" "$HOOK")
+        source <(grep -E "^(RATE_MAX|RATE_WINDOW|LOG_MAX_LINES|RESTORE_REARM)=[0-9]+\$" "$HOOK")
         SYS_VIRTUAL_NET=$WORK/sys
         RUN_DIR=$WORK/run
         LOCK_FILE=$RUN_DIR/server-route.lock
         TIMES_FILE=$RUN_DIR/server-route.times
         LOG_FILE=$RUN_DIR/server-route.log
         RECONNECT_LOCK=$RUN_DIR/reconnect.lock
+        RESTORED_FILE=$RUN_DIR/server-route.restored
+        VPN_PID_FILE=$WORK/openvpn.pid
         SESSION_DIR=$WORK/session
         VPN_SESSION_PROFILE=$SESSION_DIR/profile.ovpn
         VPN_TUNNEL_INTERFACE=tun0
@@ -129,6 +131,34 @@ check "connectivity-change after that: nothing more to do" "$(cat "$STATE/calls"
 check "the log file tells the story: one wait, one restore" "$(cat "$WORK/run/server-route.log" 2> /dev/null)" \
     test "$(logged 'No uplink')" -eq 1 -a "$(logged 'Restored the VPN server route')" -eq 1
 check "one restore recorded for the rate limit" "" test "$(wc -l < "$WORK/run/server-route.times")" -eq 1
+
+echo -e "${T_BLUE}41's restore, then 50-vpn-reconnect's grace (#308)${T_NC}"
+RECONNECT_HOOK="$PROJECT_ROOT/etc/NetworkManager/dispatcher.d/50-vpn-reconnect"
+# 50's in_restore_grace on the same sandbox, with the real vpn-utils helpers
+grace_says() {
+    env -i PATH="$SANDBOX_PATH" STATE="$STATE" WORK="$WORK" HOOK="$RECONNECT_HOOK" UTILS="$UTILS" "$BASH" -c '
+        set -euo pipefail
+        # shellcheck disable=SC1090
+        source "$UTILS"
+        # shellcheck disable=SC1090
+        source <(sed -n "/^in_restore_grace() {\$/,/^}\$/p" "$HOOK")
+        RESTORED_FILE=$WORK/run/server-route.restored
+        VPN_PID_FILE=$WORK/openvpn.pid
+        GRACE=90
+        openvpn_is_ours() { [[ -e $STATE/ours ]]; }
+        if in_restore_grace; then echo grace; else echo reconnect; fi
+    ' 2>&1
+}
+reset_state
+suspend
+dhcp 172.20.10.1
+out=$(dispatch wlan0 up)
+check "after 41 restores the route, 50 sees the grace and does not reconnect" "$(grace_says)" \
+    test "$(grace_says)" = grace
+echo "$(($(date +%s) - 200)) 4242" > "$WORK/run/server-route.restored"
+check "once the grace is over, 50 reconnects as before" "$(grace_says)" test "$(grace_says)" = reconnect
+echo "$(date +%s) 5151" > "$WORK/run/server-route.restored"
+check "a record for another OpenVPN process gives no grace" "" test "$(grace_says)" = reconnect
 
 echo -e "${T_BLUE}Network change: a stale route through the old network's gateway${T_NC}"
 reset_state
