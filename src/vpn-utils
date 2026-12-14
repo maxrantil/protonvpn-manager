@@ -736,6 +736,78 @@ vpn_restore_server_route() {
     return 0
 }
 
+# Does the tunnel pass traffic? One ping to the VPN gateway, through the
+# tunnel: the "via" of its redirect route "0.0.0.0/1 via <gw>" (Proton's
+# topology subnet gives tun0 no peer address; #308). Output is never shown.
+# Args: $1 = tunnel interface
+# Returns: 0 it answers, 1 it doesn't, 2 inconclusive (no usable gateway)
+tunnel_gateway_probe() {
+    local tunnel=${1:-} line gw="" i
+    local -a tok=()
+    [[ $tunnel =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ ]] || return 2
+    line=$(ip -4 -o route show 0.0.0.0/1 dev "$tunnel" 2> /dev/null 9>&- | head -1) || line=""
+    read -ra tok <<< "$line"
+    for ((i = 0; i < ${#tok[@]} - 1; i++)); do
+        if [[ ${tok[i]} == via ]]; then
+            gw=${tok[i + 1]}
+            break
+        fi
+    done
+    is_unicast_ipv4 "$gw" || return 2
+    gw=$(ipv4_canonical "$gw")
+    # Two tries: one lost reply must not look like a dead tunnel
+    timeout 4 ping -n -c2 -i0.5 -W2 -I "$tunnel" -- "$gw" > /dev/null 2>&1 9>&- 8>&- 200>&- || return 1
+}
+
+# Read a restore record: one line "<epoch> <pid>". Prints "<epoch> <pid>",
+# or fails for a missing, symlinked, non-root-owned (or group/other
+# writable), multi-line or corrupt record. Args: $1 = record file
+restore_record_read() {
+    local record=$1 line="" extra=""
+    [[ -f $record ]] && path_private "$record" 022 || return 1
+    { IFS= read -r line && IFS= read -r extra; } < "$record" 2> /dev/null || true
+    [[ -z $extra && $line =~ ^[1-9][0-9]{0,11}\ [1-9][0-9]{0,9}$ ]] || return 1
+    printf '%s\n' "$line"
+}
+
+# Was the server route restored for this OpenVPN process less than <grace>
+# seconds ago (#308)? A record of another process, from the future, or
+# anything restore_record_read refuses gives no grace; grace 0 turns it off.
+# Args: $1 = record, $2 = grace (s), $3 = OpenVPN PID, $4 (optional) = now
+restore_grace_active() {
+    local record=$1 grace=$2 pid=$3 now=${4:-} rec epoch rpid
+    [[ $grace =~ ^[0-9]{1,3}$ ]] && ((10#$grace > 0)) || return 1
+    [[ $pid =~ ^[1-9][0-9]{0,9}$ ]] || return 1
+    rec=$(restore_record_read "$record") || return 1
+    epoch=${rec% *}
+    rpid=${rec#* }
+    [[ $rpid == "$pid" ]] || return 1
+    [[ -n $now ]] || now=$(date +%s)
+    [[ $now =~ ^[0-9]{1,12}$ ]] || return 1
+    ((epoch <= 10#$now && 10#$now - epoch < 10#$grace))
+}
+
+# Record a server route restore for OpenVPN process <pid> (#308, used by
+# 41-vpn-server-route): one grace per incident. The record is rewritten for
+# a new process, or once its time is <rearm> s old; never while a recent
+# record for the same process exists, so a flapping link can't keep
+# extending the grace. Written with rate_write (atomic, mode 600).
+# Args: $1 = record, $2 = OpenVPN PID, $3 = rearm (s), $4 (optional) = now
+restore_record_update() {
+    local record=$1 pid=$2 rearm=$3 now=${4:-} rec epoch rpid
+    [[ $pid =~ ^[1-9][0-9]{0,9}$ && $rearm =~ ^[0-9]{1,5}$ ]] || return 1
+    [[ -n $now ]] || now=$(date +%s)
+    [[ $now =~ ^[1-9][0-9]{0,11}$ ]] || return 1
+    if rec=$(restore_record_read "$record"); then
+        epoch=${rec% *}
+        rpid=${rec#* }
+        if [[ $rpid == "$pid" ]] && ((epoch <= now && now - epoch < 10#$rearm)); then
+            return 0
+        fi
+    fi
+    rate_write "$record" "$now $pid"
+}
+
 # Remove the host route to the VPN server that a crashed OpenVPN left
 # behind ("<server>/32 via <gateway> dev <if>"; #306). Call only when no VPN
 # runs. The server address comes from OpenVPN's session log (root-owned, in
@@ -824,3 +896,7 @@ export -f ipv4_canonical
 export -f default_routes
 export -f vpn_restore_server_route
 export -f remove_stale_server_routes
+export -f tunnel_gateway_probe
+export -f restore_grace_active
+export -f restore_record_read
+export -f restore_record_update
