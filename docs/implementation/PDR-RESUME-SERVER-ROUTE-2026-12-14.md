@@ -468,8 +468,7 @@ slow and slow is fast".
   - **PR A (refactor, no behaviour change)** does §1 step 1. It moves `is_ipv4`
     and `is_root_private` to `vpn-utils`, adds `path_private`,
     `run_dir_private`, `rate_exceeded` and `rate_record`, and moves `40` and
-    the kill switch onto them. Its existing suites must pass unchanged. It
-    gets its own issue.
+    the kill switch onto them. Its existing suites must pass unchanged. Its issue is #307.
   - **PR B (#294)** does §1 steps 2-8, on master after PR A is merged.
 
 ## 10. Agent Review (2026-12-14, v0.1)
@@ -518,7 +517,7 @@ slow and slow is fast".
 ## 11. Approval
 
 - [x] PDR approved 2026-12-14 (D1-D3; Q1-Q3 decided in §9)
-- [ ] Follow-up issue: `vpn_is_healthy` recognises a wedged or recovering tunnel (D3)
-- [ ] Issue and PR A: shared hook helpers (refactor, no behaviour change)
+- [x] Follow-up issue #308: `vpn_is_healthy` recognises a wedged or recovering tunnel (D3)
+- [ ] Issue #307 and PR A: shared hook helpers (refactor, no behaviour change)
 - [ ] PR B: #294 implementation on `feat/issue-294-resume-recovery`, rebased on PR A (TDD, §1 order)
 - [ ] Phase doc and session handoff after each PR
