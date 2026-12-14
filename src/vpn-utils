@@ -450,49 +450,85 @@ run_dir_private() {
     (umask 077 && mkdir -p -- "$dir") 2> /dev/null || return 1
     [[ -d $dir && ! -L $dir && -O $dir ]] || return 1
     mode=$(stat -c %a -- "$dir" 2> /dev/null) || return 1
-    [[ $mode =~ ^[0-7]{3,4}$ ]] || return 1
+    # stat prints mode 044 as "44"
+    [[ $mode =~ ^[0-7]{1,4}$ ]] || return 1
     ((((8#$mode) & 8#022) == 0))
 }
 
-# Print the valid entries of the times file $1, oldest first: plain epoch
-# seconds not in the future (a clock moved back drops them). A missing or
-# symlinked file has none. Args: $1 = file, $2 = now
+# Rate limiting for the root hooks. A times file holds epoch seconds, one
+# per line, newest last. It lives in a private run directory (the caller
+# checked it with run_dir_private and holds its lock).
+
+# Print the last $2 (max) valid entries of the times file $1, oldest first.
+# Valid: plain epoch seconds, not in the future (a clock moved back drops
+# them). A missing or symlinked file has none. Args: $1 = file, $2 = max,
+# $3 = now
 rate_times() {
     local line
-    [[ -f $1 && ! -L $1 ]] || return 0
-    while IFS= read -r line || [[ -n $line ]]; do
-        [[ $line =~ ^[1-9][0-9]{0,11}$ ]] || continue
-        ((line <= $2)) || continue
-        printf '%s\n' "$line"
-    done < "$1"
+    local -a kept=()
+    if [[ -f $1 && ! -L $1 ]]; then
+        while IFS= read -r line || [[ -n $line ]]; do
+            [[ $line =~ ^[1-9][0-9]{0,11}$ ]] || continue
+            ((line <= $3)) || continue
+            kept+=("$line")
+        done < "$1"
+    fi
+    [[ ${#kept[@]} -le $2 ]] || kept=("${kept[@]: -$2}")
+    [[ ${#kept[@]} -eq 0 ]] || printf '%s\n' "${kept[@]}"
 }
 
-# True if the times file $1 already holds $2 (max) entries within the last
-# $3 (window) seconds. Read-only: a run that is limited leaves no trace.
+# Replace the times file $1 with the remaining arguments: a temp file in
+# the same directory renamed over it, so a symlink is replaced, never
+# written through. Mode 600.
+rate_write() {
+    local file=$1 tmp
+    shift
+    tmp=$(umask 077 && mktemp -- "$file.XXXXXX" 2> /dev/null) || return 1
+    if ! printf '%s\n' "$@" > "$tmp" 2> /dev/null || ! mv -f -- "$tmp" "$file" 2> /dev/null; then
+        rm -f -- "$tmp"
+        return 1
+    fi
+}
+
+# True if max and window are sane: 1-9999 entries, 1-999999 seconds
+rate_args_ok() {
+    [[ $1 =~ ^[1-9][0-9]{0,3}$ && $2 =~ ^[1-9][0-9]{0,5}$ ]]
+}
+
+# True if the last $2 (max) entries of the times file $1 all fall within
+# the last $3 (window) seconds. Read-only. Bad arguments count as limited
+# (fail closed: a loop guard never switches itself off).
 rate_exceeded() {
     local file=$1 max=$2 window=$3 now t recent=0
-    [[ $max =~ ^[1-9][0-9]{0,3}$ && $window =~ ^[1-9][0-9]{0,5}$ ]] || return 1
+    rate_args_ok "$max" "$window" || return 0
     now=$(date +%s)
     while IFS= read -r t; do
         ((now - t < window)) && recent=$((recent + 1))
-    done < <(rate_times "$file" "$now")
+    done < <(rate_times "$file" "$max" "$now")
     ((recent >= max))
 }
 
-# Record a run now in the times file $1, keeping only its last $2 (max)
-# valid entries ($3, the window, is checked for symmetry with
-# rate_exceeded). The file is replaced, never written through a symlink,
-# and is mode 600.
-rate_record() {
-    local file=$1 max=$2 window=$3 now
+# Rewrite the times file $1 with only its last $2 (max) valid entries,
+# adding none: what a limited run leaves behind
+rate_prune() {
+    local file=$1 max=$2
     local -a kept=()
-    [[ $max =~ ^[1-9][0-9]{0,3}$ && $window =~ ^[1-9][0-9]{0,5}$ ]] || return 1
+    [[ $max =~ ^[1-9][0-9]{0,3}$ ]] || return 1
+    mapfile -t kept < <(rate_times "$file" "$max" "$(date +%s)")
+    rate_write "$file" "${kept[@]}"
+}
+
+# Record a run now in the times file $1, keeping its last $2 (max) valid
+# entries including this one
+rate_record() {
+    local file=$1 max=$2 now
+    local -a kept=()
+    [[ $max =~ ^[1-9][0-9]{0,3}$ ]] || return 1
     now=$(date +%s)
-    mapfile -t kept < <(rate_times "$file" "$now")
+    mapfile -t kept < <(rate_times "$file" "$max" "$now")
     kept+=("$now")
     [[ ${#kept[@]} -le $max ]] || kept=("${kept[@]: -max}")
-    rm -f -- "$file"
-    (umask 077 && printf '%s\n' "${kept[@]}" > "$file") 2> /dev/null || return 1
+    rate_write "$file" "${kept[@]}"
 }
 
 # Export functions for use in other scripts
@@ -519,5 +555,8 @@ export -f path_private
 export -f is_root_private
 export -f run_dir_private
 export -f rate_times
+export -f rate_write
+export -f rate_args_ok
 export -f rate_exceeded
+export -f rate_prune
 export -f rate_record

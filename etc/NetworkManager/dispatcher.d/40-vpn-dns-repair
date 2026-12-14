@@ -38,8 +38,9 @@ VPN_DIR=/usr/local/bin
 root_owned_safe "$VPN_DIR" && root_owned_safe "$VPN_DIR/vpn-utils" || exit 0
 # shellcheck source=src/vpn-utils
 source "$VPN_DIR/vpn-utils"
-# An older installed vpn-utils without the shared helpers: do nothing
-declare -F run_dir_private rate_exceeded rate_record > /dev/null || exit 0
+# An older installed vpn-utils without the shared helpers: do nothing.
+# These are the entry points; the helpers they call come with them.
+declare -F run_dir_private rate_exceeded rate_prune rate_record > /dev/null || exit 0
 
 # Fixed paths, set after sourcing (tests reassign them)
 RESOLV_CONF=/etc/resolv.conf
@@ -67,13 +68,16 @@ dns_log() {
 }
 
 # Has this hook already repaired RATE_MAX times within RATE_WINDOW seconds?
-# The times file keeps at most the last RATE_MAX epoch seconds (rate_record
-# in vpn-utils drops lines that are not plain numbers and timestamps in the
-# future). A limited run is not recorded.
+# The times file keeps at most the last RATE_MAX epoch seconds (vpn-utils
+# drops lines that are not plain numbers and timestamps in the future). A
+# limited run is not recorded; it only prunes the file.
 # Returns: 0 when limited
 rate_limited() {
-    rate_exceeded "$TIMES_FILE" "$RATE_MAX" "$RATE_WINDOW" && return 0
-    rate_record "$TIMES_FILE" "$RATE_MAX" "$RATE_WINDOW" || true
+    if rate_exceeded "$TIMES_FILE" "$RATE_MAX" "$RATE_WINDOW"; then
+        rate_prune "$TIMES_FILE" "$RATE_MAX" || true
+        return 0
+    fi
+    rate_record "$TIMES_FILE" "$RATE_MAX" || true
     return 1
 }
 

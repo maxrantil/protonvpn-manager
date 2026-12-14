@@ -15,6 +15,7 @@ source "$VPN_DIR/vpn-error-handler"
 
 # Detect the real user when running as root (sleep/network hooks, sudo).
 # HOME may be unset or /root there; never guess between several logged-in users.
+# vpn-utils also provides is_root_private and is_ipv4 (shared with the root hooks)
 # shellcheck source=src/vpn-utils
 source "$VPN_DIR/vpn-utils"
 REAL_USER=""
@@ -152,8 +153,6 @@ run_privileged() {
         sudo -n "$@"
     fi
 }
-
-# is_root_private and is_ipv4 come from vpn-utils (shared with the root hooks)
 
 # True if the session directory and the regular file $1 in it are root's alone
 session_file_trusted() {

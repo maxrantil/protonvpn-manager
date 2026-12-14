@@ -117,9 +117,10 @@ run_repair() {
         UTILS="$PROJECT_ROOT/src/vpn-utils" RESOLV_OVERRIDE="${RESOLV_OVERRIDE:-}" RUN_DIR_OVERRIDE="${RUN_DIR_OVERRIDE:-}" \
         PRE="${1:-:}" "$BASH" -c '
         set -euo pipefail
-        # shellcheck disable=SC1090
         # The hook sources vpn-utils (shared helpers) before its own functions
+        # shellcheck disable=SC1090
         source "$UTILS"
+        # shellcheck disable=SC1090
         source <(sed -n "/^[a-z_]*() {\$/,/^}\$/p" "$HOOK")
         # The hook'"'"'s own rate-limit policy
         source <(grep -E "^RATE_(MAX|WINDOW)=[0-9]+\$" "$HOOK")
@@ -322,6 +323,17 @@ test_rate_limit() {
     check "a limited run is not recorded (times file unchanged)" "$(cat "$WORK/run/dns-repair.times")" \
         cmp -s "$WORK/times.before" "$WORK/run/dns-repair.times"
     rm -f "$WORK/times.before"
+
+    # A limited run still prunes the file: junk and older entries go, the
+    # last 3 stay, nothing is added
+    reset_state
+    now=$(date +%s)
+    mkdir -p "$WORK/run"
+    printf '%s\n' abc $((now - 500)) '$(id)' $((now - 3)) $((now - 2)) $((now - 1)) > "$WORK/run/dns-repair.times"
+    out=$(run_repair)
+    check "a limited run with a corrupt times file: limited, file pruned to the last 3" \
+        "$out; $(cat "$WORK/run/dns-repair.times")" \
+        test "$(repairs)" -eq 0 -a "$(cat "$WORK/run/dns-repair.times")" = "$(printf '%s\n' $((now - 3)) $((now - 2)) $((now - 1)))"
 
     reset_state
     now=$(date +%s)
