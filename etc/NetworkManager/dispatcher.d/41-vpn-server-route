@@ -177,8 +177,8 @@ tunnel_routes_present() {
 # usable default route (default_routes, vpn-utils) through a real uplink,
 # never the tunnel. Prints its name, or nothing.
 pick_uplink() {
-    local metric dev via best="" pick=""
-    while IFS=$'\t' read -r metric dev via; do
+    local metric dev best="" pick=""
+    while IFS=$'\t' read -r metric dev _; do
         [[ $dev != "$VPN_TUNNEL_INTERFACE" ]] || continue
         uplink_candidate "$dev" || continue
         if [[ -z $best ]] || ((metric < best)); then
