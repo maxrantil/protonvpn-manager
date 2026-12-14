@@ -4,6 +4,9 @@
 
 If your WiFi reconnects but you have no internet, the kill switch is likely blocking traffic (by design - protecting you from data leaks).
 
+With the kill switch **off** and no internet after a resume from suspend, see
+[Scenario 6](#scenario-6-no-vpn-and-no-internet-after-a-resume) instead.
+
 ```bash
 # Restore internet immediately
 sudo vpn-kill-switch disable
@@ -124,7 +127,9 @@ sudo vpn-kill-switch enable
 
 ### Scenario 4: DNS fails after a crash (leftover DNS guard)
 
-OpenVPN died without cleaning up (kill -9, a crash, resume from suspend).
+OpenVPN died without cleaning up (kill -9, a crash). After a resume, where
+OpenVPN usually still runs, see
+[Scenario 6](#scenario-6-no-vpn-and-no-internet-after-a-resume) first.
 Websites by IP address may work, but no names resolve. While connected, the
 DNS guard (`VPN_DNS_GUARD`) rejects DNS outside the tunnel; with no VPN it
 blocks all DNS that doesn't go through Tailscale.
@@ -183,7 +188,52 @@ To undo the NetworkManager DNS setup (the drop-in and the hook):
 ```
 
 It removes both files, reloads NetworkManager's config, drops
-NetworkManager's leftover resolvconf entry and rebuilds resolv.conf.
+NetworkManager's leftover resolvconf entry and rebuilds resolv.conf. It leaves
+the `41-vpn-server-route` hook (Scenario 6) in place.
+
+### Scenario 6: No VPN and no internet after a resume
+
+**Fix it now:**
+
+```bash
+vpn reconnect                       # if that fails: vpn cleanup && vpn connect se
+```
+
+Suspend took the wifi down, which drops the route to the VPN server. OpenVPN
+still runs and keeps its tunnel routes, but can't reach the server: nothing
+gets through, VPN or plain internet (#294). The `41-vpn-server-route` hook
+normally puts the route back when the wifi returns, and OpenVPN reconnects by
+itself, typically within a minute.
+
+To see why it didn't (before or after the fix):
+
+```bash
+ip route get 1.1.1.1                # "dev tun0" with no internet: the tunnel is stuck
+ls /etc/NetworkManager/dispatcher.d/41-vpn-server-route
+ls /run/protonvpn-manager/          # server-route.log exists once the hook has acted
+cat /run/protonvpn-manager/server-route.log
+```
+
+To check the server's own route, its IP is the address after `[AF_INET]` in
+the last line of
+`grep 'Peer Connection Initiated' /run/protonvpn-manager-session/openvpn.log`;
+`ip route get <server-ip>` shows `dev tun0` while the route is missing. The
+hook's log says what it did:
+
+- `Restored the VPN server route`: the route is back; OpenVPN reconnects
+  within its retry time.
+- `No gateway on <if> yet` or `No uplink`: the network wasn't ready; the next
+  NetworkManager event retries.
+- `rate limit`: more than 3 restores in 30 seconds; the next event after
+  that retries.
+- `Could not restore`, `No IPv4 server address` or `routes through the
+  tunnel are gone`: the hook can't fix this one; run `vpn reconnect`.
+
+No log file at all, with the hook installed: the installed `vpn-utils` may be
+older than the hook (that warning goes to syslog only). Re-run `./install.sh`.
+
+No log file and no hook: re-run `./install.sh`. It installs the hook whenever
+NetworkManager runs, also with `--no-nm-dns`.
 
 ---
 

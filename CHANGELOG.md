@@ -96,6 +96,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- No VPN and no internet after a resume from suspend (#294): the wifi going
+  down dropped OpenVPN's route to the VPN server, and with `persist-tun` it
+  never re-added it, so its packets looped into the dead tunnel until
+  `vpn reconnect`. The new `41-vpn-server-route` NetworkManager dispatcher
+  hook restores the route through the new gateway when the link comes back,
+  and OpenVPN reconnects by itself, with the kill switch and auto-reconnect
+  off. It also replaces a stale route after a move to another network.
+  `install.sh` installs it whenever NetworkManager runs (also with
+  `--no-nm-dns`); `uninstall.sh` removes it. Log:
+  `/run/protonvpn-manager/server-route.log`.
 - `vpn cleanup` after OpenVPN was killed (kill -9, crash) left the VPN's DNS
   entry, the DNS and IPv6 guards and the kill switch in place, so DNS stayed
   broken; it now releases them when no VPN is running (#295). With the kill

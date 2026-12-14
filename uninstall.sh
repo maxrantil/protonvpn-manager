@@ -205,6 +205,23 @@ remove_vpn_directory() {
 	log_info "Source directory kept: $VPN_DIR (delete it manually if you no longer need it)"
 }
 
+# Remove the 41-vpn-server-route hook install.sh puts in NetworkManager
+# (#294), and a temp file a failed install may have left. NetworkManager
+# reads its dispatcher scripts on every event: nothing to restart.
+remove_server_route_hook() {
+	local dir=/etc/NetworkManager/dispatcher.d
+	if [[ -f $dir/41-vpn-server-route ]]; then
+		if sudo rm -f "$dir/41-vpn-server-route"; then
+			log_success "Removed $dir/41-vpn-server-route"
+		else
+			log_warning "Could not remove $dir/41-vpn-server-route"
+		fi
+	fi
+	if [[ -e $dir/.41-vpn-server-route.tmp ]]; then
+		sudo rm -f "$dir/.41-vpn-server-route.tmp" 2>/dev/null || true
+	fi
+}
+
 check_package_removal() {
 	log_info "Checking for package removal options..."
 
@@ -337,6 +354,7 @@ main() {
 	cleanup_temp_files
 	backup_user_data
 	remove_vpn_directory
+	remove_server_route_hook
 	check_package_removal
 
 	# Verification

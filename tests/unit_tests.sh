@@ -228,6 +228,8 @@ run_unit_tests() {
         unit/test_dns_mismatch.sh
         unit/test_dns_repair_hook.sh
         unit/test_hook_helpers.sh
+        unit/test_server_route_restore.sh
+        unit/test_server_route_hook.sh
         unit/test_install_nm_dns.sh
         unit/test_process_detection.sh
         unit/test_profile_resolution.sh
@@ -239,6 +241,8 @@ run_unit_tests() {
         unit/test_vpn_doctor.sh
         integration/test_best_fast_connection.sh
         integration/test_dns_persistence.sh
+        integration/test_server_route_hook_chain.sh
+        integration/test_server_route_lab.sh
         security/test_credentials_security.sh
         security/test_openvpn_path_hardcoding.sh
         test_log_security.sh

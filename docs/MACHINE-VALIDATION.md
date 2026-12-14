@@ -11,7 +11,8 @@ doesn't match, stop and collect the logs listed in
 Changes covered: #231 hardening, #233 fastest server, #234 DNS and session
 files, #235 clean-up, #236 faster connect, #237 tests/CI, #241 kill switch
 clean-up, #243 IPv6/DNS leaks, #245 country selection, #247 and #255 test-suite
-safety, #295 DNS guard and NetworkManager DNS (§10).
+safety, #295 DNS guard and NetworkManager DNS (§10), #294 VPN recovery after
+a resume (§11).
 
 ---
 
@@ -50,6 +51,12 @@ git checkout master && git pull
       stat -c '%U %G %a %n' /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf
       ```
 - [ ] Running `./install.sh` again prints `Unchanged: .../protonvpn-manager-dns.conf`.
+- [ ] With NetworkManager running, the installer also prints
+      `Installed: /etc/NetworkManager/dispatcher.d/41-vpn-server-route`, with
+      or without `--no-nm-dns`. The hook is `root root`, mode 755:
+      ```bash
+      stat -c '%U %G %a %n' /etc/NetworkManager/dispatcher.d/41-vpn-server-route
+      ```
 
 ## 2. Profiles and credentials
 
@@ -207,7 +214,10 @@ best-vpn-profile clear
 ## 9. Optional: sleep and network hooks
 
 `install.sh` doesn't install these two (it does install `40-vpn-dns-repair`,
-see §10). Only do this if you want auto-reconnect.
+see §10, and `41-vpn-server-route`, see §11). Only do this if you want
+auto-reconnect. After a resume, `41` restores the server route first; `50`
+then still reconnects, because the tunnel is down while it recovers (#308
+tracks making `50` recognise a tunnel that is recovering).
 
 ```bash
 sudo install -o root -g root -m 755 etc/elogind/system-sleep/50-vpn-sleep /lib/elogind/system-sleep/
@@ -246,8 +256,8 @@ Before you start:
       `ls /usr/lib/modules`). Until then REJECT may not load (#291): the guard
       falls back to DROP and prints `Note: REJECT is unavailable ...`, and
       step 1 reports slow lookups to the router.
-- [ ] This branch is installed (§1), and the installer installed the drop-in
-      and `40-vpn-dns-repair`.
+- [ ] This branch is installed (§1), and the installer installed the drop-in,
+      `40-vpn-dns-repair` and `41-vpn-server-route`.
 - [ ] Connected with this tool (`vpn connect se`), and `vpn status` shows
       `DNS guard: on` and no DNS warning.
 - [ ] Note whether a syslog daemon runs (`ls /dev/log`). Without one, the
@@ -521,6 +531,42 @@ vpn-kill-switch disable && vpn-kill-switch dns-guard off
 
 Reconnect afterwards: `vpn connect se`.
 
+## 11. VPN recovery after a resume (#294)
+
+Before this, a resume left OpenVPN running but unable to reach its server,
+and there was no internet at all until `vpn reconnect`. Now the
+`41-vpn-server-route` hook restores the server's route when the wifi comes
+back. This needs a real suspend, and the kill switch and auto-reconnect stay
+**off**, as usual. It does not need `50-vpn-reconnect`.
+
+- [ ] The installed `vpn-utils` matches the hook (otherwise the hook does
+      nothing and logs `older than this hook`):
+      `bash -c 'source /usr/local/bin/vpn-utils && declare -F vpn_restore_server_route default_routes'`
+      prints both names.
+- [ ] Connect and note the server: `vpn connect se`, then
+      `grep 'Peer Connection Initiated' /run/protonvpn-manager-session/openvpn.log | tail -1`
+      (the address after `[AF_INET]`).
+- [ ] Suspend for at least 1 minute, then resume. Don't type anything; wait
+      90 seconds after the wifi is back.
+- [ ] Without any command from you:
+      ```bash
+      ip route get <server-ip>           # "dev <your wifi interface>", not "dev tun0"
+      curl -sI https://example.com | head -1
+      cat /run/protonvpn-manager/server-route.log
+      ```
+      The page loads over the VPN, and the log has
+      `Restored the VPN server route: <server-ip> via <gateway> dev <interface>`.
+- [ ] Note which events the log shows before the restore (a `No uplink` or
+      `No gateway` line means `up` came before DHCP; the restore came on a
+      later `dhcp4-change` or `connectivity-change`).
+- [ ] Optional: suspend on one network and resume on another (a phone
+      hotspot): the route moves to the new gateway, and the VPN comes back.
+- [ ] If it doesn't come back within 90 s, collect the log and
+      `tail -30 /run/protonvpn-manager-session/openvpn.log`, then `vpn reconnect`.
+
+If you watch it with a script, count loop ticks rather than wall-clock time:
+the clock keeps running while the machine sleeps.
+
 ---
 
 ## Running the test suite on this machine
@@ -536,6 +582,11 @@ VPN:
   `vpn disconnect && VPN_LIVE_TESTS=1 ./tests/test_exit_codes.sh`
 - The process safety tests run the real `vpn cleanup`. They are skipped while
   a VPN is running.
+
+`tests/integration/test_server_route_lab.sh` (#294) starts a real OpenVPN
+client and server, but only inside a throwaway user and network namespace
+(`unshare -rmn`): no root, no host network. It is skipped where user
+namespaces or `openvpn` are missing.
 
 `tests/cleanup_tests.sh`, `health_command_functionality_tests.sh`,
 `command_completion_tests.sh` and `emergency_reset_vs_cleanup_tests.sh` run the
@@ -561,6 +612,7 @@ tail -50 ~/.local/state/vpn/vpn_connect.log
 tail -50 /run/protonvpn-manager-session/openvpn.log
 journalctl -t vpn-dns-update -n 20     # needs a syslog daemon, see §10
 journalctl -t vpn-dns-repair -n 20
+cat /run/protonvpn-manager/server-route.log
 cat /etc/resolv.conf
 resolvconf -l
 vpn-kill-switch dns-guard status
@@ -588,7 +640,9 @@ These go in `~/.config/vpn/config`, one per line.
 | `TAILSCALE_DNS=keep` | Keep Tailscale's DNS while connected (leaks DNS; with the kill switch, no names resolve) |
 
 To leave NetworkManager's DNS handling as it was: `./install.sh --no-nm-dns`
-(or `./install.sh --uninstall-nm-dns` to undo only that part).
+(or `./install.sh --uninstall-nm-dns` to undo only that part). Neither removes
+the `41-vpn-server-route` hook; to remove it:
+`sudo rm /etc/NetworkManager/dispatcher.d/41-vpn-server-route`.
 
 To go back to the version from before these changes:
 

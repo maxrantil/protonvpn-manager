@@ -1,0 +1,261 @@
+#!/bin/bash
+# ABOUTME: NetworkManager dispatcher hook: when a link comes back, restores the VPN server's host route through the uplink's gateway (#294)
+# ABOUTME: Runs as root with no user context; acts only while this tool's OpenVPN runs, whatever the kill switch or auto-reconnect say
+
+# Suspend takes the wifi down, and the kernel drops every route through it,
+# including OpenVPN's "<server>/32 via <gateway>". The profiles set
+# persist-tun, so OpenVPN keeps tun0 and its 0/1 + 128/1 routes across its
+# restart and never re-adds that route: its own packets loop into tun0 and
+# the VPN never comes back (#294). Putting the route back through the
+# uplink's gateway is enough; OpenVPN then recovers by itself. Everything
+# else stays routed into the tunnel meanwhile, so nothing leaves unprotected.
+#
+# Separate from 40-vpn-dns-repair (one job per hook) and runs before
+# 50-vpn-reconnect (NetworkManager runs dispatcher scripts in name order).
+# Logs to syslog (vpn-server-route) and /run/protonvpn-manager/server-route.log.
+
+set -euo pipefail
+
+INTERFACE="${1:-}"
+ACTION="${2:-}"
+
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+# Virtual network devices (docker0, virbr0, tailscale0, tun0, lo, ...)
+SYS_VIRTUAL_NET=/sys/devices/virtual/net
+
+# Root may trust a path only when root owns it, it is not a symlink and
+# neither its group nor others can write it
+# Args: $1 = path
+root_owned_safe() {
+    local owner_mode
+    [[ -e $1 && ! -L $1 ]] || return 1
+    owner_mode=$(stat -c '%u %a' -- "$1" 2> /dev/null) || return 1
+    [[ ${owner_mode%% *} == 0 ]] || return 1
+    (((8#${owner_mode#* } & 8#022) == 0))
+}
+
+# A real uplink: not loopback, a tunnel or a virtual device. Bridges, bonds
+# and VLANs are virtual devices too: an uplink of that kind is not handled
+# (vpn reconnect still is).
+# Args: $1 = interface name (already checked against the name pattern)
+uplink_candidate() {
+    [[ $1 != lo && $1 != tun* && $1 != tap* ]] || return 1
+    [[ ! -e $SYS_VIRTUAL_NET/$1 ]]
+}
+
+# The events this hook acts on. up and dhcp4-change name the interface;
+# connectivity-change comes with none, so $1 is ignored for it.
+# Args: $1 = interface, $2 = action
+event_ok() {
+    case "$2" in
+        connectivity-change) return 0 ;;
+        up | dhcp4-change) ;;
+        *) return 1 ;;
+    esac
+    [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ ]] || return 1
+    uplink_candidate "$1"
+}
+
+# Cheap check before anything is sourced: no VPN, nothing to do. Bash
+# builtins only, no forks (these events are frequent). The PID file must
+# name a running process; the full check (openvpn_is_ours) comes later.
+# Args: $1 = OpenVPN PID file, $2 = session directory, $3 = /proc
+pre_gate() {
+    local pid=""
+    [[ -f $1 && ! -L $1 && -s $1 && -d $2 && ! -L $2 ]] || return 1
+    read -r pid < "$1" || [[ -n $pid ]] || return 1
+    [[ $pid =~ ^[1-9][0-9]{0,9}$ && -d $3/$pid ]]
+}
+
+event_ok "$INTERFACE" "$ACTION" || exit 0
+pre_gate /var/run/openvpn.pid /run/protonvpn-manager-session /proc || exit 0
+
+# Never sources user-writable code: no development-mode fallback
+VPN_DIR=/usr/local/bin
+[[ -f $VPN_DIR/vpn-utils ]] || exit 0
+root_owned_safe "$VPN_DIR" && root_owned_safe "$VPN_DIR/vpn-utils" || exit 0
+# shellcheck source=src/vpn-utils
+source "$VPN_DIR/vpn-utils"
+# An older installed vpn-utils without these: do nothing (logged)
+if ! declare -F openvpn_is_ours vpn_restore_server_route default_routes path_private \
+    run_dir_private rate_exceeded rate_record is_unicast_ipv4 is_ipv4 ipv4_canonical > /dev/null; then
+    timeout 2 logger -t vpn-server-route -- "[WARN] $VPN_DIR/vpn-utils is older than this hook; re-run install.sh" 2> /dev/null || true
+    exit 0
+fi
+
+# Fixed paths, set after sourcing (tests reassign them)
+RUN_DIR=/run/protonvpn-manager
+LOCK_FILE=$RUN_DIR/server-route.lock
+TIMES_FILE=$RUN_DIR/server-route.times
+LOG_FILE=$RUN_DIR/server-route.log
+# 50-vpn-reconnect's lock: while it is held, that hook rewrites the session
+RECONNECT_LOCK=$RUN_DIR/reconnect.lock
+SESSION_DIR=/run/protonvpn-manager-session
+# This tool's OpenVPN, for openvpn_is_ours and vpn_restore_server_route
+# shellcheck disable=SC2034  # read by openvpn_is_ours
+VPN_PID_FILE=/var/run/openvpn.pid
+VPN_SESSION_PROFILE=$SESSION_DIR/profile.ovpn
+VPN_TUNNEL_INTERFACE=tun0
+# shellcheck disable=SC2034  # read by openvpn_is_ours
+VPN_PROC_DIR=/proc
+
+# At most this many restores within this many seconds
+RATE_MAX=3
+RATE_WINDOW=30
+# The log file keeps its last this many lines
+LOG_MAX_LINES=200
+
+# Set once RUN_DIR is known to be private: only then is the log file used
+LOG_READY=0
+
+# Log to syslog, and to the private log file once RUN_DIR is checked (then
+# trimmed to its last LOG_MAX_LINES lines). Never fails the hook; logger
+# gets 2 seconds, so a stalled syslog can't hold up NetworkManager.
+# Args: $1 = level, $2 = message
+hook_log() {
+    timeout 2 logger -t vpn-server-route -- "[$1] $2" 2> /dev/null 9>&- || true
+    [[ $LOG_READY == 1 ]] || return 0
+    # Never write through a symlink or into anything but a regular file
+    if [[ -L $LOG_FILE || (-e $LOG_FILE && ! -f $LOG_FILE) ]]; then
+        return 0
+    fi
+    (umask 077 && printf '%s [%s] %s\n' "$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1)" "$1" "$2" >> "$LOG_FILE") 2> /dev/null || true
+    trim_log
+}
+
+# Keep the log file to its last LOG_MAX_LINES lines (a temp file renamed
+# over it, under the hook's lock)
+trim_log() {
+    local lines tmp
+    [[ $LOG_READY == 1 && -f $LOG_FILE && ! -L $LOG_FILE ]] || return 0
+    lines=$(wc -l < "$LOG_FILE" 2> /dev/null 9>&-) || return 0
+    ((lines > LOG_MAX_LINES)) || return 0
+    tmp=$(umask 077 && mktemp -- "$LOG_FILE.XXXXXX" 2> /dev/null 9>&-) || return 0
+    if ! tail -n "$LOG_MAX_LINES" -- "$LOG_FILE" > "$tmp" 2> /dev/null 9>&- ||
+        ! mv -f -- "$tmp" "$LOG_FILE" 2> /dev/null 9>&-; then
+        rm -f -- "$tmp"
+    fi
+    return 0
+}
+
+# The session is root's alone: the directory nobody else may write, the
+# profile nobody else may even read (mode 600)
+session_trusted() {
+    [[ -d $SESSION_DIR && -f $VPN_SESSION_PROFILE ]] &&
+        path_private "$SESSION_DIR" 022 && path_private "$VPN_SESSION_PROFILE" 077
+}
+
+# Is 50-vpn-reconnect running (holding its lock)? The lock file is only
+# opened, read-only, when it is a regular file: never created, never
+# followed through a symlink, never a FIFO that would block.
+# Returns: 0 when 50-vpn-reconnect holds the lock
+reconnect_busy() {
+    local held=no
+    [[ -f $RECONNECT_LOCK && ! -L $RECONNECT_LOCK ]] || return 1
+    { exec 8< "$RECONNECT_LOCK"; } 2> /dev/null || return 1
+    if ! flock -n 8; then
+        held=yes
+    fi
+    exec 8<&-
+    [[ $held == yes ]]
+}
+
+# Are OpenVPN's redirect routes (0.0.0.0/1 and 128.0.0.0/1 through the
+# tunnel) still in place? Only then does everything but the server stay in
+# the tunnel. Without them OpenVPN would reconnect with nothing routed
+# through it, so the hook does not restore the server route then.
+tunnel_routes_present() {
+    local net
+    for net in 0.0.0.0/1 128.0.0.0/1; do
+        [[ -n $(ip -4 -o route show "$net" dev "$VPN_TUNNEL_INTERFACE" 2> /dev/null 9>&-) ]] || return 1
+    done
+}
+
+# The interface the kernel prefers for the internet: the lowest-metric
+# usable default route (default_routes, vpn-utils) through a real uplink,
+# never the tunnel. Prints its name, or nothing.
+pick_uplink() {
+    local metric dev best="" pick=""
+    while IFS=$'\t' read -r metric dev _; do
+        [[ $dev != "$VPN_TUNNEL_INTERFACE" ]] || continue
+        uplink_candidate "$dev" || continue
+        if [[ -z $best ]] || ((metric < best)); then
+            best=$metric
+            pick=$dev
+        fi
+    done < <(default_routes)
+    [[ -z $pick ]] || printf '%s\n' "$pick"
+}
+
+# Log what vpn_restore_server_route reported (tab-separated lines)
+log_result() {
+    local verb addr gw dev
+    while IFS=$'\t' read -r verb addr gw dev; do
+        case "$verb" in
+            restored) hook_log INFO "Restored the VPN server route: $addr via $gw dev $dev" ;;
+            failed) hook_log ERROR "Could not restore the VPN server route: $addr via $gw dev $dev. Fix: vpn reconnect" ;;
+            skip)
+                if [[ $gw == - ]]; then
+                    hook_log INFO "No gateway on $dev yet; waiting for the next network event"
+                else
+                    hook_log WARN "No IPv4 server address in the session profile; cannot restore its route"
+                fi
+                ;;
+        esac
+    done <<< "$1"
+}
+
+# Cheapest checks first. Always returns 0: a failed restore never fails
+# NetworkManager's dispatcher run.
+run_hook() {
+    session_trusted || return 0
+    openvpn_is_ours || return 0
+
+    if ! run_dir_private "$RUN_DIR"; then
+        hook_log WARN "Refusing to use $RUN_DIR (not a private directory owned by root)"
+        return 0
+    fi
+    LOG_READY=1
+
+    # 50-vpn-reconnect is rewriting the session and its routes
+    if reconnect_busy; then
+        return 0
+    fi
+    # A failed redirection on exec would end the hook with an error
+    if ! { exec 9> "$LOCK_FILE"; } 2> /dev/null; then
+        hook_log WARN "Cannot open the lock file $LOCK_FILE; skipping"
+        return 0
+    fi
+    # Another run is restoring
+    flock -n 9 || return 0
+
+    if ! tunnel_routes_present; then
+        hook_log WARN "The VPN's routes through the tunnel are gone; not restoring the server route. Fix: vpn reconnect"
+        return 0
+    fi
+
+    local uplink out rc=0
+    uplink=$(pick_uplink)
+    if [[ -z $uplink ]]; then
+        hook_log INFO "No uplink with a gateway yet; waiting for the next network event"
+        return 0
+    fi
+    if rate_exceeded "$TIMES_FILE" "$RATE_MAX" "$RATE_WINDOW"; then
+        hook_log WARN "Server route restore skipped by the rate limit ($RATE_MAX within ${RATE_WINDOW}s); the next network event retries"
+        return 0
+    fi
+
+    out=$(vpn_restore_server_route "$uplink" 9>&-) || rc=$?
+    case "$rc" in
+        0) ;;
+        2 | 10) rate_record "$TIMES_FILE" "$RATE_MAX" || true ;;
+        *) hook_log ERROR "vpn_restore_server_route returned $rc for $uplink; nothing restored. Fix: vpn reconnect" ;;
+    esac
+    log_result "$out"
+    return 0
+}
+
+run_hook
+exit 0

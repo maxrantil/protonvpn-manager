@@ -1,5 +1,5 @@
 #!/bin/bash
-# ABOUTME: Tests for install.sh's NetworkManager DNS setup: the rc-manager drop-in, the 40-vpn-dns-repair hook and their undo
+# ABOUTME: Tests for install.sh's NetworkManager setup: the DNS drop-in, the 40-vpn-dns-repair and 41-vpn-server-route hooks, their undo
 # ABOUTME: install.sh's functions run against fake sudo, install, mv, nmcli, resolvconf, pgrep and ip, with every path in a sandbox
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -175,7 +175,7 @@ run_installer() {
             # shellcheck disable=SC1090
             source <(grep -E "^log_[a-z]+\(\) \{.*\}\$" "$INSTALLER")
             # shellcheck disable=SC1090
-            source <(grep -E "^(NM_DNS_DROPIN|DNS_REPAIR_HOOK|VPN_DNS_ENTRY)=" "$INSTALLER")
+            source <(grep -E "^(NM_DNS_DROPIN|DNS_REPAIR_HOOK|SERVER_ROUTE_HOOK|VPN_DNS_ENTRY)=" "$INSTALLER")
             NM_CONF_DIR=$WORK/etc/NetworkManager/conf.d
             NM_MAIN_CONF=$WORK/etc/NetworkManager/NetworkManager.conf
             NM_OTHER_CONF_DIRS=("$WORK/lib/conf.d" "$WORK/run/conf.d")
@@ -244,6 +244,10 @@ test_repo_dropin() {
 test_installer_static() {
     check "install.sh never installs 50-vpn-reconnect (opt-in, by hand)" "" \
         bash -c '! grep -q "50-vpn-reconnect" "$1"' _ "$INSTALLER"
+    check "the usage says --no-nm-dns keeps 41-vpn-server-route" "" \
+        bash -c 'sed -n "/^usage() {/,/^}/p" "$1" | grep -q "41-vpn-server-route"' _ "$INSTALLER"
+    check "uninstall.sh removes 41-vpn-server-route and its temp file, from main" "" \
+        bash -c 'f=$(sed -n "/^remove_server_route_hook() {/,/^}/p" "$1"); grep -q "dir=/etc/NetworkManager/dispatcher.d" <<< "$f" && grep -q "\$dir/41-vpn-server-route\"" <<< "$f" && grep -q "\$dir/\.41-vpn-server-route\.tmp" <<< "$f" && sed -n "/^main() {/,/^}/p" "$1" | grep -qx "[[:space:]]*remove_server_route_hook"' _ "$PROJECT_ROOT/uninstall.sh"
 }
 
 # === Skip conditions ===
@@ -590,12 +594,64 @@ test_uninstall_edge_cases() {
         bash -c '[[ ! -e $1 && ! -e $2 ]] && grep -qx "rc=0" <<< "$3"' _ "$DROPIN" "$HOOK" "$out"
 }
 
+# === 41-vpn-server-route (#294) ===
+
+ROUTE_HOOK="$ETC/dispatcher.d/41-vpn-server-route"
+
+test_server_route_hook() {
+    local out
+    reset_state
+    out=$(run_installer install_server_route_hook)
+    check "41: installed when NetworkManager runs" "$out" \
+        bash -c 'cmp -s "$1" "$2" && grep -qx rc=0 <<< "$3"' _ \
+        "$PROJECT_ROOT/etc/NetworkManager/dispatcher.d/41-vpn-server-route" "$ROUTE_HOOK" "$out"
+    check "41: mode 755" "$(stat -c %a "$ROUTE_HOOK" 2> /dev/null)" test "$(stat -c %a "$ROUTE_HOOK" 2> /dev/null)" = 755
+    check "41: installed through a dot temp file and a rename" "$(calls)" \
+        bash -c 'grep -q "install -T -o root -g root -m 755 .*/\.41-vpn-server-route\.tmp" "$1" && grep -q "mv -T .*/\.41-vpn-server-route\.tmp" "$1"' _ "$STATE/calls"
+    check "41: says what it does" "$out" grep -q 'Installed: .*41-vpn-server-route' <<< "$out"
+    check "41: no temp file left" "" no_temp_files
+
+    out=$(run_installer install_server_route_hook)
+    check "41: installing again is fine" "$out" grep -qx rc=0 <<< "$out"
+
+    reset_state
+    echo 1 > "$STATE/nm_status_rc"
+    out=$(run_installer install_server_route_hook)
+    check "41: skipped with a message when NetworkManager is not running" "$out" \
+        bash -c '[[ ! -e $1 ]] && grep -q "Skipping 41-vpn-server-route" <<< "$2" && grep -qx rc=0 <<< "$2"' _ "$ROUTE_HOOK" "$out"
+
+    reset_state
+    rm -f "$STATE/rc_version"
+    out=$(run_installer install_server_route_hook)
+    check "41: installed even without openresolv (DNS is not its business)" "$out" test -f "$ROUTE_HOOK"
+
+    reset_state
+    echo 41-vpn-server-route > "$STATE/install_fails"
+    out=$(run_installer 'install_server_route_hook; echo after')
+    check "41: a failed install warns and the installer goes on" "$out" \
+        bash -c '[[ ! -e $1 ]] && grep -q "Could not install" <<< "$2" && grep -qx after <<< "$2"' _ "$ROUTE_HOOK" "$out"
+    check "41: a failed install leaves no temp file" "" no_temp_files
+
+    reset_state
+    echo .41-vpn-server-route.tmp > "$STATE/mv_fails"
+    out=$(run_installer 'install_server_route_hook; echo after')
+    check "41: a failed rename warns, removes the temp file and goes on" "$out" \
+        bash -c '[[ ! -e $1 ]] && grep -qx after <<< "$2"' _ "$ROUTE_HOOK" "$out"
+    check "41: a failed rename leaves no temp file" "" no_temp_files
+
+    reset_state
+    run_installer 'install_nm_dns; install_server_route_hook' > /dev/null
+    out=$(run_installer uninstall_nm_dns)
+    check "--uninstall-nm-dns leaves 41 installed and says so" "$out" \
+        bash -c '[[ -f $1 ]] && grep -q "Kept: .*41-vpn-server-route" <<< "$2"' _ "$ROUTE_HOOK" "$out"
+}
+
 # === Options (main) ===
 
 # Stubs for the install steps main runs; each records its name
 STUBS='
 for f in check_dependencies install_components install_dns_helper install_nm_dns \
-    uninstall_nm_dns setup_system_config setup_config; do
+    uninstall_nm_dns install_server_route_hook setup_system_config setup_config; do
     eval "$f() { echo $f >> \"\$STATE/steps\"; }"
 done
 '
@@ -607,12 +663,12 @@ test_main_options() {
     reset_state
     out=$(run_installer "$STUBS main")
     check "no option: the NetworkManager DNS setup runs after the DNS helper" "$(steps)" \
-        test "$(steps)" = "check_dependencies install_components install_dns_helper install_nm_dns setup_system_config setup_config "
+        test "$(steps)" = "check_dependencies install_components install_dns_helper install_nm_dns install_server_route_hook setup_system_config setup_config "
 
     reset_state
     out=$(run_installer "$STUBS main --no-nm-dns")
-    check "--no-nm-dns: everything else installs, and the undo runs" "$(steps)" \
-        test "$(steps)" = "check_dependencies install_components install_dns_helper uninstall_nm_dns setup_system_config setup_config "
+    check "--no-nm-dns: everything else installs, the undo runs, and 41 is still installed" "$(steps)" \
+        test "$(steps)" = "check_dependencies install_components install_dns_helper uninstall_nm_dns install_server_route_hook setup_system_config setup_config "
 
     reset_state
     out=$(run_installer "$STUBS main --uninstall-nm-dns")
@@ -659,6 +715,7 @@ test_uninstall
 test_uninstall_disconnected
 test_uninstall_tunnel_unconfirmed
 test_uninstall_edge_cases
+test_server_route_hook
 test_main_options
 
 echo ""
