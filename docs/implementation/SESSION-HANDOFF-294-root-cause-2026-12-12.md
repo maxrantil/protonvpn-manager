@@ -34,7 +34,7 @@
 
 ## 🚀 Next Session Priorities
 
-1. **Doctor Hubert**: approve a live suspend check (optional). After resume, before reconnecting, run `ip route get <server>` and expect `dev tun0`. Then `sudo ip route replace <server>/32 via <gw> dev wlan0` should recover the tunnel within 60 s.
+1. **Live check done (2026-12-12)**: the cause is confirmed on the machine. The route goes at suspend, when NetworkManager takes wifi down. The fix has been tested in the lab only; it can be checked live once the hook exists.
 2. **PRD for #294** (fix option 1, decided 2026-11-17). Then the PDR, which needs these decisions:
    - which hook calls `vpn_restore_server_route`;
    - the gating: only when this tool's OpenVPN runs, regardless of AUTO_RECONNECT or the kill switch;
@@ -50,7 +50,7 @@ Read CLAUDE.md to understand our workflow, then continue #294 (root cause confir
 **Context**: the resume drops the server's `/32` route, and with `persist-tun` OpenVPN never re-adds it. Re-adding it recovers the tunnel even after the restart.
 **Reference docs**: docs/implementation/ISSUE-294-RESUME-ROOT-CAUSE-2026-12-12.md, issue #294, docs/implementation/PRD-AUTO-RECONNECT-SECURITY-2025-11-23.md
 **Ready state**: branch local and unpushed. `tests/unit/test_server_route_restore.sh` is RED (7/7) by design. VPN disconnected.
-**Expected scope**: a PRD approved by Doctor Hubert, a PDR draft, and an optional live suspend check, only with Doctor Hubert's go-ahead.
+**Expected scope**: a PRD approved by Doctor Hubert, a PDR draft.
 
 ## 📚 Key Reference Documents
 
