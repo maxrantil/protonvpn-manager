@@ -865,6 +865,78 @@ filter_one_by_one() {
     return 0
 }
 
+# Many profiles: one realpath for all would exceed ARG_MAX (E2BIG), so the
+# batch goes in chunks and keeps the fast path (#277). A stand-in realpath
+# fails above 50 arguments; with chunks of 40 the result must match the
+# one-by-one reference and no per-profile realpath may run.
+test_batch_validation_in_chunks() {
+    start_test "Batch profile validation works in chunks (no E2BIG fallback)"
+
+    setup_cache_test_env
+    local stubs="$CACHE_TEST_DIR/chunkstubs" real_realpath i candidates expected got
+    mkdir -p "$stubs"
+    for i in $(seq 1 120); do
+        printf 'client\n' > "$LOCATIONS_DIR/chunk-$i.ovpn"
+    done
+    real_realpath=$(command -v realpath)
+    cat > "$stubs/realpath" << EOF
+#!/bin/bash
+echo "\$# \$1" >> "$stubs/calls"
+[[ \$# -gt 52 ]] && exit 1
+exec "$real_realpath" "\$@"
+EOF
+    chmod +x "$stubs/realpath"
+    candidates=$(find "$LOCATIONS_DIR" -maxdepth 3 -xtype f \( -name "*.ovpn" -o -name "*.conf" \) | sort)
+    expected=$(filter_one_by_one "$LOCATIONS_DIR" <<< "$candidates")
+    : > "$stubs/calls"
+    got=$(PROFILE_VALIDATION_CHUNK=40 with_stubs "$stubs" filter_valid_profile_paths "$LOCATIONS_DIR" <<< "$candidates" 2> /dev/null)
+    local per_profile
+    per_profile=$(grep -cvE '^[0-9]+ -z$' "$stubs/calls" || true)
+
+    if [[ $(wc -l <<< "$expected") -lt 120 ]]; then
+        fail_test "fixture: the reference accepted only $(wc -l <<< "$expected") profiles"
+    elif [[ $got != "$expected" ]]; then
+        fail_test "chunked result differs from the reference ($(wc -l <<< "$got") vs $(wc -l <<< "$expected") lines)"
+    elif [[ $per_profile -gt 1 ]]; then
+        fail_test "the per-profile fallback ran: $per_profile non-batch realpath calls"
+    else
+        pass_test
+    fi
+    cleanup_cache_test_env
+}
+
+# A stat that answers for fewer files than asked takes the per-profile
+# fallback, and the result still matches the reference (#277)
+test_batch_validation_short_stat_falls_back() {
+    start_test "Batch profile validation: a short stat result falls back to per-profile checks"
+
+    setup_cache_test_env
+    local stubs="$CACHE_TEST_DIR/shortstat" real_stat candidates expected got
+    mkdir -p "$stubs"
+    printf 'client\n' > "$LOCATIONS_DIR/extra-1.ovpn"
+    real_stat=$(command -v stat)
+    # With -c %U and several files, answer for the first only
+    cat > "$stubs/stat" << EOF
+#!/bin/bash
+if [[ \$1 == -c && \$2 == %U && \$3 == -- && \$# -gt 4 ]]; then
+    exec "$real_stat" -c %U -- "\$4"
+fi
+exec "$real_stat" "\$@"
+EOF
+    chmod +x "$stubs/stat"
+    candidates=$(find "$LOCATIONS_DIR" -maxdepth 3 -xtype f \( -name "*.ovpn" -o -name "*.conf" \) | sort)
+    expected=$(filter_one_by_one "$LOCATIONS_DIR" <<< "$candidates")
+    got=$(with_stubs "$stubs" filter_valid_profile_paths "$LOCATIONS_DIR" <<< "$candidates" 2> /dev/null)
+    if [[ $(wc -l <<< "$expected") -lt 2 ]]; then
+        fail_test "fixture: needs at least two valid profiles"
+    elif [[ $got != "$expected" ]]; then
+        fail_test "expected: $(tr '\n' ' ' <<< "$expected") | got: $(tr '\n' ' ' <<< "$got")"
+    else
+        pass_test
+    fi
+    cleanup_cache_test_env
+}
+
 test_batch_validation_matches_single_validation() {
     start_test "Batch profile validation accepts exactly what validate_profile_path accepts"
 
@@ -1133,6 +1205,8 @@ test_locations_directory_missing || true
 test_cache_directory_readonly || true
 test_large_profile_count_performance || true
 test_batch_validation_matches_single_validation || true
+test_batch_validation_in_chunks || true
+test_batch_validation_short_stat_falls_back || true
 
 # Metadata validation tests (Issue #155)
 test_validate_cache_metadata_rejects_non_numeric_mtime || true
