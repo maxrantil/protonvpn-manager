@@ -38,6 +38,9 @@ VPN_DIR=/usr/local/bin
 root_owned_safe "$VPN_DIR" && root_owned_safe "$VPN_DIR/vpn-utils" || exit 0
 # shellcheck source=src/vpn-utils
 source "$VPN_DIR/vpn-utils"
+# An older installed vpn-utils without the shared helpers: do nothing.
+# These are the entry points; the helpers they call come with them.
+declare -F run_dir_private rate_exceeded rate_prune rate_record > /dev/null || exit 0
 
 # Fixed paths, set after sourcing (tests reassign them)
 RESOLV_CONF=/etc/resolv.conf
@@ -65,39 +68,17 @@ dns_log() {
 }
 
 # Has this hook already repaired RATE_MAX times within RATE_WINDOW seconds?
-# The times file keeps at most the last RATE_MAX epoch seconds: lines that
-# are not plain numbers and timestamps in the future (clock moved back) are
-# dropped. A limited run is not recorded.
+# The times file keeps at most the last RATE_MAX epoch seconds (vpn-utils
+# drops lines that are not plain numbers and timestamps in the future). A
+# limited run is not recorded; it only prunes the file.
 # Returns: 0 when limited
 rate_limited() {
-    local now line t recent=0
-    local -a kept=()
-    now=$(date +%s)
-    if [[ -f $TIMES_FILE && ! -L $TIMES_FILE ]]; then
-        while IFS= read -r line || [[ -n $line ]]; do
-            [[ $line =~ ^[1-9][0-9]{0,11}$ ]] || continue
-            ((line <= now)) || continue
-            kept+=("$line")
-        done < "$TIMES_FILE"
-    fi
-    [[ ${#kept[@]} -le $RATE_MAX ]] || kept=("${kept[@]: -RATE_MAX}")
-    for t in "${kept[@]}"; do
-        ((now - t < RATE_WINDOW)) && recent=$((recent + 1))
-    done
-    if ((recent >= RATE_MAX)); then
-        write_times "${kept[@]}"
+    if rate_exceeded "$TIMES_FILE" "$RATE_MAX" "$RATE_WINDOW"; then
+        rate_prune "$TIMES_FILE" "$RATE_MAX" || true
         return 0
     fi
-    kept+=("$now")
-    [[ ${#kept[@]} -le $RATE_MAX ]] || kept=("${kept[@]: -RATE_MAX}")
-    write_times "${kept[@]}"
+    rate_record "$TIMES_FILE" "$RATE_MAX" || true
     return 1
-}
-
-# Replace the times file (in the root-only RUN_DIR) with the given entries
-write_times() {
-    rm -f "$TIMES_FILE"
-    (umask 077 && printf '%s\n' "$@" > "$TIMES_FILE") 2> /dev/null || true
 }
 
 # A DNS guard left behind with no VPN (OpenVPN exited on its own: resume,
@@ -180,9 +161,7 @@ repair_vpn_dns() {
     vpn_is_healthy || return 0
 
     # Ours and private: nobody else may plant the lock or the times file
-    if ! (umask 077 && mkdir -p "$RUN_DIR") 2> /dev/null ||
-        [[ ! -d $RUN_DIR || -L $RUN_DIR || ! -O $RUN_DIR ]] ||
-        (((8#$(stat -c %a -- "$RUN_DIR") & 8#022) != 0)); then
+    if ! run_dir_private "$RUN_DIR"; then
         dns_log WARN "Refusing to use $RUN_DIR (not a private directory owned by this user)"
         return 0
     fi

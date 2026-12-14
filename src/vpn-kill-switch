@@ -15,6 +15,7 @@ source "$VPN_DIR/vpn-error-handler"
 
 # Detect the real user when running as root (sleep/network hooks, sudo).
 # HOME may be unset or /root there; never guess between several logged-in users.
+# vpn-utils also provides is_root_private and is_ipv4 (shared with the root hooks)
 # shellcheck source=src/vpn-utils
 source "$VPN_DIR/vpn-utils"
 REAL_USER=""
@@ -153,16 +154,6 @@ run_privileged() {
     fi
 }
 
-# True if $1 exists, is not a symlink, is owned by root and is not writable
-# by group or others: then only root can have chosen what it holds
-is_root_private() {
-    local path=$1 uid="" mode=""
-    [[ -e $path && ! -L $path ]] || return 1
-    read -r uid mode < <(stat -c '%u %a' -- "$path" 2> /dev/null) || return 1
-    [[ $uid == 0 && $mode =~ ^[0-7]{3,4}$ ]] || return 1
-    ((((8#$mode) & 8#022) == 0))
-}
-
 # True if the session directory and the regular file $1 in it are root's alone
 session_file_trusted() {
     [[ -d $SESSION_DIR && -f $SESSION_DIR/$1 ]] &&
@@ -173,14 +164,6 @@ session_file_trusted() {
 # Unreadable (no sudo, or removed by a disconnect meanwhile) reads as empty.
 read_session_file() {
     { run_privileged cat -- "$SESSION_DIR/$1" 2> /dev/null || true; } | tr -d '\r'
-}
-
-is_ipv4() {
-    local IFS=. octet
-    [[ $1 =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
-    for octet in $1; do
-        ((10#$octet <= 255)) || return 1
-    done
 }
 
 is_port() {
