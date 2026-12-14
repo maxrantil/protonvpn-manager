@@ -408,29 +408,17 @@ show_status() {
             fi
         fi
 
-        echo -n "  External IP: "
-        external_ip=$(get_cached_external_ip)
-        echo "$external_ip"
-
         local uptime
         uptime=$(ps -o etime= -p "$pid" 2> /dev/null | tr -d ' ' || true)
         if [[ -n $uptime ]]; then
             echo -e "  Uptime: $uptime"
         fi
-
-        notify_event "connection_established" "VPN" "$external_ip"
     else
         echo -e "${RED}${BOLD}[ERROR]${NC} ${RED}✗ VPN Status: DISCONNECTED${NC}"
-
-        echo -n "  External IP: "
-        external_ip=$(get_cached_external_ip)
-        echo "$external_ip"
 
         if [[ -f $VPN_PID_FILE ]]; then
             echo -e "${YELLOW}  Warning: Stale PID file exists${NC}"
         fi
-
-        notify_event "status_check" "DISCONNECTED" "$external_ip"
     fi
 
     echo
@@ -443,6 +431,18 @@ show_status() {
         local log_size
         log_size=$(du -h "$VPN_LOG_FILE" 2> /dev/null | cut -f1 || true)
         echo -e "  Log file size: $log_size"
+    fi
+
+    # Last: on a cache miss the lookup waits on the network (up to 5 s), so
+    # everything above shows at once (#197)
+    local external_ip
+    echo -n "  External IP: "
+    external_ip=$(get_cached_external_ip)
+    echo "$external_ip"
+    if [[ $running == yes ]]; then
+        notify_event "connection_established" "VPN" "$external_ip"
+    else
+        notify_event "status_check" "DISCONNECTED" "$external_ip"
     fi
 }
 
@@ -902,10 +902,9 @@ show_status_accessible() {
     local running=no
     is_vpn_running && running=yes
     if [[ $running == yes ]]; then
-        local pid interface external_ip vpn_ip uptime
+        local pid interface vpn_ip uptime
         pid=$(get_vpn_pid)
         interface=$(get_vpn_interface)
-        external_ip=$(get_cached_external_ip)
 
         if [[ -n $interface ]]; then
             echo "  Status: Connected"
@@ -922,14 +921,10 @@ show_status_accessible() {
             [[ -n $vpn_ip ]] && echo "  VPN IP Address: $vpn_ip"
         fi
 
-        echo "  External IP Address: $external_ip"
-
         uptime=$(ps -o etime= -p "$pid" 2> /dev/null | tr -d ' ' || true)
         [[ -n $uptime ]] && echo "  Connection Duration: $uptime"
     else
         echo "  Status: Disconnected"
-        external_ip=$(get_cached_external_ip)
-        echo "  External IP Address: $external_ip"
     fi
 
     echo
@@ -950,6 +945,10 @@ show_status_accessible() {
     active_tunnels=$(count_tunnels)
     echo "  Active Network Tunnels: $active_tunnels"
     show_dns_state "$running" accessible
+
+    # Last: the lookup may wait on the network (#197)
+    echo
+    echo "  External IP Address: $(get_cached_external_ip)"
 }
 
 # Configuration management for auto-reconnect (Issue #227)
