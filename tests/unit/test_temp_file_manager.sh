@@ -288,6 +288,63 @@ test_list_temp_files() {
     fi
 }
 
+# The registry must end up mode 600 even when it already existed with a
+# wider mode and chmod fails (#196)
+# shellcheck disable=SC2031  # the subshells keep init's changes local on purpose
+test_registry_mode_enforced() {
+    local stub="$TEST_TEMP_DIR/stub" out rc
+    mkdir -p "$stub"
+
+    start_test "an existing registry others may read is made mode 600"
+    rm -f "$TEMP_FILE_REGISTRY"
+    : > "$TEMP_FILE_REGISTRY"
+    chmod 644 "$TEMP_FILE_REGISTRY"
+    # init installs an EXIT trap that removes the registry: read the mode
+    # in the same subshell, after dropping the trap
+    out=$(init_temp_file_manager > /dev/null 2>&1; trap - EXIT INT TERM; stat -c %a "$TEMP_FILE_REGISTRY")
+    if [[ $out == 600 ]]; then
+        pass_test
+    else
+        fail_test "mode is $out"
+    fi
+
+    start_test "chmod failing: the registry is recreated private instead"
+    rm -f "$TEMP_FILE_REGISTRY"
+    : > "$TEMP_FILE_REGISTRY"
+    command chmod 644 "$TEMP_FILE_REGISTRY"
+    printf '#!/bin/sh\nexit 1\n' > "$stub/chmod"
+    command chmod +x "$stub/chmod"
+    out=$(
+        rc=0
+        PATH="$stub:$PATH" init_temp_file_manager > /dev/null 2>&1 || rc=$?
+        trap - EXIT INT TERM
+        echo "rc=$rc mode=$(/usr/bin/stat -c %a "$TEMP_FILE_REGISTRY")"
+    )
+    if [[ $out == "rc=0 mode=600" ]]; then
+        pass_test
+    else
+        fail_test "$out"
+    fi
+
+    start_test "a registry that can't be made private: warns and returns 1"
+    rm -f "$stub/chmod"
+    printf '#!/bin/sh\necho 644\n' > "$stub/stat"
+    command chmod +x "$stub/stat"
+    rc=0
+    out=$(
+        PATH="$stub:$PATH" init_temp_file_manager 2>&1
+        r=$?
+        trap - EXIT INT TERM
+        exit "$r"
+    ) || rc=$?
+    rm -f "$stub/stat"
+    if [[ $rc -eq 1 && $out == *"not private"* ]]; then
+        pass_test
+    else
+        fail_test "rc=$rc out=$out"
+    fi
+}
+
 # ============================================================================
 # RUN ALL TESTS
 # ============================================================================
@@ -302,6 +359,7 @@ test_cleanup_handles_missing_files
 test_concurrent_registration
 test_create_temp_file_helper
 test_list_temp_files
+test_registry_mode_enforced
 
 # Summary
 print_test_summary
