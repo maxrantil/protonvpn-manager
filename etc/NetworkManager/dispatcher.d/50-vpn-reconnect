@@ -56,6 +56,9 @@ LAST_PROFILE_HASH="$STATE_DIR/last_profile.sha256"
 # Root-private runtime state for locking and rate limiting
 RUN_DIR="/run/protonvpn-manager"
 LOCK_FILE="$RUN_DIR/reconnect.lock"
+# 41-vpn-server-route's lock and its restore record (#308)
+SERVER_ROUTE_LOCK="$RUN_DIR/server-route.lock"
+RESTORED_FILE="$RUN_DIR/server-route.restored"
 ATTEMPTS_FILE="$RUN_DIR/reconnect.attempts"
 
 # This tool's OpenVPN, as vpn-connector starts it (root-written PID file,
@@ -91,6 +94,9 @@ VPN_CONNECTOR="$VPN_DIR/vpn-connector"
 # Defaults
 DEFAULT_COOLDOWN=30
 DEFAULT_MAX_ATTEMPTS=3
+# Seconds after a server route restore (41-vpn-server-route) in which a
+# recovering tunnel is not torn down (#308)
+DEFAULT_GRACE=90
 
 # === LOGGING ===
 log_event() {
@@ -109,16 +115,21 @@ log_event() {
 
 # === INPUT VALIDATION ===
 validate_inputs() {
-    # Validate interface name (alphanumeric + underscore/hyphen, max 15 chars)
-    if [[ ! "$INTERFACE" =~ ^[a-zA-Z0-9_-]{1,15}$ ]]; then
-        exit 0
-    fi
-
     # Validate action (whitelist)
     case "$ACTION" in
         up|connectivity-change) ;;
         *) exit 0 ;;
     esac
+
+    # connectivity-change comes with no interface (#308)
+    if [[ $ACTION == connectivity-change && -z $INTERFACE ]]; then
+        return 0
+    fi
+
+    # Validate interface name (alphanumeric + underscore/hyphen, max 15 chars)
+    if [[ ! "$INTERFACE" =~ ^[a-zA-Z0-9_-]{1,15}$ ]]; then
+        exit 0
+    fi
 
     # Only act on WiFi interfaces (wl*) or Ethernet (eth*, enp*)
     case "$INTERFACE" in
@@ -132,6 +143,7 @@ load_config() {
     AUTO_RECONNECT="false"
     COOLDOWN="$DEFAULT_COOLDOWN"
     MAX_ATTEMPTS="$DEFAULT_MAX_ATTEMPTS"
+    GRACE="$DEFAULT_GRACE"
 
     local config_text
     config_text=$(user_cat "$CONFIG_FILE")
@@ -148,14 +160,19 @@ load_config() {
                 AUTO_RECONNECT) AUTO_RECONNECT="$value" ;;
                 AUTO_RECONNECT_COOLDOWN) COOLDOWN="$value" ;;
                 AUTO_RECONNECT_MAX_ATTEMPTS) MAX_ATTEMPTS="$value" ;;
+                AUTO_RECONNECT_GRACE) GRACE="$value" ;;
             esac
-        done < <(grep -E '^(AUTO_RECONNECT|AUTO_RECONNECT_COOLDOWN|AUTO_RECONNECT_MAX_ATTEMPTS)=' <<< "$config_text" || true)
+        done < <(grep -E '^(AUTO_RECONNECT|AUTO_RECONNECT_COOLDOWN|AUTO_RECONNECT_MAX_ATTEMPTS|AUTO_RECONNECT_GRACE)=' <<< "$config_text" || true)
     fi
 
     # Security: these come from a user-writable file and are used in bash
     # arithmetic as root, where a value like 'a[$(cmd)]' would execute.
     [[ "$COOLDOWN" =~ ^[0-9]{1,6}$ ]] || COOLDOWN="$DEFAULT_COOLDOWN"
     [[ "$MAX_ATTEMPTS" =~ ^[0-9]{1,4}$ ]] || MAX_ATTEMPTS="$DEFAULT_MAX_ATTEMPTS"
+    # 0-600, written plainly (no leading zero, which bash reads as octal)
+    if [[ ! $GRACE =~ ^(0|[1-9][0-9]{0,2})$ ]] || ((GRACE > 600)); then
+        GRACE="$DEFAULT_GRACE"
+    fi
 }
 
 # === SECURITY CHECKS ===
@@ -274,6 +291,67 @@ validate_profile() {
     return 0
 }
 
+# === HEALTH (#308) ===
+# Is the tunnel healthy (this tool's OpenVPN, tunnel up, and the VPN
+# gateway answers through it), wedged (up but passing nothing), or down?
+# Prints one word; logs nothing (its output is captured). An inconclusive
+# probe, or an older vpn-utils without one, counts as healthy.
+reconnect_decision() {
+    local rc=0
+    if ! vpn_is_healthy; then
+        echo down
+        return 0
+    fi
+    if declare -F tunnel_gateway_probe > /dev/null; then
+        tunnel_gateway_probe "$VPN_TUNNEL_INTERFACE" || rc=$?
+        if [[ $rc -eq 1 ]]; then
+            echo wedged
+            return 0
+        fi
+    fi
+    echo healthy
+}
+
+# Wait at most 1 s for 41-vpn-server-route's lock (it may be restoring the
+# server route). The lock file is opened read-only, only when it is a regular
+# file, and only inside a subshell, so the descriptor never outlives the wait.
+# Returns: 0 when 41 is idle (or done within the second), 1 when still busy
+wait_for_server_route() {
+    [[ -f $SERVER_ROUTE_LOCK && ! -L $SERVER_ROUTE_LOCK ]] || return 0
+    (flock -w 1 8) 8< "$SERVER_ROUTE_LOCK" 2> /dev/null
+}
+
+# Did 41 restore the server route for this OpenVPN within the grace period?
+in_restore_grace() {
+    declare -F restore_grace_active openvpn_is_ours > /dev/null || return 1
+    openvpn_is_ours || return 1
+    local pid
+    pid=$(head -c 16 -- "$VPN_PID_FILE" 2> /dev/null | tr -cd '0-9') || return 1
+    restore_grace_active "$RESTORED_FILE" "$GRACE" "$pid"
+}
+
+# The tunnel is not healthy (wedged or down): reconnect, unless 41 is still
+# restoring or has just restored the server route and OpenVPN is recovering.
+# Args: $1 = wedged | down
+reconnect_after_check() {
+    acquire_lock || return 0
+    if ! wait_for_server_route; then
+        log_event "INFO" "The server route is still being restored; not reconnecting"
+        return 0
+    fi
+    if in_restore_grace; then
+        log_event "INFO" "Recovering after a server route restore; not reconnecting (grace ${GRACE}s)"
+        return 0
+    fi
+    if [[ $1 == wedged ]]; then
+        log_event "INFO" "Tunnel up but not passing traffic; reconnecting"
+    fi
+    check_cooldown || return 0
+    local profile
+    profile=$(validate_profile) || return 0
+    attempt_reconnect "$profile"
+}
+
 # === RECONNECT ===
 attempt_reconnect() {
     local profile="$1"
@@ -332,29 +410,15 @@ main() {
         log_event "WARN" "Kill switch refresh failed, attempting reconnect anyway"
     fi
 
-    # Step 5: Check if VPN already healthy
-    if vpn_is_healthy; then
+    # Step 5: Healthy and passing traffic: nothing to do, without the lock
+    local state
+    state=$(reconnect_decision)
+    if [[ $state == healthy ]]; then
         exit 0
     fi
 
-    # Step 6: Acquire exclusive lock
-    if ! acquire_lock; then
-        exit 0
-    fi
-
-    # Step 7: Check cooldown/rate limit
-    if ! check_cooldown; then
-        exit 0
-    fi
-
-    # Step 8: Validate profile
-    local profile
-    if ! profile=$(validate_profile); then
-        exit 0
-    fi
-
-    # Step 9: Attempt reconnect
-    attempt_reconnect "$profile"
+    # Steps 6-9: lock, wait for 41, grace, cooldown, profile, reconnect
+    reconnect_after_check "$state"
 }
 
 main "$@"
