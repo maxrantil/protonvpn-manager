@@ -426,6 +426,9 @@ run_check_kill_switch() {
         # shellcheck disable=SC2034
         REAL_HOME="$work"
         log_event() { printf '%s %s\n' "$1" "$2" >> "$work/events"; }
+        # The test's kill switch is the user's own file; trusted_exec has its
+        # own tests (test_dispatcher_trust_checks)
+        trusted_exec() { [[ -x $1 ]]; }
         vpn_is_healthy() {
             touch "$work/health-checked"
             return "$healthy_status"
@@ -675,32 +678,66 @@ test_dispatcher_no_dev_fallback() {
     done
 }
 
-# root_owned_safe: what the hook trusts enough to source
-test_dispatcher_root_owned_safe() {
-    local work result
+# root_owned_safe and trusted_exec: what the root hook trusts enough to
+# source or run (#299). Each case: "<stat says: uid mode>:<path kind>:<expected y/n>"
+test_dispatcher_trust_checks() {
+    local work fn spec out
     work=$(mktemp -d)
     mkdir -p "$work/bin"
     # stat reports the owner and mode from $work/owner_mode
     printf '#!/bin/bash\ncat "%s/owner_mode"\n' "$work" > "$work/bin/stat"
     chmod +x "$work/bin/stat"
-    touch "$work/file"
+    touch "$work/file" "$work/plain"
+    chmod 755 "$work/file"
+    chmod 644 "$work/plain"
+    mkdir "$work/dir"
     ln -s "$work/file" "$work/link"
-    result=$(env PATH="$work/bin:/usr/bin:/bin" bash -c '
-        hook=$1 work=$2
-        # shellcheck disable=SC1090
-        source <(sed -n "/^root_owned_safe() {\$/,/^}\$/p" "$hook")
-        for case in "0 755:file" "0 775:file" "0 757:file" "1000 755:file" "0 755:link" "0 755:missing"; do
-            echo "${case%%:*}" > "$work/owner_mode"
-            if root_owned_safe "$work/${case#*:}"; then echo -n "y"; else echo -n "n"; fi
+    for fn in root_owned_safe trusted_exec; do
+        for spec in "0 755:file:y" "0 700:file:y" "0 644:file:y" "0 775:file:n" "0 757:file:n" \
+            "0 777:file:n" "1000 755:file:n" "0 755:link:n" "0 755:missing:n" \
+            "0 755:dir:dirres" "0 755:plain:plainres"; do
+            local expect=${spec##*:}
+            if [[ $expect == dirres ]]; then
+                [[ $fn == root_owned_safe ]] && expect=y || expect=n
+            elif [[ $expect == plainres ]]; then
+                [[ $fn == root_owned_safe ]] && expect=y || expect=n
+            elif [[ $fn == trusted_exec && $spec == "0 644:file:y" ]]; then
+                expect=y # the mode stat reports; the file itself is executable
+            fi
+            out=$(env PATH="$work/bin:/usr/bin:/bin" bash -c '
+                hook=$1 work=$2 fn=$3 owner_mode=$4 kind=$5
+                # shellcheck disable=SC1090
+                source <(sed -n "/^root_owned_safe() {\$/,/^}\$/p; /^trusted_exec() {\$/,/^}\$/p" "$hook")
+                echo "$owner_mode" > "$work/owner_mode"
+                if "$fn" "$work/$kind"; then echo y; else echo n; fi
+            ' _ "$DISPATCHER_HOOK" "$work" "$fn" "${spec%%:*}" "$(cut -d: -f2 <<< "$spec")" 2> /dev/null)
+            start_test "Dispatcher: $fn with stat '${spec%%:*}' on a $(cut -d: -f2 <<< "$spec") -> $expect"
+            if [[ $out == "$expect" ]]; then
+                log_test "PASS" "$CURRENT_TEST"
+                TESTS_PASSED=$((TESTS_PASSED + 1))
+            else
+                log_test "FAIL" "$CURRENT_TEST: got '$out'"
+                FAILED_TESTS+=("$CURRENT_TEST")
+                TESTS_FAILED=$((TESTS_FAILED + 1))
+            fi
         done
-    ' _ "$DISPATCHER_HOOK" "$work")
+    done
     rm -rf "$work"
-    start_test "Dispatcher: root_owned_safe trusts only root-owned, not group/other-writable, non-symlink paths"
-    if [[ $result == "ynnnnn" ]]; then
+
+    # Every program the hook runs as root goes through trusted_exec
+    local var bare
+    start_test "Dispatcher: vpn-kill-switch, vpn-manager and vpn-connector are run only after trusted_exec"
+    bare=$(grep -nE '\-x "?\$(KILL_SWITCH|VPN_MANAGER|VPN_CONNECTOR)' "$DISPATCHER_HOOK" || true)
+    local ok=1
+    [[ -z $bare ]] || ok=0
+    for var in KILL_SWITCH VPN_MANAGER VPN_CONNECTOR; do
+        grep -q "trusted_exec \"\\\$$var\"" "$DISPATCHER_HOOK" || ok=0
+    done
+    if [[ $ok -eq 1 ]]; then
         log_test "PASS" "$CURRENT_TEST"
         TESTS_PASSED=$((TESTS_PASSED + 1))
     else
-        log_test "FAIL" "$CURRENT_TEST: got $result, expected ynnnnn"
+        log_test "FAIL" "$CURRENT_TEST: bare -x checks: $bare"
         FAILED_TESTS+=("$CURRENT_TEST")
         TESTS_FAILED=$((TESTS_FAILED + 1))
     fi
@@ -754,7 +791,7 @@ main() {
     test_security_default_max_attempts_3
     test_security_logs_security_events
     test_dispatcher_no_dev_fallback
-    test_dispatcher_root_owned_safe
+    test_dispatcher_trust_checks
 
     # Print summary
     show_test_summary
