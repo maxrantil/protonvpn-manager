@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The temp file registry is always mode 600 (#196): an existing registry
+  that `chmod` can't fix is recreated private, and otherwise refused.
 - The `50-vpn-reconnect` dispatcher hook (root) no longer falls back to a
   `src/` directory next to itself when the installed binaries are missing
   (#299). It sources only the root-owned `/usr/local/bin/vpn-utils`, like

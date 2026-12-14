@@ -41,8 +41,17 @@ init_temp_file_manager() {
         return 1
     fi
 
-    # Set restrictive permissions
+    # Private: mode 600. An existing registry that chmod can't fix is
+    # recreated under umask 077; if it still isn't 600, refuse it (#196)
     chmod 600 "$TEMP_FILE_REGISTRY" 2>/dev/null
+    if [[ $(stat -c %a -- "$TEMP_FILE_REGISTRY" 2>/dev/null) != 600 ]]; then
+        rm -f -- "$TEMP_FILE_REGISTRY"
+        (umask 077 && : > "$TEMP_FILE_REGISTRY") 2>/dev/null
+        if [[ -L "$TEMP_FILE_REGISTRY" || $(stat -c %a -- "$TEMP_FILE_REGISTRY" 2>/dev/null) != 600 ]]; then
+            echo "Warning: Temp file registry is not private (mode 600): $TEMP_FILE_REGISTRY" >&2
+            return 1
+        fi
+    fi
 
     # Install trap handlers for cleanup on exit/crash
     # Use EXIT for normal exits, INT/TERM for signals
