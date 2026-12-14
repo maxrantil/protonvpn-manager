@@ -143,7 +143,8 @@ remove_leftover_dns_guard() {
     # A disconnect may have removed the guard meanwhile: only a guard that is
     # still there is worth a warning
     if [[ $failed -eq 1 ]] && ! dns_guard_present; then
-        failed=0
+        dns_log INFO "A leftover DNS guard is gone (removed meanwhile, by a disconnect)"
+        return 0
     fi
     if [[ $failed -eq 1 ]]; then
         dns_log WARN "Could not remove the leftover DNS guard completely; DNS may stay blocked. Fix: vpn cleanup"

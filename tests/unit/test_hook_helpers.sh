@@ -196,6 +196,18 @@ rmdir "$L"
 check "refuses a max that is not a number" "" no 'root_log_append "$WORK/hook.log" "1;id" "x"'
 check "a control character in the message is dropped" "" \
     ok 'root_log_append "$WORK/hook.log" 5 "$(printf "a\033[31mb\nc")" && [[ $(cat "$WORK/hook.log") == "a[31mbc" ]]'
+rm -f "$L"
+check "DEL is dropped too" "" \
+    ok 'root_log_append "$WORK/hook.log" 5 "$(printf "x\177y")" && [[ $(cat "$WORK/hook.log") == "xy" ]]'
+rm -f "$L"
+echo old > "$L"
+chmod 644 "$L"
+check "an existing log others may read is made mode 600" "" \
+    ok 'root_log_append "$WORK/hook.log" 5 "x" && [[ $(stat -c %a "$WORK/hook.log") == 600 ]]'
+rm -f "$L"
+ln -s "$WORK/nowhere" "$L"
+check "never writes through a dangling symlink" "" \
+    bash -c '! ok "root_log_append \"\$WORK/hook.log\" 5 x" 2> /dev/null; [[ ! -e $0 ]]' "$WORK/nowhere"
 
 echo -e "${T_BLUE}The kill switch still uses them${T_NC}"
 # Source the kill switch's functions over vpn-utils, as the script does

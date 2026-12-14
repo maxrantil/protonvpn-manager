@@ -479,9 +479,11 @@ run_dir_private() {
 
 # Append a line to a root hook's log file (#300), next to syslog, which some
 # systems lack. The file lives in the hook's private run directory (the
-# caller checked it with run_dir_private): mode 600, never written through a
-# symlink or into anything but a regular file, control characters dropped,
-# and kept to its last <max> lines (a temp file renamed over it).
+# caller checked it with run_dir_private, which is what makes the symlink
+# check below safe: nobody else can swap the file): mode 600, never written
+# through a symlink or into anything but a regular file, control characters
+# and DEL dropped, and kept to its last <max> lines (a temp file renamed over
+# it; a line another run appends during that rename can be lost, accepted).
 # Args: $1 = file, $2 = max lines, $3 = the line. Returns 1 when refused.
 root_log_append() {
     local file=$1 max=$2 line lines tmp
@@ -489,8 +491,9 @@ root_log_append() {
     if [[ -L $file || (-e $file && ! -f $file) ]]; then
         return 1
     fi
-    line=$(printf '%s' "$3" | tr -d '\000-\037')
+    line=$(printf '%s' "$3" | tr -d '\000-\037\177')
     (umask 077 && printf '%s\n' "$line" >> "$file") 2> /dev/null || return 1
+    chmod 600 -- "$file" 2> /dev/null 9>&- || true
     lines=$(wc -l < "$file" 2> /dev/null 9>&-) || return 0
     ((lines > max)) || return 0
     tmp=$(umask 077 && mktemp -- "$file.XXXXXX" 2> /dev/null 9>&-) || return 0

@@ -459,7 +459,7 @@ EOF
     rm -f "$FAKES/iptables"
     ln -s "$PROJECT_ROOT/tests/fakes/fake-firewall" "$FAKES/iptables"
     check "a guard removed meanwhile (by a disconnect): no 'could not remove' warning" "$(cat "$STATE/log")" \
-        bash -c '! grep -q "Could not remove" "$0" && grep -q "leftover DNS guard" "$0"' "$STATE/log"
+        bash -c '! grep -q "Could not remove" "$0" && grep -q "leftover DNS guard is gone (removed meanwhile" "$0"' "$STATE/log"
 
     reset_state
     rm "$STATE/healthy"
