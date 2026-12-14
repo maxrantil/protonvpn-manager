@@ -557,7 +557,7 @@ back. This needs a real suspend, and the kill switch and auto-reconnect stay
       ```bash
       ip route get <server-ip>           # "dev <your wifi interface>", not "dev tun0"
       curl -sI https://example.com | head -1
-      cat /run/protonvpn-manager/server-route.log
+      sudo cat /run/protonvpn-manager/server-route.log
       ```
       The page loads over the VPN, and the log has
       `Restored the VPN server route: <server-ip> via <gateway> dev <interface>`.
@@ -615,9 +615,9 @@ vpn doctor
 vpn logs 100
 tail -50 ~/.local/state/vpn/vpn_connect.log
 tail -50 /run/protonvpn-manager-session/openvpn.log
-journalctl -t vpn-dns-update -n 20     # needs a syslog daemon, see §10
-journalctl -t vpn-dns-repair -n 20
-cat /run/protonvpn-manager/server-route.log
+grep vpn-dns-update /run/protonvpn-manager-session/openvpn.log   # the DNS helper (also syslog)
+sudo cat /run/protonvpn-manager/dns-repair.log
+sudo cat /run/protonvpn-manager/server-route.log
 cat /etc/resolv.conf
 resolvconf -l
 vpn-kill-switch dns-guard status

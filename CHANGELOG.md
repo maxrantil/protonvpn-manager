@@ -91,6 +91,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The hooks can be followed without a syslog daemon (#300): `40-vpn-dns-repair`
+  also logs to `/run/protonvpn-manager/dns-repair.log` (root-only, the last
+  200 lines, like `41-vpn-server-route`'s `server-route.log`), and
+  `vpn-dns-update` also writes its messages to OpenVPN's session log. The
+  repair hook no longer warns that it could not remove a leftover DNS guard
+  that a disconnect removed at the same moment.
 - `vpn status` and `vpn doctor` (new `dns` check) show the DNS guard's state
   and warn when resolv.conf isn't on the VPN's DNS, when the guard is off or
   incomplete while connected, and when a guard is left over with no VPN
