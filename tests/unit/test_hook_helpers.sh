@@ -151,6 +151,10 @@ check "40-vpn-dns-repair's rate_limited only delegates to the shared helpers" ""
 check "40-vpn-dns-repair uses the shared rate limiter" "" grep -q 'rate_exceeded' "$DNS_HOOK"
 check "40-vpn-dns-repair uses run_dir_private" "" grep -q 'run_dir_private' "$DNS_HOOK"
 check "40-vpn-dns-repair keeps root_owned_safe inline (runs before sourcing)" "" grep -q '^root_owned_safe() {' "$DNS_HOOK"
+check "40-vpn-dns-repair exits quietly with an older vpn-utils (version-skew guard)" "" \
+    grep -qE '^declare -F run_dir_private rate_exceeded rate_record > /dev/null \|\| exit 0$' "$DNS_HOOK"
+check "the version-skew guard comes right after sourcing vpn-utils" "" \
+    bash -c 'src=$(grep -n "^source " "$0" | head -1 | cut -d: -f1); g=$(grep -n "^declare -F " "$0" | head -1 | cut -d: -f1); [[ -n $src && -n $g && $g -gt $src && $g -le $((src + 3)) ]]' "$DNS_HOOK"
 
 echo
 echo "Results: $TESTS_PASSED/$TESTS_RUN passed"

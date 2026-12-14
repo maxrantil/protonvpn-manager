@@ -38,6 +38,8 @@ VPN_DIR=/usr/local/bin
 root_owned_safe "$VPN_DIR" && root_owned_safe "$VPN_DIR/vpn-utils" || exit 0
 # shellcheck source=src/vpn-utils
 source "$VPN_DIR/vpn-utils"
+# An older installed vpn-utils without the shared helpers: do nothing
+declare -F run_dir_private rate_exceeded rate_record > /dev/null || exit 0
 
 # Fixed paths, set after sourcing (tests reassign them)
 RESOLV_CONF=/etc/resolv.conf
