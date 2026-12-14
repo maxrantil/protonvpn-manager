@@ -71,6 +71,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `vpn status` shows the external IP last (#197): its lookup can wait up to
+  5 s on the network, so everything else now shows at once.
 - `vpn secure` fails when no Secure Core profiles exist instead of silently
   connecting to a regular server, and picks the fastest Secure Core server
 - README: correct install command, log paths and component list
