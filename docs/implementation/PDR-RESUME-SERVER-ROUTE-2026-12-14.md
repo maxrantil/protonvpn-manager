@@ -1,9 +1,9 @@
 # PDR: Let the VPN recover by itself after suspend or a wifi reconnect
 
-**Document Version**: 0.2 (draft, revised after core agent review)
+**Document Version**: 0.3 (Q1-Q3 decided)
 **Date**: 2026-12-14
 **Author**: Doctor Hubert (with Claude Code assistance)
-**Status**: Draft, awaiting Doctor Hubert's approval (D1-D3, Q1-Q3)
+**Status**: Approved 2026-12-14. Doctor Hubert delegated Q1-Q3 to Claude, "long-term thinking: slow is fast" (§9)
 **PRD**: `docs/implementation/PRD-RESUME-SERVER-ROUTE-2026-12-14.md` (approved 2026-12-14, v0.2)
 **Related Issue**: #294 (related: #306)
 **Root cause**: `docs/implementation/ISSUE-294-RESUME-ROOT-CAUSE-2026-12-12.md`
@@ -24,7 +24,7 @@
 `50-vpn-reconnect`, `50-vpn-sleep` and `vpn-connector` don't change.
 `vpn-kill-switch` changes only by losing its two helpers to `vpn-utils`.
 
-**Implementation order** (TDD at each step):
+**Implementation order** (TDD at each step; step 1 is its own PR, see Q3 in §9):
 
 1. Shared helpers, and move `40` onto them.
 2. `openvpn_is_ours`.
@@ -445,17 +445,32 @@ Sequences:
 - **Refactoring `40` and the kill switch onto shared helpers**: guarded by
   their existing suites (5.2).
 
-## 9. Questions for Doctor Hubert
+## 9. Decisions (2026-12-14, delegated by Doctor Hubert)
 
-- **Q1**: install `41` also with `--no-nm-dns`? **Proposed: yes**. The route
-  problem doesn't depend on DNS handling, and `--help` says so.
-- **Q2**: after a restore, send OpenVPN `SIGUSR1` for an immediate retry
-  (suggested by performance-optimizer)? **Proposed: no for now**. The lab
-  recovered within 5 s without it, and it's an extra action on OpenVPN outside
-  the PRD. Add it only if the live check misses 90 s.
-- **Q3**: share the helpers and move `40` and the kill switch onto them in this
-  PR (code-quality BLOCKER), rather than making a third copy? **Proposed: yes**.
-  It touches two more files, guarded by their existing tests.
+Doctor Hubert asked Claude to decide these with long-term thinking: "fast is
+slow and slow is fast".
+
+- **Q1: install `41` also with `--no-nm-dns`. Yes.**
+  - The route problem doesn't depend on DNS handling. Coupling the hook to a
+    DNS flag would surprise anyone later.
+  - No separate opt-out flag until someone needs one.
+  - `--help` and the README say that `--no-nm-dns` leaves `41` installed.
+- **Q2: `SIGUSR1` to OpenVPN after a restore. No.**
+  - The tool acts on OpenVPN as little as possible; every extra action is
+    something to maintain and debug for good.
+  - The lab recovered within 5 s without it.
+  - §5.7 measures the time live. Add the signal only if the live check misses
+    the 90 s target, and then on that evidence.
+- **Q3: share the helpers. Yes, as a separate refactor PR first** (this changes
+  the v0.2 proposal of doing it in the same PR).
+  - Merges are squashed. A refactor mixed into the feature could not be
+    reviewed, reverted or bisected on its own.
+  - **PR A (refactor, no behaviour change)** does §1 step 1. It moves `is_ipv4`
+    and `is_root_private` to `vpn-utils`, adds `path_private`,
+    `run_dir_private`, `rate_exceeded` and `rate_record`, and moves `40` and
+    the kill switch onto them. Its existing suites must pass unchanged. It
+    gets its own issue.
+  - **PR B (#294)** does §1 steps 2-8, on master after PR A is merged.
 
 ## 10. Agent Review (2026-12-14, v0.1)
 
@@ -502,7 +517,8 @@ Sequences:
 
 ## 11. Approval
 
-- [ ] Doctor Hubert approves the PDR (D1-D3, Q1-Q3)
+- [x] PDR approved 2026-12-14 (D1-D3; Q1-Q3 decided in §9)
 - [ ] Follow-up issue: `vpn_is_healthy` recognises a wedged or recovering tunnel (D3)
-- [ ] Implementation on `feat/issue-294-resume-recovery` (TDD, §1 order)
-- [ ] Phase doc and session handoff after implementation
+- [ ] Issue and PR A: shared hook helpers (refactor, no behaviour change)
+- [ ] PR B: #294 implementation on `feat/issue-294-resume-recovery`, rebased on PR A (TDD, §1 order)
+- [ ] Phase doc and session handoff after each PR
