@@ -3,7 +3,7 @@
 **Document Version**: 0.2 (draft, revised after review)
 **Date**: 2026-12-14
 **Author**: Doctor Hubert (with Claude Code assistance)
-**Status**: Draft, awaiting Doctor Hubert's approval
+**Status**: Approved 2026-12-14 by Doctor Hubert (v0.2)
 **Related Issue**: #297
 
 ---
@@ -206,4 +206,4 @@ At the PDR: the core agents.
 
 ## 8. Approval
 
-- [ ] Doctor Hubert approves the PRD, including the section 4 decisions
+- [x] Doctor Hubert approves the PRD (2026-12-14), including the section 4 decisions
