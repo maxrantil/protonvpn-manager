@@ -101,6 +101,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Profile quarantine (#297, phase 1A): `vpn profiles quarantine <name>`,
+  `vpn profiles quarantined` and `vpn profiles restore <name>|--all`. Every
+  automatic profile choice skips quarantined profiles; `vpn list` marks them.
+  Profile files are never changed. `vpn speedtest`, which proposes slow
+  profiles to quarantine, follows in phase 1B.
 - The hooks can be followed without a syslog daemon (#300): `40-vpn-dns-repair`
   also logs to `/run/protonvpn-manager/dns-repair.log` (root-only, the last
   200 lines, like `41-vpn-server-route`'s `server-route.log`), and

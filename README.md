@@ -291,9 +291,19 @@ resolution, and `vpn status`/`vpn disconnect` only know OpenVPN. Use OpenVPN
 ./src/vpn best [country]     # Re-measure latency, connect to the fastest server
 ./src/vpn fast [country]     # Fastest server, reusing latency results up to 2h old
 ./src/vpn list               # List available servers
+./src/vpn profiles quarantine se-66.protonvpn.udp   # set a slow server aside
+./src/vpn profiles quarantined                      # what is set aside
+./src/vpn profiles restore se-66.protonvpn.udp      # (or --all) bring it back
 ./src/vpn test               # Test current connection performance
 best-vpn-profile test [country]  # Show measured latency per server
 ```
+
+**Quarantine (#297).** A quarantined profile is skipped by every automatic
+choice: `connect`, `connect <country>`, `best`, `fast`, `secure`, random picks
+failover and `vpn reconnect`. `vpn list` marks it `[quarantined]`. An
+explicit `vpn custom <path>`, and the auto-reconnect hooks (which reuse the
+last profile), still use it, with a note. The profile files are never moved
+or changed; the list lives in `~/.local/state/vpn/quarantine`.
 
 **How the fastest server is chosen:** each candidate profile's server
 (`remote` in `.ovpn`) is pinged in parallel
