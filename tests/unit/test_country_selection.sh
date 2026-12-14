@@ -140,8 +140,51 @@ echo -e "${T_BLUE}========================================${T_NC}"
 echo -e "${T_BLUE}Country Selection Test Suite${T_NC}"
 echo -e "${T_BLUE}========================================${T_NC}"
 
+
+# Quarantined profiles (#297) are skipped by every automatic selection path,
+# and an empty or missing list changes nothing
+quarantine() {
+    mkdir -p "$XDG_STATE_HOME/vpn"
+    chmod 700 "$XDG_STATE_HOME/vpn"
+    printf '%s\n' "$@" > "$XDG_STATE_HOME/vpn/quarantine"
+    chmod 600 "$XDG_STATE_HOME/vpn/quarantine"
+}
+
+test_quarantine_selection() {
+    local got
+    quarantine se-1 SE-66.protonvpn.udp
+    expect_selection se "se-test.ovpn test-se-2.ovpn "
+    got=$(select_for "")
+    [[ $got != *" se-1.ovpn "* && $got != *"se-66.protonvpn.udp.ovpn"* && $got == *"dk-120.protonvpn.udp.ovpn"* ]]
+    report $? "with no country, quarantined profiles are skipped too" "got: $got"
+
+    quarantine se-au-01.protonvpn.udp
+    got=$(bash -c "source '$SRC_DIR/vpn-connector' > /dev/null 2>&1; set +e
+        detect_secure_core_profiles" 2> /dev/null | xargs -r -n1 basename | sort | tr '\n' ' ')
+    [[ $got != *se-au-01* && $got == *is-se-01* ]]
+    report $? "Secure Core selection skips quarantined profiles" "got: $got"
+
+    quarantine se-1
+    got=$(bash -c "source <(sed -n '/^[a-z_]*() {/,/^}/p' '$SRC_DIR/best-vpn-profile') 2> /dev/null
+        LOCATIONS_DIR='$LOCATIONS_DIR' SELF='$SRC_DIR/best-vpn-profile'; list_profiles se" 2> /dev/null | xargs -r -n1 basename | sort | tr '\n' ' ')
+    [[ $got != *" se-1.ovpn"* && $got != "se-1.ovpn "* && $got == *se-test.ovpn* ]]
+    report $? "best-vpn-profile's own profile list skips quarantined profiles" "got: $got"
+
+    quarantine dk-120.protonvpn.udp
+    got=$(bash -c "source '$SRC_DIR/vpn-connector' > /dev/null 2>&1; set +e
+        connect_by_country dk" 2>&1)
+    [[ $got == *"All dk profiles are quarantined"* ]]
+    report $? "every profile of a country quarantined: says so instead of 'no profiles'" "got: $(head -3 <<< "$got")"
+
+    quarantine
+    expect_selection se "se-1.ovpn se-66.protonvpn.udp.ovpn se-test.ovpn test-se-2.ovpn "
+    rm -f "$XDG_STATE_HOME/vpn/quarantine"
+    expect_selection se "se-1.ovpn se-66.protonvpn.udp.ovpn se-test.ovpn test-se-2.ovpn "
+}
+
 test_country_selection
 test_malicious_country_codes_rejected
+test_quarantine_selection
 
 echo ""
 echo -e "${T_BLUE}Results: $TESTS_PASSED/$TESTS_RUN passed${T_NC}"
