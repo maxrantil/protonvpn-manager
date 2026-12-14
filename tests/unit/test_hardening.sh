@@ -288,14 +288,14 @@ test_openvpn_invocation() {
 	run_daemon_start "$loc/se-1.ovpn"
 	local args
 	args=$(cat "$WORK_DIR/openvpn.args" 2> /dev/null)
-	if grep -A1 -x -- "--script-security" <<< "$args" | grep -qx 1; then
+	if grep -qx 1 < <(grep -A1 -x -- "--script-security" <<< "$args"); then
 		test_pass "openvpn started with --script-security 1 (no DNS helper)"
 	else
 		test_fail "openvpn started with --script-security 1 (no DNS helper)" "args: $(tr '\n' ' ' <<< "$args")"
 	fi
-	if grep -A1 -x -- "--config" <<< "$args" | grep -qx "$VPN_SESSION_DIR/profile.ovpn" &&
-		grep -A1 -x -- "--auth-user-pass" <<< "$args" | grep -qx "$VPN_SESSION_DIR/credentials" &&
-		grep -A1 -x -- "--log" <<< "$args" | grep -qx "$VPN_SESSION_DIR/openvpn.log"; then
+	if grep -qx "$VPN_SESSION_DIR/profile.ovpn" < <(grep -A1 -x -- "--config" <<< "$args") &&
+		grep -qx "$VPN_SESSION_DIR/credentials" < <(grep -A1 -x -- "--auth-user-pass" <<< "$args") &&
+		grep -qx "$VPN_SESSION_DIR/openvpn.log" < <(grep -A1 -x -- "--log" <<< "$args"); then
 		test_pass "openvpn only uses the session copies (profile, credentials, log)"
 	else
 		test_fail "openvpn only uses the session copies (profile, credentials, log)" "args: $(tr '\n' ' ' <<< "$args")"
@@ -385,9 +385,9 @@ test_dns_helper_trust() {
 	if [[ "$(stat -c %u /usr/bin/true 2> /dev/null)" == "0" && ! -L /usr/bin/true ]]; then
 		PATH="$WORK_DIR/rcbin:$PATH" VPN_DNS_HELPER=/usr/bin/true run_daemon_start "$loc/se-1.ovpn"
 		args=$(cat "$WORK_DIR/openvpn.args" 2> /dev/null)
-		if grep -A1 -x -- "--up" <<< "$args" | grep -qx /usr/bin/true &&
-			grep -A1 -x -- "--down" <<< "$args" | grep -qx /usr/bin/true &&
-			grep -A1 -x -- "--script-security" <<< "$args" | grep -qx 2; then
+		if grep -qx /usr/bin/true < <(grep -A1 -x -- "--up" <<< "$args") &&
+			grep -qx /usr/bin/true < <(grep -A1 -x -- "--down" <<< "$args") &&
+			grep -qx 2 < <(grep -A1 -x -- "--script-security" <<< "$args"); then
 			test_pass "root-owned DNS helper is used for --up/--down"
 		else
 			test_fail "root-owned DNS helper is used for --up/--down" "args: $(tr '\n' ' ' <<< "$args")"
@@ -769,7 +769,7 @@ test_kill_switch_netns() {
 test_kill_switch_refresh_without_tunnel() {
 	local stubs="$WORK_DIR/ks-stubs" rules="$WORK_DIR/ks-rules"
 	mkdir -p "$stubs" "$rules"
-	rm -f "$rules"/*
+	rm -f "${rules:?}"/*
 	# sudo runs the (stubbed) command; the kill switch chain reports as enabled
 	printf '#!/bin/bash\n[[ $1 == -n ]] && shift\nexec "$@"\n' > "$stubs/sudo"
 	printf '#!/bin/bash\nexit 0\n' > "$stubs/iptables"
@@ -811,7 +811,7 @@ EOF
 	report $? "refreshed chains still end in DROP" "refreshed chains still end in DROP"
 
 	# No known server at all: the rebuilt chain allows no server but still blocks
-	rm -f "$rules"/* "$XDG_STATE_HOME/vpn/kill_switch.state" "$WORK_DIR/ks-session/kill_switch.server"
+	rm -f "${rules:?}"/* "${XDG_STATE_HOME:?}/vpn/kill_switch.state" "${WORK_DIR:?}/ks-session/kill_switch.server"
 	PATH="$stubs:$PATH" VPN_SESSION_DIR="$WORK_DIR/ks-session" \
 		bash "$SRC_DIR/vpn-kill-switch" refresh > /dev/null 2>&1
 	grep -q -- "-A VPN_KILL_SWITCH -j DROP" "$rules/v4" 2> /dev/null &&
@@ -819,7 +819,7 @@ EOF
 	report $? "refresh without a known server still ends in DROP" \
 		"refresh without a known server still ends in DROP" "$(cat "$rules/v4" 2> /dev/null)"
 
-	rm -f "$rules"/*
+	rm -f "${rules:?}"/*
 	if out=$(PATH="$stubs:$PATH" VPN_SESSION_DIR="$WORK_DIR/ks-session" \
 		bash "$SRC_DIR/vpn-kill-switch" enable 2>&1) || [[ -e $rules/v4 ]] ||
 		! grep -q "VPN interface (tun0) not found" <<< "$out"; then

@@ -422,31 +422,31 @@ EOF
     fi
 
     # Check that malicious entries were filtered out
-    if echo "$profiles" | grep -q "etc/passwd"; then
+    if grep -q "etc/passwd" <<< "$profiles"; then
         fail_test "Path traversal not filtered: etc/passwd"
         cleanup_cache_test_env
         return 1
     fi
 
-    if echo "$profiles" | grep -q "etc/shadow"; then
+    if grep -q "etc/shadow" <<< "$profiles"; then
         fail_test "Path traversal not filtered: etc/shadow"
         cleanup_cache_test_env
         return 1
     fi
 
-    if echo "$profiles" | grep -q "/tmp/malicious"; then
+    if grep -q "/tmp/malicious" <<< "$profiles"; then
         fail_test "Outside path not filtered: /tmp/malicious.ovpn"
         cleanup_cache_test_env
         return 1
     fi
 
-    if echo "$profiles" | grep -q "test.txt"; then
+    if grep -q "test.txt" <<< "$profiles"; then
         fail_test "Invalid extension not filtered: test.txt"
         cleanup_cache_test_env
         return 1
     fi
 
-    if echo "$profiles" | grep -q 'test$injection'; then
+    if grep -q 'test$injection' <<< "$profiles"; then
         fail_test "Unsafe characters not filtered: test\$injection.ovpn"
         cleanup_cache_test_env
         return 1
@@ -496,7 +496,7 @@ EOF
     profiles=$(get_cached_profiles 2> /dev/null)
 
     # Check symlink was filtered
-    if echo "$profiles" | grep -q "symlink.ovpn"; then
+    if grep -q "symlink.ovpn" <<< "$profiles"; then
         fail_test "Symlink not filtered"
         cleanup_cache_test_env
         return 1
@@ -546,7 +546,7 @@ EOF
     profiles=$(get_cached_profiles 2> /dev/null)
 
     # Check non-existent file was filtered
-    if echo "$profiles" | grep -q "does-not-exist"; then
+    if grep -q "does-not-exist" <<< "$profiles"; then
         fail_test "Non-existent file not filtered"
         cleanup_cache_test_env
         return 1
@@ -1032,7 +1032,7 @@ test_validate_cache_metadata_accepts_valid_metadata() {
     profiles=$(get_cached_profiles 2>&1)
 
     # Check that we didn't see "metadata invalid" warning
-    if echo "$profiles" | grep -q "metadata invalid"; then
+    if grep -q "metadata invalid" <<< "$profiles"; then
         fail_test "Valid metadata was rejected"
         cleanup_cache_test_env
         return 1

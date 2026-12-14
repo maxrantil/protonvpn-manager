@@ -84,7 +84,7 @@ SANDBOX_PATH="$FAKES:$SYSBIN"
 # trusted, the server routes into the dead tunnel, wlan0 is back with its
 # gateway; docker0 is up too (virtual)
 reset_state() {
-    rm -rf "$STATE" "$WORK/run" "$WORK/session" "$WORK/sys"
+    rm -rf "${STATE:?}" "${WORK:?}/run" "${WORK:?}/session" "${WORK:?}/sys"
     mkdir -p "$STATE" "$WORK/sys" "$WORK/sys/docker0" "$WORK/sys/tun0" "$WORK/sys/lo"
     mkdir -m 750 "$WORK/session"
     printf 'client\nremote 91.90.123.50 1194\nremote 91.90.123.50 80\npersist-tun\n' > "$WORK/session/profile.ovpn"

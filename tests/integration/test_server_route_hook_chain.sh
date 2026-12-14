@@ -54,7 +54,7 @@ SANDBOX_PATH="$FAKES:$SYSBIN"
 # Connected over wifi: this tool's OpenVPN runs (PID file, session), the
 # server's host route goes via the wifi gateway
 reset_state() {
-    rm -rf "$STATE" "$WORK/run" "$WORK/session" "$WORK/sys" "$WORK/openvpn.pid" "$WORK/proc"
+    rm -rf "${STATE:?}" "${WORK:?}/run" "${WORK:?}/session" "${WORK:?}/sys" "${WORK:?}/openvpn.pid" "${WORK:?}/proc"
     mkdir -p "$STATE" "$WORK/sys/docker0" "$WORK/sys/tun0" "$WORK/sys/lo" "$WORK/proc/4242"
     mkdir -m 750 "$WORK/session"
     printf 'client\nremote 91.90.123.50 1194\nremote 91.90.123.50 80\npersist-tun\n' > "$WORK/session/profile.ovpn"

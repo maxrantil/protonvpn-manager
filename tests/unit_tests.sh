@@ -22,7 +22,7 @@ test_country_code_validation() {
     # Test valid country codes
     local valid_codes=("se" "dk" "nl")
     for code in "${valid_codes[@]}"; do
-        if echo "$supported_countries" | grep -q "$code"; then
+        if grep -q "$code" <<< "$supported_countries"; then
             log_test "PASS" "$CURRENT_TEST: $code is a valid country code"
             TESTS_PASSED=$((TESTS_PASSED + 1))
         else
@@ -35,7 +35,7 @@ test_country_code_validation() {
     # Test invalid country codes
     local invalid_codes=("xyz" "toolong" "1")
     for code in "${invalid_codes[@]}"; do
-        if [[ ${#code} -ne 2 ]] || ! echo "$supported_countries" | grep -q "$code"; then
+        if [[ ${#code} -ne 2 ]] || ! grep -q "$code" <<< "$supported_countries"; then
             log_test "PASS" "$CURRENT_TEST: $code is correctly identified as invalid"
             TESTS_PASSED=$((TESTS_PASSED + 1))
         else
