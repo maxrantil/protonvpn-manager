@@ -246,8 +246,8 @@ test_installer_static() {
         bash -c '! grep -q "50-vpn-reconnect" "$1"' _ "$INSTALLER"
     check "the usage says --no-nm-dns keeps 41-vpn-server-route" "" \
         bash -c 'sed -n "/^usage() {/,/^}/p" "$1" | grep -q "41-vpn-server-route"' _ "$INSTALLER"
-    check "uninstall.sh removes 41-vpn-server-route and its temp file" "" \
-        bash -c 'grep -q "dispatcher.d/41-vpn-server-route" "$1" && grep -q "\.41-vpn-server-route\.tmp" "$1"' _ "$PROJECT_ROOT/uninstall.sh"
+    check "uninstall.sh removes 41-vpn-server-route and its temp file, from main" "" \
+        bash -c 'f=$(sed -n "/^remove_server_route_hook() {/,/^}/p" "$1"); grep -q "dir=/etc/NetworkManager/dispatcher.d" <<< "$f" && grep -q "\$dir/41-vpn-server-route\"" <<< "$f" && grep -q "\$dir/\.41-vpn-server-route\.tmp" <<< "$f" && sed -n "/^main() {/,/^}/p" "$1" | grep -qx "[[:space:]]*remove_server_route_hook"' _ "$PROJECT_ROOT/uninstall.sh"
 }
 
 # === Skip conditions ===
