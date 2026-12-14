@@ -12,8 +12,11 @@
 
 set -f # pushed option values must never be glob-expanded
 
+# To syslog, and to stderr: OpenVPN runs this with stderr going to its log
+# (the session's openvpn.log), which works without a syslog daemon (#300)
 log() {
 	logger -t vpn-dns-update "$1" 2> /dev/null || true
+	printf 'vpn-dns-update: %s\n' "$1" >&2
 }
 
 dev="${dev:-}"

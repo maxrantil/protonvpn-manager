@@ -443,6 +443,16 @@ EOF
 		test_pass "DNS helper rejects an invalid device name"
 	fi
 
+	# Without syslog its messages still reach OpenVPN's log: OpenVPN runs it
+	# with stderr going there (#300)
+	local err
+	err=$(env -i PATH="$rc:/usr/bin:/bin" RC_LOG="$log" script_type=up 'dev=tun0;id' sh "$helper" 2>&1 > /dev/null)
+	if [[ $err == *"vpn-dns-update: refusing invalid device name"* ]]; then
+		test_pass "DNS helper also writes its messages to stderr (OpenVPN's log)"
+	else
+		test_fail "DNS helper also writes its messages to stderr (OpenVPN's log)" "stderr: $err"
+	fi
+
 	: > "$log"
 	env -i PATH="$rc:/usr/bin:/bin" RC_LOG="$log" script_type=down dev=tun0 sh "$helper"
 	if grep -q "ARGS: -f -d tun0.protonvpn" "$log"; then

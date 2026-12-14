@@ -980,9 +980,10 @@ the VPN's DNS while connected (#295). `install.sh` therefore adds a drop-in,
 where the VPN's entry wins while connected. It also installs the
 `40-vpn-dns-repair` dispatcher hook, which rebuilds resolv.conf from
 openresolv (`resolvconf -u`) when NetworkManager changes DNS while the VPN is
-up. The hook logs to syslog under the tag `vpn-dns-repair`
-(`journalctl -t vpn-dns-repair`; without a syslog daemon, such as on a plain
-runit install, its messages are lost). Both are skipped,
+up. The hook logs to syslog under the tag `vpn-dns-repair` and, because some
+systems (a plain runit install) have no syslog daemon, also to
+`/run/protonvpn-manager/dns-repair.log` (root-only, the last 200 lines:
+`sudo cat` it). Both are skipped,
 with a message, unless NetworkManager runs with openresolv and no
 systemd-resolved, neither `/etc/resolv.conf` nor NetworkManager's `conf.d`
 or `dispatcher.d` is a symlink, and no NetworkManager config already sets
@@ -1082,7 +1083,8 @@ user context at all. It reads no user files or config, only sources
 `/usr/local/bin/vpn-utils`, and acts only on `dns-change` events: it rebuilds
 resolv.conf while this tool's VPN is up, and removes a leftover DNS guard
 when no VPN runs and the kill switch is off. It is rate-limited to 3 runs in
-10 seconds and logs to syslog only (tag `vpn-dns-repair`).
+10 seconds and logs to syslog (tag `vpn-dns-repair`) and to
+`/run/protonvpn-manager/dns-repair.log`.
 
 **After a resume the VPN recovers by itself.** Suspend takes the wifi down,
 which drops the route to the VPN server. OpenVPN keeps its tunnel and its
@@ -1103,7 +1105,8 @@ network.
 Like `40`, it has no user context: it acts only while this tool's OpenVPN
 runs and its session files are root's alone, never while `50-vpn-reconnect`
 is reconnecting, and at most 3 times in 30 seconds. It logs to syslog (tag
-`vpn-server-route`) and to `/run/protonvpn-manager/server-route.log` (the last
+`vpn-server-route`) and to `/run/protonvpn-manager/server-route.log` (root-only:
+`sudo cat` it; the last
 200 lines). If the VPN still doesn't come back, `vpn reconnect` does it by
 hand. To remove the hook without uninstalling:
 `sudo rm /etc/NetworkManager/dispatcher.d/41-vpn-server-route` (NetworkManager
@@ -1294,7 +1297,7 @@ rejects those lookups, so names may fail rather than leak.
 ```bash
 sudo resolvconf -u                           # rebuild resolv.conf with the VPN's DNS
 ls /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf   # installed by install.sh?
-journalctl -t vpn-dns-repair -n 20           # what the repair hook did (needs a syslog)
+sudo cat /run/protonvpn-manager/dns-repair.log   # what the repair hook did
 ```
 
 If the drop-in is missing, re-run `./install.sh` and read why it skipped the

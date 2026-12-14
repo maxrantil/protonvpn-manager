@@ -80,7 +80,8 @@ root_owned_safe "$VPN_DIR" && root_owned_safe "$VPN_DIR/vpn-utils" || exit 0
 source "$VPN_DIR/vpn-utils"
 # An older installed vpn-utils without these: do nothing (logged)
 if ! declare -F openvpn_is_ours vpn_restore_server_route default_routes path_private \
-    run_dir_private rate_exceeded rate_record is_unicast_ipv4 is_ipv4 ipv4_canonical > /dev/null; then
+    run_dir_private rate_exceeded rate_record is_unicast_ipv4 is_ipv4 ipv4_canonical \
+    root_log_append > /dev/null; then
     timeout 2 logger -t vpn-server-route -- "[WARN] $VPN_DIR/vpn-utils is older than this hook; re-run install.sh" 2> /dev/null || true
     exit 0
 fi
@@ -117,27 +118,9 @@ LOG_READY=0
 hook_log() {
     timeout 2 logger -t vpn-server-route -- "[$1] $2" 2> /dev/null 9>&- || true
     [[ $LOG_READY == 1 ]] || return 0
-    # Never write through a symlink or into anything but a regular file
-    if [[ -L $LOG_FILE || (-e $LOG_FILE && ! -f $LOG_FILE) ]]; then
-        return 0
-    fi
-    (umask 077 && printf '%s [%s] %s\n' "$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1)" "$1" "$2" >> "$LOG_FILE") 2> /dev/null || true
-    trim_log
-}
-
-# Keep the log file to its last LOG_MAX_LINES lines (a temp file renamed
-# over it, under the hook's lock)
-trim_log() {
-    local lines tmp
-    [[ $LOG_READY == 1 && -f $LOG_FILE && ! -L $LOG_FILE ]] || return 0
-    lines=$(wc -l < "$LOG_FILE" 2> /dev/null 9>&-) || return 0
-    ((lines > LOG_MAX_LINES)) || return 0
-    tmp=$(umask 077 && mktemp -- "$LOG_FILE.XXXXXX" 2> /dev/null 9>&-) || return 0
-    if ! tail -n "$LOG_MAX_LINES" -- "$LOG_FILE" > "$tmp" 2> /dev/null 9>&- ||
-        ! mv -f -- "$tmp" "$LOG_FILE" 2> /dev/null 9>&-; then
-        rm -f -- "$tmp"
-    fi
-    return 0
+    # Never through a symlink, nor into anything but a regular file (vpn-utils)
+    root_log_append "$LOG_FILE" "$LOG_MAX_LINES" \
+        "$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1) [$1] $2" || true
 }
 
 # The session is root's alone: the directory nobody else may write, the

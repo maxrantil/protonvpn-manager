@@ -181,9 +181,9 @@ ls /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair
 ```
 
 Without those two files, re-run `./install.sh` and read why it printed
-`Skipping NetworkManager DNS setup: ...`. The hook logs to syslog only
-(`journalctl -t vpn-dns-repair`); without a syslog daemon its messages are
-lost.
+`Skipping NetworkManager DNS setup: ...`. The hook logs to syslog and to
+`/run/protonvpn-manager/dns-repair.log` (`sudo cat` it), which works without a
+syslog daemon.
 
 To undo the NetworkManager DNS setup (the drop-in and the hook):
 
@@ -214,8 +214,8 @@ To see why it didn't (before or after the fix):
 ```bash
 ip route get 1.1.1.1                # "dev tun0" with no internet: the tunnel is stuck
 ls /etc/NetworkManager/dispatcher.d/41-vpn-server-route
-ls /run/protonvpn-manager/          # server-route.log exists once the hook has acted
-cat /run/protonvpn-manager/server-route.log
+sudo ls /run/protonvpn-manager/     # server-route.log exists once the hook has acted
+sudo cat /run/protonvpn-manager/server-route.log
 ```
 
 To check the server's own route, its IP is the address after `[AF_INET]` in
