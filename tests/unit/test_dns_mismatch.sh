@@ -372,7 +372,7 @@ test_state_crashed_tunnel() {
     report $? "the crashed-tunnel warning replaces the narrower DNS guard one" "$OUT"
     rm -f "$RC/vpn_routes"
     dns_state no
-    [[ $OUT == *"warn=A tunnel (tun0) is left from a crashed connection. Fix: vpn cleanup"* ]]
+    [[ $OUT == *"warn=A tunnel (tun0) is left with no VPN running (a crash?). Fix: vpn cleanup"* ]]
     report $? "no OpenVPN, tun0 without routes: a leftover tunnel, fix named" "$OUT"
     touch "$RC/vpn_routes"
     dns_state yes

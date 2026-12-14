@@ -64,7 +64,12 @@ ln -s "$PROJECT_ROOT/tests/fakes/fake-stat-root" "$FAKES/stat"
 cat > "$FAKES/ip" << 'EOF'
 #!/bin/bash
 args=" $* "
-if [[ $args =~ \ show\ ([0-9.]+)/32\  ]]; then
+if [[ $args == *" link show "* ]]; then
+    # tun0 exists unless $STATE/no_tun0; no WireGuard interface
+    [[ $args == *"type wireguard"* ]] && exit 0
+    [[ -e $STATE/no_tun0 ]] && exit 1
+    echo "28: tun0: <POINTOPOINT,NOARP> mtu 1500"
+elif [[ $args =~ \ show\ ([0-9.]+)/32\  ]]; then
     cat "$STATE/host.${BASH_REMATCH[1]}" 2> /dev/null
 elif [[ $args == *" del "* ]]; then
     echo "ip $*" >> "$STATE/calls"
@@ -391,6 +396,46 @@ reset_cleanup
 printf '149.50.216.193 via 1.2.3.4;x dev wlan0 \n' > "$STATE/host.149.50.216.193"
 out=$(run_cleanup)
 expect "a hostile gateway in ip output is never passed on" test "$(dels)" -eq 0
+
+# A route the server pushed (net_route_v4_add, not the server itself) is
+# never removed: it may match a user's own static route
+reset_cleanup
+printf 'Peer Connection Initiated with [AF_INET]149.50.216.193:1194\nnet_route_v4_add: 203.0.113.7/32 via 172.20.10.1 dev [NULL]\n' > "$SESSION/openvpn.log"
+printf '203.0.113.7 via 172.20.10.1 dev wlan0 \n' > "$STATE/host.203.0.113.7"
+out=$(run_cleanup)
+expect "only the server's own route is removed, not other /32 routes from the log" \
+    bash -c '[[ $(grep -c "^sudo ip .* del " "$0") -eq 1 ]] && grep -q "del 149.50.216.193/32" "$0"' "$STATE/calls"
+
+reset_cleanup
+chmod 200 "$SESSION/openvpn.log"
+out=$(run_cleanup)
+chmod 640 "$SESSION/openvpn.log"
+expect "an unreadable log: nothing removed, and it says the route was not checked" \
+    bash -c '[[ $(grep -c "^sudo ip .* del " "$0") -eq 0 && $1 == *"was not checked"* ]]' "$STATE/calls" "$out"
+
+# clear_stale_vpn_state removes the route only when no VPN runs
+run_stale() {
+    env -i PATH="$FAKES:$SYSBIN" STATE="$STATE" VPN_UTILS="$VPN_UTILS" SESSION="$SESSION" "$BASH" -c '
+        set -euo pipefail
+        # shellcheck disable=SC1090
+        source "$VPN_UTILS"
+        VPN_SESSION_DIR=$SESSION
+        VPN_DIR=/nonexistent
+        release_vpn_network_state() { :; }
+        clear_stale_vpn_state
+    ' 2>&1
+}
+reset_cleanup
+printf '#!/bin/bash\n[[ -e $STATE/openvpn_runs ]]\n' > "$FAKES/pgrep"
+chmod +x "$FAKES/pgrep"
+touch "$STATE/openvpn_runs"
+out=$(run_stale)
+expect "clear_stale_vpn_state: OpenVPN running, the server route stays" test "$(dels)" -eq 0
+rm -f "$STATE/openvpn_runs"
+touch "$STATE/no_tun0"
+out=$(run_stale)
+expect "clear_stale_vpn_state: no OpenVPN and no tun0, the server route goes" test "$(dels)" -eq 1
+rm -f "$FAKES/pgrep"
 
 reset_cleanup
 touch "$STATE/del_fails"
