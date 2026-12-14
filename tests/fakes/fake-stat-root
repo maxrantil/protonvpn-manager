@@ -1,0 +1,15 @@
+#!/bin/bash
+# ABOUTME: Stand-in for stat that reports owner uid 0 (root) for every path not listed in $STATE/not_root
+# ABOUTME: For tests only: lets an unprivileged test play root's part in ownership checks
+
+# stat: as /usr/bin/stat, but owner 0 for every path not listed in
+# $STATE/not_root (the test user plays root's part)
+path=${*: -1}
+if [[ $* == *"%u %a"* ]]; then
+    owner=0
+    grep -qxF -- "$path" "$STATE/not_root" 2> /dev/null && owner=1000
+    mode=$(/usr/bin/stat -c %a -- "$path") || exit 1
+    echo "$owner $mode"
+    exit 0
+fi
+exec /usr/bin/stat "$@"

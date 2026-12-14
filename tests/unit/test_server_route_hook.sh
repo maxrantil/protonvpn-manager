@@ -64,64 +64,12 @@ for tool in iptables ip6tables nft ip sudo doas su pkexec resolvconf nmcli tails
     rm -f "$SYSBIN/$tool"
 done
 
-# ip, stateful. $STATE/routes holds the routing table, one route per line
-# ("default via <gw> dev <if> metric <n>", "<addr> via <gw> dev <if>").
-# $STATE/tunnel exists while OpenVPN's /1 routes send everything into tun0.
-# - "route show default [dev X]": default lines (without "dev X" when
-#   filtered by it, as the real ip prints them)
-# - "route get <addr>": its /32 if present, else tun0 when $STATE/tunnel
-#   exists, else the lowest-metric default
-# - "route replace <addr>/32 via <gw> dev <if>": updates the table, recorded
-#   in $STATE/calls ("fd9-open" when the hook's lock fd leaked into ip)
-cat > "$FAKES/ip" << 'EOF'
-#!/bin/bash
-args=" $* "
-routes=$STATE/routes
-touch "$routes"
-if [[ $args == *" replace "* ]]; then
-    line="ip $*"
-    [[ -e /proc/self/fd/9 ]] && line+=" fd9-open"
-    echo "$line" >> "$STATE/calls"
-    [[ -e $STATE/replace_fails ]] && exit 2
-    set -- $*
-    while [[ $1 != replace ]]; do shift; done
-    addr=${2%/32} gw=$4 dev=$6
-    grep -v "^$addr via " "$routes" > "$routes.new" || true
-    echo "$addr via $gw dev $dev" >> "$routes.new"
-    mv "$routes.new" "$routes"
-elif [[ $args == *" get "* ]]; then
-    addr=${*: -1}
-    if line=$(grep -m1 "^$addr via " "$routes"); then
-        echo "$line src 192.0.2.5 uid 0 \\    cache "
-    elif [[ -e $STATE/tunnel ]]; then
-        echo "$addr via 10.96.0.1 dev tun0 src 10.96.0.26 uid 0 \\    cache "
-    else
-        line=$(grep '^default ' "$routes" | sort -t' ' -k7n | head -1)
-        set -- $line
-        [[ -n $line ]] && echo "$addr via $3 dev $5 src 192.0.2.5 uid 0 \\    cache "
-    fi
-elif [[ $args =~ \ default\ dev\ ([^ ]+)\ $ ]]; then
-    dev=${BASH_REMATCH[1]}
-    grep "^default .* dev $dev " "$routes" | sed "s/ dev $dev / /"
-elif [[ $args == *" show default "* ]]; then
-    grep '^default ' "$routes"
-fi
-exit 0
-EOF
-# stat: as /usr/bin/stat, but owner 0 for every path not listed in
-# $STATE/not_root (the test user plays root's part)
-cat > "$FAKES/stat" << 'EOF'
-#!/bin/bash
-path=${*: -1}
-if [[ $* == *"%u %a"* ]]; then
-    owner=0
-    grep -qxF -- "$path" "$STATE/not_root" 2> /dev/null && owner=1000
-    mode=$(/usr/bin/stat -c %a -- "$path") || exit 1
-    echo "$owner $mode"
-    exit 0
-fi
-exec /usr/bin/stat "$@"
-EOF
+# ip: tests/fakes/fake-ip-routes, a stateful routing table in $STATE/routes
+# ($STATE/tunnel: OpenVPN's /1 routes send everything into tun0; replaces
+# are recorded in $STATE/calls, with "fd9-open" when the lock fd leaked)
+ln -s "$PROJECT_ROOT/tests/fakes/fake-ip-routes" "$FAKES/ip"
+# stat: tests/fakes/fake-stat-root, owner 0 unless the path is in $STATE/not_root
+ln -s "$PROJECT_ROOT/tests/fakes/fake-stat-root" "$FAKES/stat"
 # logger: appends the message to $STATE/syslog
 cat > "$FAKES/logger" << 'EOF'
 #!/bin/bash
@@ -129,7 +77,7 @@ cat > "$FAKES/logger" << 'EOF'
 [[ $1 == -- ]] && shift
 echo "$*" >> "$STATE/syslog"
 EOF
-chmod +x "$FAKES/ip" "$FAKES/stat" "$FAKES/logger"
+chmod +x "$FAKES/logger"
 SANDBOX_PATH="$FAKES:$SYSBIN"
 
 # Fresh state as after a resume: this tool's OpenVPN runs, the session is

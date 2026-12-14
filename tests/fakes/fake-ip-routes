@@ -1,0 +1,45 @@
+#!/bin/bash
+# ABOUTME: Stateful stand-in for ip's route commands, for tests only (#294): a routing table in $STATE/routes
+# ABOUTME: Never touches the real routing table; installed as "ip" in a test's fake PATH
+
+# ip, stateful. $STATE/routes holds the routing table, one route per line
+# ("default via <gw> dev <if> metric <n>", "<addr> via <gw> dev <if>").
+# $STATE/tunnel exists while OpenVPN's /1 routes send everything into tun0.
+# - "route show default [dev X]": default lines (without "dev X" when
+#   filtered by it, as the real ip prints them)
+# - "route get <addr>": its /32 if present, else tun0 when $STATE/tunnel
+#   exists, else the lowest-metric default
+# - "route replace <addr>/32 via <gw> dev <if>": updates the table, recorded
+#   in $STATE/calls ("fd9-open" when the hook's lock fd leaked into ip)
+
+args=" $* "
+routes=$STATE/routes
+touch "$routes"
+if [[ $args == *" replace "* ]]; then
+    line="ip $*"
+    [[ -e /proc/self/fd/9 ]] && line+=" fd9-open"
+    echo "$line" >> "$STATE/calls"
+    [[ -e $STATE/replace_fails ]] && exit 2
+    while [[ $# -gt 0 && $1 != replace ]]; do shift; done
+    addr=${2%/32} gw=$4 dev=$6
+    grep -v "^$addr via " "$routes" > "$routes.new" || true
+    echo "$addr via $gw dev $dev" >> "$routes.new"
+    mv "$routes.new" "$routes"
+elif [[ $args == *" get "* ]]; then
+    addr=${*: -1}
+    if line=$(grep -m1 "^$addr via " "$routes"); then
+        echo "$line src 192.0.2.5 uid 0 \\    cache "
+    elif [[ -e $STATE/tunnel ]]; then
+        echo "$addr via 10.96.0.1 dev tun0 src 10.96.0.26 uid 0 \\    cache "
+    else
+        line=$(grep '^default ' "$routes" | sort -t' ' -k7n | head -1)
+        read -ra f <<< "$line"
+        [[ -n $line ]] && echo "$addr via ${f[2]} dev ${f[4]} src 192.0.2.5 uid 0 \\    cache "
+    fi
+elif [[ $args =~ \ default\ dev\ ([^ ]+)\ $ ]]; then
+    dev=${BASH_REMATCH[1]}
+    grep "^default .* dev $dev " "$routes" | sed "s/ dev $dev / /"
+elif [[ $args == *" show default "* ]]; then
+    grep '^default ' "$routes"
+fi
+exit 0
