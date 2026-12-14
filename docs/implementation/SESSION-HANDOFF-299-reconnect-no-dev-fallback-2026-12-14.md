@@ -2,7 +2,7 @@
 
 **Date**: 2026-12-14 (previous: SESSION-HANDOFF-294-implementation-2026-12-14.md)
 **Issue**: #299
-**PR**: opened this session
+**PR**: #311
 **Branch**: `fix/issue-299-reconnect-no-dev-fallback`
 
 ## ✅ Completed Work
@@ -13,17 +13,20 @@
 - `tests/unit/test_auto_reconnect.sh`:
   - static checks: no fallback, the fixed `VPN_DIR`, one `source` after the ownership check, a quiet exit when files are missing;
   - a behavioural test of `root_owned_safe`: it trusts only a root-owned path that group and others can't write and that isn't a symlink.
+- **Review follow-up**: security-validator 3.5/5, with one BLOCKER. The hook ran `vpn-kill-switch`, `vpn-manager` and `vpn-connector` as root after only a `-x` check.
+  - Fixed: a new `trusted_exec` requires a regular, executable, root-owned file that group and others can't write and that isn't a symlink.
+  - Tests check each case by name, and a static test checks that no bare `-x` check remains.
 - `CHANGELOG.md`: a Security entry.
 
 ## 🎯 Current Project State
 
-**Tests**: ✅ `test_auto_reconnect` 46/46, `test_hardening` 77/77, `test_dns_repair_hook` 69/69, `test_suite_safety` 97/97.
+**Tests**: ✅ `test_auto_reconnect` 68/68, `test_hardening` 77/77, `test_dns_repair_hook` 69/69, `test_suite_safety` 97/97.
 **ShellCheck**: ✅ 0.11 at `-S warning`, and pre-commit.
 **Branch**: ✅ clean.
 
 ### Agent Validation Status
 
-- security-validator, code-quality-analyzer: see the PR comments.
+- security-validator: 3.5. The BLOCKER (unchecked programs run as root) is fixed with `trusted_exec`. Applied: per-case test labels, a comment to keep the `root_owned_safe` copies in sync. Not done: checks on parent directories (`/usr`, `/usr/local`), the same as in 40 and 41.
 
 ## 🚀 Next Session Priorities
 
