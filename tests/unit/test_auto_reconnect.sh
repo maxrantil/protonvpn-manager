@@ -634,6 +634,78 @@ test_vpn_is_healthy_shared() {
     fi
 }
 
+# The hook runs as root: it sources only the installed, root-owned
+# vpn-utils, never a development checkout found next to it (#299)
+test_dispatcher_no_dev_fallback() {
+    local name ok source_line check_line
+    for name in "no development-mode fallback (no realpath, no src/ next to the hook)" \
+        "VPN_DIR is fixed to /usr/local/bin" \
+        "vpn-utils is sourced once, from VPN_DIR, after a root-ownership check" \
+        "missing installed files: the hook exits quietly"; do
+        start_test "Dispatcher: $name"
+        ok=1
+        case "$name" in
+            "no development-mode fallback"*)
+                ! grep -qE 'realpath|/src"?$|Development mode' "$DISPATCHER_HOOK" || ok=0
+                ;;
+            "VPN_DIR is fixed"*)
+                [[ $(grep -c '^ *VPN_DIR=' "$DISPATCHER_HOOK") -eq 1 ]] &&
+                    grep -qx 'VPN_DIR=/usr/local/bin' "$DISPATCHER_HOOK" || ok=0
+                ;;
+            "vpn-utils is sourced once"*)
+                source_line=$(grep -n '^source ' "$DISPATCHER_HOOK" | cut -d: -f1)
+                check_line=$(grep -nx 'root_owned_safe "$VPN_DIR" && root_owned_safe "$VPN_DIR/vpn-utils" || exit 0' "$DISPATCHER_HOOK" | cut -d: -f1)
+                [[ $(grep -c '^source ' "$DISPATCHER_HOOK") -eq 1 ]] &&
+                    grep -qx 'source "$VPN_DIR/vpn-utils"' "$DISPATCHER_HOOK" &&
+                    grep -q '^root_owned_safe() {$' "$DISPATCHER_HOOK" &&
+                    [[ -n $check_line && -n $source_line && $check_line -lt $source_line ]] || ok=0
+                ;;
+            "missing installed files"*)
+                grep -qx '\[\[ -f $VPN_DIR/vpn-utils \]\] || exit 0' "$DISPATCHER_HOOK" || ok=0
+                ;;
+        esac
+        if [[ $ok -eq 1 ]]; then
+            log_test "PASS" "$CURRENT_TEST"
+            TESTS_PASSED=$((TESTS_PASSED + 1))
+        else
+            log_test "FAIL" "$CURRENT_TEST"
+            FAILED_TESTS+=("$CURRENT_TEST")
+            TESTS_FAILED=$((TESTS_FAILED + 1))
+        fi
+    done
+}
+
+# root_owned_safe: what the hook trusts enough to source
+test_dispatcher_root_owned_safe() {
+    local work result
+    work=$(mktemp -d)
+    mkdir -p "$work/bin"
+    # stat reports the owner and mode from $work/owner_mode
+    printf '#!/bin/bash\ncat "%s/owner_mode"\n' "$work" > "$work/bin/stat"
+    chmod +x "$work/bin/stat"
+    touch "$work/file"
+    ln -s "$work/file" "$work/link"
+    result=$(env PATH="$work/bin:/usr/bin:/bin" bash -c '
+        hook=$1 work=$2
+        # shellcheck disable=SC1090
+        source <(sed -n "/^root_owned_safe() {\$/,/^}\$/p" "$hook")
+        for case in "0 755:file" "0 775:file" "0 757:file" "1000 755:file" "0 755:link" "0 755:missing"; do
+            echo "${case%%:*}" > "$work/owner_mode"
+            if root_owned_safe "$work/${case#*:}"; then echo -n "y"; else echo -n "n"; fi
+        done
+    ' _ "$DISPATCHER_HOOK" "$work")
+    rm -rf "$work"
+    start_test "Dispatcher: root_owned_safe trusts only root-owned, not group/other-writable, non-symlink paths"
+    if [[ $result == "ynnnnn" ]]; then
+        log_test "PASS" "$CURRENT_TEST"
+        TESTS_PASSED=$((TESTS_PASSED + 1))
+    else
+        log_test "FAIL" "$CURRENT_TEST: got $result, expected ynnnnn"
+        FAILED_TESTS+=("$CURRENT_TEST")
+        TESTS_FAILED=$((TESTS_FAILED + 1))
+    fi
+}
+
 # ============================================================================
 # RUN ALL TESTS
 # ============================================================================
@@ -681,6 +753,8 @@ main() {
     test_security_default_cooldown_30s
     test_security_default_max_attempts_3
     test_security_logs_security_events
+    test_dispatcher_no_dev_fallback
+    test_dispatcher_root_owned_safe
 
     # Print summary
     show_test_summary

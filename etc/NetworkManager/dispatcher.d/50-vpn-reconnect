@@ -11,13 +11,22 @@ ACTION="${2:-}"
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
-# Binaries - detect installed vs development mode
-if [[ -f "/usr/local/bin/vpn-manager" ]]; then
-    VPN_DIR="/usr/local/bin"
-else
-    # Development mode - find relative to this script
-    VPN_DIR="$(dirname "$(dirname "$(dirname "$(dirname "$(realpath "$0")")")")")/src"
-fi
+# Root may trust a path only when root owns it, it is not a symlink and
+# neither its group nor others can write it
+# Args: $1 = path
+root_owned_safe() {
+    local owner_mode
+    [[ -e $1 && ! -L $1 ]] || return 1
+    owner_mode=$(stat -c '%u %a' -- "$1" 2> /dev/null) || return 1
+    [[ ${owner_mode%% *} == 0 ]] || return 1
+    (((8#${owner_mode#* } & 8#022) == 0))
+}
+
+# Runs as root: only the installed, root-owned binaries, never a development
+# checkout (#299). Missing or untrusted: do nothing.
+VPN_DIR=/usr/local/bin
+[[ -f $VPN_DIR/vpn-utils ]] || exit 0
+root_owned_safe "$VPN_DIR" && root_owned_safe "$VPN_DIR/vpn-utils" || exit 0
 
 # Runs as root with a minimal environment (HOME is usually unset).
 # Never guess the user (see detect_real_user); every file access in the

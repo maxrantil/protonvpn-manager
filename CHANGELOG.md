@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The `50-vpn-reconnect` dispatcher hook (root) no longer falls back to a
+  `src/` directory next to itself when the installed binaries are missing
+  (#299). It sources only the root-owned `/usr/local/bin/vpn-utils`, like
+  the other hooks, and does nothing otherwise.
 - DNS leak while connected (#295): NetworkManager could rewrite
   `/etc/resolv.conf` to the router's DNS with the VPN up, so lookups bypassed
   the tunnel. Now:
