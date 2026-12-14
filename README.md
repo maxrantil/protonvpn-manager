@@ -263,8 +263,8 @@ You're ready to use ProtonVPN Manager. Try these commands:
 - **`src/vpn-error-handler`**, **`src/vpn-utils`**, **`src/vpn-colors`**, **`src/temp-file-manager`** - Shared libraries
 - **`etc/`** - Optional elogind sleep hook and NetworkManager dispatcher hook
   (`50-vpn-reconnect`), installed by hand; the NetworkManager DNS drop-in
-  (`conf.d/protonvpn-manager-dns.conf`) and the `40-vpn-dns-repair`
-  dispatcher hook, installed by `install.sh`
+  (`conf.d/protonvpn-manager-dns.conf`) and the `40-vpn-dns-repair` and
+  `41-vpn-server-route` dispatcher hooks, installed by `install.sh`
 
 **WireGuard is not supported yet.** WireGuard profiles (`.conf`) in
 `locations/` are not listed or ranked, and `vpn custom <file>.conf` is
@@ -999,8 +999,8 @@ password) and warn when:
 - a guard is left over with no VPN running:
   `DNS is blocked by a leftover DNS guard. Fix: vpn cleanup`
 
-**After a crash.** If OpenVPN dies without cleaning up (kill -9, a crash,
-resume from suspend), its DNS entry, the guards and the kill switch can stay
+**After a crash.** If OpenVPN dies without cleaning up (kill -9, a crash),
+its DNS entry, the guards and the kill switch can stay
 behind. `vpn cleanup` removes them and gives DNS back to the system. When the
 kill switch is off, the `40-vpn-dns-repair` hook also removes a leftover DNS
 guard by itself on the next DNS change from NetworkManager (with no VPN
@@ -1083,6 +1083,26 @@ user context at all. It reads no user files or config, only sources
 resolv.conf while this tool's VPN is up, and removes a leftover DNS guard
 when no VPN runs and the kill switch is off. It is rate-limited to 3 runs in
 10 seconds and logs to syslog only (tag `vpn-dns-repair`).
+
+**After a resume the VPN recovers by itself.** Suspend takes the wifi down,
+which drops the route to the VPN server. OpenVPN keeps its tunnel and its
+routes but never re-adds that one route, so without help nothing gets
+through, VPN or plain internet (#294). The `41-vpn-server-route` dispatcher
+hook puts the route back through the new gateway when the link comes back
+(`up`, `dhcp4-change`, `connectivity-change`), and OpenVPN reconnects within
+its normal retry (well under 90 seconds). This works with the kill switch and
+auto-reconnect off. Until then all other traffic stays in the dead tunnel, so
+nothing leaves unprotected. It also fixes the route after a move to another
+network.
+
+`install.sh` installs it whenever NetworkManager runs, with or without
+`--no-nm-dns` (`--uninstall-nm-dns` leaves it; `uninstall.sh` removes it).
+Like `40`, it has no user context: it acts only while this tool's OpenVPN
+runs and its session files are root's alone, never while `50-vpn-reconnect`
+is reconnecting, and at most 3 times in 30 seconds. It logs to syslog (tag
+`vpn-server-route`) and to `/run/protonvpn-manager/server-route.log` (the last
+200 lines). If the VPN still doesn't come back, `vpn reconnect` does it by
+hand.
 
 ## Troubleshooting
 
@@ -1248,8 +1268,8 @@ dig google.com
 **Common causes**:
 
 - DNS settings not restored after disconnect
-- A DNS guard left behind after OpenVPN died (kill -9, crash, resume from
-  suspend): `vpn status` says `DNS is blocked by a leftover DNS guard`
+- A DNS guard left behind after OpenVPN died (kill -9, crash):
+  `vpn status` says `DNS is blocked by a leftover DNS guard`
 - NetworkManager not restarted
 
 **Solution**: Run `./src/vpn cleanup` which safely resets network
