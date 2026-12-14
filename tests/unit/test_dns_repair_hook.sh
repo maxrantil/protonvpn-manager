@@ -123,11 +123,12 @@ run_repair() {
         # shellcheck disable=SC1090
         source <(sed -n "/^[a-z_]*() {\$/,/^}\$/p" "$HOOK")
         # The hook'"'"'s own rate-limit policy
-        source <(grep -E "^RATE_(MAX|WINDOW)=[0-9]+\$" "$HOOK")
+        source <(grep -E "^(RATE_MAX|RATE_WINDOW|LOG_MAX_LINES)=[0-9]+\$" "$HOOK")
         RESOLV_CONF=${RESOLV_OVERRIDE:-$WORK/resolv.conf}
         RUN_DIR=${RUN_DIR_OVERRIDE:-$WORK/run}
         LOCK_FILE=$RUN_DIR/dns-repair.lock
         TIMES_FILE=$RUN_DIR/dns-repair.times
+        LOG_FILE=$RUN_DIR/dns-repair.log
         vpn_is_healthy() { [[ -e $STATE/healthy ]]; }
         eval "$PRE"
         rc=0
@@ -434,6 +435,32 @@ test_leftover_guard() {
     out=$(run_repair)
     check "pgrep fails: the guard stays" "$out" guard_left
 
+    # A disconnect removes the guard while the hook is removing it: the
+    # hook's -D fails, but the guard is gone, so no "could not remove"
+    # warning (#300)
+    reset_state
+    rm "$STATE/entry" "$STATE/healthy"
+    plant_guard
+    mkdir -p "$WORK/realfw"
+    ln -sf "$PROJECT_ROOT/tests/fakes/fake-firewall" "$WORK/realfw/iptables"
+    rm -f "$FAKES/iptables"
+    cat > "$FAKES/iptables" << EOF
+#!/bin/bash
+if [[ \$* == "-D OUTPUT -j VPN_DNS_GUARD" ]]; then
+    while "$WORK/realfw/iptables" -D OUTPUT -j VPN_DNS_GUARD 2> /dev/null; do :; done
+    "$WORK/realfw/iptables" -F VPN_DNS_GUARD 2> /dev/null
+    "$WORK/realfw/iptables" -X VPN_DNS_GUARD 2> /dev/null
+    exit 1
+fi
+exec "$WORK/realfw/iptables" "\$@"
+EOF
+    chmod +x "$FAKES/iptables"
+    out=$(run_repair)
+    rm -f "$FAKES/iptables"
+    ln -s "$PROJECT_ROOT/tests/fakes/fake-firewall" "$FAKES/iptables"
+    check "a guard removed meanwhile (by a disconnect): no 'could not remove' warning" "$(cat "$STATE/log")" \
+        bash -c '! grep -q "Could not remove" "$0" && grep -q "leftover DNS guard" "$0"' "$STATE/log"
+
     reset_state
     rm "$STATE/healthy"
     plant_guard
@@ -490,6 +517,28 @@ test_leftover_guard() {
 
 cp "$FAKES/resolvconf" "$WORK/resolvconf.keep"
 
+# The hook's own log file next to syslog, which some systems lack (#300)
+test_log_file() {
+    local out log="$WORK/run/dns-repair.log"
+    reset_state
+    printf 'nameserver 172.20.10.1\n' > "$WORK/resolv.conf"
+    out=$(run_repair)
+    check "a repair is also logged to /run/protonvpn-manager/dns-repair.log, mode 600" "$out; $(cat "$log" 2> /dev/null)" \
+        bash -c 'grep -q "resolv.conf rebuilt" "$0" && [[ $(stat -c %a "$0") == 600 ]]' "$log"
+    reset_state
+    touch "$STATE/logger_fails"
+    out=$(run_repair)
+    check "without syslog (logger fails) the log file still has it" "$(cat "$log" 2> /dev/null)" \
+        grep -q "resolv.conf rebuilt" "$log"
+    reset_state
+    mkdir -p "$WORK/run" && chmod 700 "$WORK/run"
+    echo kept > "$WORK/target"
+    ln -s "$WORK/target" "$log"
+    out=$(run_repair)
+    check "a symlinked log file is never written through" "" test "$(cat "$WORK/target")" = kept
+    rm -f "$log" "$WORK/target"
+}
+
 echo -e "${T_BLUE}========================================${T_NC}"
 echo -e "${T_BLUE}DNS Repair Hook Test Suite${T_NC}"
 echo -e "${T_BLUE}========================================${T_NC}"
@@ -504,6 +553,7 @@ if [[ -f $HOOK ]]; then
     test_rate_limit
     test_failures
     test_leftover_guard
+    test_log_file
 fi
 
 echo ""

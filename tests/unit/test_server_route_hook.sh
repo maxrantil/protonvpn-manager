@@ -167,7 +167,7 @@ test_shape() {
     check "the pre-gate uses the fixed PID file, session dir and /proc" "" \
         grep -qx 'pre_gate /var/run/openvpn.pid /run/protonvpn-manager-session /proc || exit 0' "$HOOK"
     check "the version-skew guard names every vpn-utils function the hook needs" "" \
-        bash -c 'g=$(sed -n "/^if ! declare -F /,/> \/dev\/null/p" "$0"); for f in openvpn_is_ours vpn_restore_server_route default_routes path_private run_dir_private rate_exceeded rate_record is_unicast_ipv4 is_ipv4 ipv4_canonical; do grep -qw "$f" <<< "$g" || exit 1; done' "$HOOK"
+        bash -c 'g=$(sed -n "/^if ! declare -F /,/> \/dev\/null/p" "$0"); for f in openvpn_is_ours vpn_restore_server_route default_routes path_private run_dir_private rate_exceeded rate_record is_unicast_ipv4 is_ipv4 ipv4_canonical root_log_append; do grep -qw "$f" <<< "$g" || exit 1; done' "$HOOK"
     check "logger runs under a timeout (a stalled syslog can't hold up NetworkManager)" "" \
         bash -c 'grep -q "timeout [0-9] logger " "$0" && ! grep -qE "^\s+logger " "$0"' "$HOOK"
     check "a version-skew guard follows the source line" "guard=$guard_line source=$source_line" \
@@ -455,6 +455,9 @@ echo -e "${T_BLUE}Kill switch (PDR R5)${T_NC}"
 check "the kill switch's server rules match the destination only (no -o, no -s)" "" \
     bash -c 'r=$(grep -E "CHAIN_NAME -d \\\$allow_ip" "$0"); [[ -n $r ]] && ! grep -qE " -[os] " <<< "$r"' \
     "$PROJECT_ROOT/src/vpn-kill-switch"
+
+check "41 writes its log file through the shared root_log_append (vpn-utils, #300)" "" \
+    bash -c 'grep -q "root_log_append \"\$LOG_FILE\"" "$0" && ! grep -q "^trim_log() {" "$0"' "$HOOK"
 
 echo -e "${T_BLUE}41 runs before 50${T_NC}"
 test_order() {

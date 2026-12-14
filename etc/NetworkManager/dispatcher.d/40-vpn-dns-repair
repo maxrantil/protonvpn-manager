@@ -40,13 +40,14 @@ root_owned_safe "$VPN_DIR" && root_owned_safe "$VPN_DIR/vpn-utils" || exit 0
 source "$VPN_DIR/vpn-utils"
 # An older installed vpn-utils without the shared helpers: do nothing.
 # These are the entry points; the helpers they call come with them.
-declare -F run_dir_private rate_exceeded rate_prune rate_record > /dev/null || exit 0
+declare -F run_dir_private rate_exceeded rate_prune rate_record root_log_append > /dev/null || exit 0
 
 # Fixed paths, set after sourcing (tests reassign them)
 RESOLV_CONF=/etc/resolv.conf
 RUN_DIR=/run/protonvpn-manager
 LOCK_FILE=$RUN_DIR/dns-repair.lock
 TIMES_FILE=$RUN_DIR/dns-repair.times
+LOG_FILE=$RUN_DIR/dns-repair.log
 # This tool's OpenVPN, for vpn_is_healthy (vpn-utils)
 # shellcheck disable=SC2034  # read by vpn_is_healthy
 VPN_PID_FILE=/var/run/openvpn.pid
@@ -61,10 +62,17 @@ VPN_PROC_DIR=/proc
 RATE_MAX=3
 RATE_WINDOW=10
 
-# Log to syslog only; never fails the hook
+# The log file keeps its last this many lines
+LOG_MAX_LINES=200
+
+# Log to syslog, and to LOG_FILE in the private RUN_DIR (#300: some systems
+# have no syslog). Never fails the hook; logger gets 2 seconds.
 # Args: $1 = level, $2 = message
 dns_log() {
-    logger -t vpn-dns-repair -- "[$1] $2" 2> /dev/null || true
+    timeout 2 logger -t vpn-dns-repair -- "[$1] $2" 2> /dev/null 9>&- || true
+    run_dir_private "$RUN_DIR" || return 0
+    root_log_append "$LOG_FILE" "$LOG_MAX_LINES" \
+        "$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1) [$1] $2" || true
 }
 
 # Has this hook already repaired RATE_MAX times within RATE_WINDOW seconds?
@@ -132,12 +140,29 @@ remove_leftover_dns_guard() {
         fi
     done
     [[ $found -eq 1 ]] || return 0
+    # A disconnect may have removed the guard meanwhile: only a guard that is
+    # still there is worth a warning
+    if [[ $failed -eq 1 ]] && ! dns_guard_present; then
+        failed=0
+    fi
     if [[ $failed -eq 1 ]]; then
         dns_log WARN "Could not remove the leftover DNS guard completely; DNS may stay blocked. Fix: vpn cleanup"
     else
         dns_log INFO "Removed a leftover DNS guard (no VPN running, kill switch off)"
     fi
     return 0
+}
+
+# Is a DNS guard chain or jump left in either family? An unreadable family
+# counts as present (fail closed: the warning stays).
+dns_guard_present() {
+    local tool out
+    for tool in iptables ip6tables; do
+        command -v "$tool" > /dev/null 2>&1 || continue
+        out=$("$tool" -S 2> /dev/null) || return 0
+        grep -qE -- '-N VPN_DNS_GUARD$|-j VPN_DNS_GUARD$' <<< "$out" && return 0
+    done
+    return 1
 }
 
 # Cheapest checks first. Always returns 0: a failed repair never fails

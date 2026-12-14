@@ -63,7 +63,7 @@ run_utils() {
         # shellcheck disable=SC1090
         source "$VPN_UTILS"
         declare -F is_ipv4 path_private is_root_private run_dir_private rate_times \
-            rate_write rate_exceeded rate_prune rate_record > /dev/null || exit 99
+            rate_write rate_exceeded rate_prune rate_record root_log_append > /dev/null || exit 99
         '"$1"
 }
 
@@ -174,6 +174,29 @@ check "rate_prune refuses a max that is not a number" "" no 'rate_prune "$WORK/t
 check "rate_exceeded fails closed on a bad window (counts as limited)" "" ok 'rate_exceeded "$WORK/times" 3 "1;id"'
 check "rate_exceeded fails closed on a bad max (counts as limited)" "" ok 'rate_exceeded "$WORK/times" 0 1000'
 
+echo -e "${T_BLUE}root_log_append (#300)${T_NC}"
+L="$WORK/hook.log"
+check "creates the log, mode 600, with the line" "" \
+    ok 'root_log_append "$WORK/hook.log" 5 "first line" && [[ $(stat -c %a "$WORK/hook.log") == 600 && $(cat "$WORK/hook.log") == "first line" ]]'
+check "appends" "" ok 'root_log_append "$WORK/hook.log" 5 "second line" && [[ $(wc -l < "$WORK/hook.log") -eq 2 ]]'
+seq 1 9 > "$L"
+check "trims to the last <max> lines" "$(cat "$L")" \
+    ok 'root_log_append "$WORK/hook.log" 5 "new" && [[ $(wc -l < "$WORK/hook.log") -eq 5 && $(head -1 "$WORK/hook.log") == 6 && $(tail -1 "$WORK/hook.log") == new ]]'
+check "no temp file is left after trimming" "$(ls "$WORK")" \
+    test -z "$(find "$WORK" -maxdepth 1 -name 'hook.log.*')"
+rm -f "$L"
+echo kept > "$WORK/target"
+ln -s "$WORK/target" "$L"
+check "never writes through a symlink" "" no 'root_log_append "$WORK/hook.log" 5 "x"'
+check "the symlink's target is untouched" "" test "$(cat "$WORK/target")" = kept
+rm -f "$L"
+mkdir "$L"
+check "refuses a directory" "" no 'root_log_append "$WORK/hook.log" 5 "x"'
+rmdir "$L"
+check "refuses a max that is not a number" "" no 'root_log_append "$WORK/hook.log" "1;id" "x"'
+check "a control character in the message is dropped" "" \
+    ok 'root_log_append "$WORK/hook.log" 5 "$(printf "a\033[31mb\nc")" && [[ $(cat "$WORK/hook.log") == "a[31mbc" ]]'
+
 echo -e "${T_BLUE}The kill switch still uses them${T_NC}"
 # Source the kill switch's functions over vpn-utils, as the script does
 cp "$KILL_SWITCH" "$WORK/ks"
@@ -181,7 +204,7 @@ check "vpn-kill-switch's callers still find is_ipv4 and is_root_private" "" \
     ok 'source <(sed -n "/^[a-z_]*() {\$/,/^}\$/p" "$WORK/ks") && is_ipv4 1.2.3.4 && is_root_private / && ! is_ipv4 1.2.3'
 
 echo -e "${T_BLUE}One definition each${T_NC}"
-for fn in is_ipv4 is_root_private path_private run_dir_private rate_times rate_write rate_exceeded rate_prune rate_record; do
+for fn in is_ipv4 is_root_private path_private run_dir_private rate_times rate_write rate_exceeded rate_prune rate_record root_log_append; do
     check "$fn is defined in vpn-utils" "" grep -q "^$fn() {" "$VPN_UTILS"
     check "$fn is exported, like every vpn-utils function" "" grep -q "^export -f $fn\$" "$VPN_UTILS"
 done
@@ -194,7 +217,7 @@ check "40-vpn-dns-repair keeps root_owned_safe inline (runs before sourcing)" ""
 # Static: the hook only sources the fixed root-owned /usr/local/bin/vpn-utils,
 # so a stub vpn-utils can't be swapped in to test the guard by running it
 check "40-vpn-dns-repair exits quietly with an older vpn-utils (version-skew guard)" "" \
-    grep -qE '^declare -F run_dir_private rate_exceeded rate_prune rate_record > /dev/null \|\| exit 0$' "$DNS_HOOK"
+    grep -qE '^declare -F run_dir_private rate_exceeded rate_prune rate_record root_log_append > /dev/null \|\| exit 0$' "$DNS_HOOK"
 check "the version-skew guard comes right after sourcing vpn-utils" "" \
     bash -c 'src=$(grep -n "^source " "$0" | head -1 | cut -d: -f1); g=$(grep -n "^declare -F " "$0" | head -1 | cut -d: -f1); [[ -n $src && -n $g && $g -gt $src && $g -le $((src + 4)) ]]' "$DNS_HOOK"
 
