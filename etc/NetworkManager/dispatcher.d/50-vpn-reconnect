@@ -11,13 +11,30 @@ ACTION="${2:-}"
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
-# Binaries - detect installed vs development mode
-if [[ -f "/usr/local/bin/vpn-manager" ]]; then
-    VPN_DIR="/usr/local/bin"
-else
-    # Development mode - find relative to this script
-    VPN_DIR="$(dirname "$(dirname "$(dirname "$(dirname "$(realpath "$0")")")")")/src"
-fi
+# Root may trust a path only when root owns it, it is not a symlink and
+# neither its group nor others can write it. Copied in each root hook
+# (40, 41, 50) because it runs before vpn-utils is sourced: keep them alike.
+# Args: $1 = path
+root_owned_safe() {
+    local owner_mode
+    [[ -e $1 && ! -L $1 ]] || return 1
+    owner_mode=$(stat -c '%u %a' -- "$1" 2> /dev/null) || return 1
+    [[ ${owner_mode%% *} == 0 ]] || return 1
+    (((8#${owner_mode#* } & 8#022) == 0))
+}
+
+# A program root may run: a regular, executable file that passes
+# root_owned_safe (in the root-owned VPN_DIR, checked below)
+# Args: $1 = path
+trusted_exec() {
+    [[ -f $1 && -x $1 ]] && root_owned_safe "$1"
+}
+
+# Runs as root: only the installed, root-owned binaries, never a development
+# checkout (#299). Missing or untrusted: do nothing.
+VPN_DIR=/usr/local/bin
+[[ -f $VPN_DIR/vpn-utils ]] || exit 0
+root_owned_safe "$VPN_DIR" && root_owned_safe "$VPN_DIR/vpn-utils" || exit 0
 
 # Runs as root with a minimal environment (HOME is usually unset).
 # Never guess the user (see detect_real_user); every file access in the
@@ -143,8 +160,8 @@ load_config() {
 
 # === SECURITY CHECKS ===
 check_kill_switch() {
-    if [[ ! -x "$KILL_SWITCH" ]]; then
-        log_event "ERROR" "Kill switch binary not found: $KILL_SWITCH"
+    if ! trusted_exec "$KILL_SWITCH"; then
+        log_event "ERROR" "Kill switch binary missing or not root-owned: $KILL_SWITCH"
         return 1
     fi
 
@@ -266,12 +283,12 @@ attempt_reconnect() {
     log_event "INFO" "Attempting reconnect to: $profile"
 
     # Cleanup any dead state
-    if [[ -x "$VPN_MANAGER" ]]; then
+    if trusted_exec "$VPN_MANAGER"; then
         HOME="$REAL_HOME" "$VPN_MANAGER" cleanup >/dev/null 2>&1 || true
     fi
 
     # Attempt connection
-    if [[ -x "$VPN_CONNECTOR" ]]; then
+    if trusted_exec "$VPN_CONNECTOR"; then
         # `custom` takes a profile path (`connect` expects a country code)
         if HOME="$REAL_HOME" VPN_KEEP_KILL_SWITCH=1 "$VPN_CONNECTOR" custom "$profile" >/dev/null 2>&1; then
             echo "${now}:success" >> "$ATTEMPTS_FILE"

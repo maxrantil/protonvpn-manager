@@ -426,6 +426,9 @@ run_check_kill_switch() {
         # shellcheck disable=SC2034
         REAL_HOME="$work"
         log_event() { printf '%s %s\n' "$1" "$2" >> "$work/events"; }
+        # The test's kill switch is the user's own file; trusted_exec has its
+        # own tests (test_dispatcher_trust_checks)
+        trusted_exec() { [[ -x $1 ]]; }
         vpn_is_healthy() {
             touch "$work/health-checked"
             return "$healthy_status"
@@ -675,6 +678,112 @@ test_vpn_is_healthy_shared() {
     fi
 }
 
+# The hook runs as root: it sources only the installed, root-owned
+# vpn-utils, never a development checkout found next to it (#299)
+test_dispatcher_no_dev_fallback() {
+    local name ok source_line check_line
+    for name in "no development-mode fallback (no realpath, no src/ next to the hook)" \
+        "VPN_DIR is fixed to /usr/local/bin" \
+        "vpn-utils is sourced once, from VPN_DIR, after a root-ownership check" \
+        "missing installed files: the hook exits quietly"; do
+        start_test "Dispatcher: $name"
+        ok=1
+        case "$name" in
+            "no development-mode fallback"*)
+                ! grep -qE 'realpath|/src"?$|Development mode' "$DISPATCHER_HOOK" || ok=0
+                ;;
+            "VPN_DIR is fixed"*)
+                [[ $(grep -c '^ *VPN_DIR=' "$DISPATCHER_HOOK") -eq 1 ]] &&
+                    grep -qx 'VPN_DIR=/usr/local/bin' "$DISPATCHER_HOOK" || ok=0
+                ;;
+            "vpn-utils is sourced once"*)
+                source_line=$(grep -n '^source ' "$DISPATCHER_HOOK" | cut -d: -f1)
+                check_line=$(grep -nx 'root_owned_safe "$VPN_DIR" && root_owned_safe "$VPN_DIR/vpn-utils" || exit 0' "$DISPATCHER_HOOK" | cut -d: -f1)
+                [[ $(grep -c '^source ' "$DISPATCHER_HOOK") -eq 1 ]] &&
+                    grep -qx 'source "$VPN_DIR/vpn-utils"' "$DISPATCHER_HOOK" &&
+                    grep -q '^root_owned_safe() {$' "$DISPATCHER_HOOK" &&
+                    [[ -n $check_line && -n $source_line && $check_line -lt $source_line ]] || ok=0
+                ;;
+            "missing installed files"*)
+                grep -qx '\[\[ -f $VPN_DIR/vpn-utils \]\] || exit 0' "$DISPATCHER_HOOK" || ok=0
+                ;;
+        esac
+        if [[ $ok -eq 1 ]]; then
+            log_test "PASS" "$CURRENT_TEST"
+            TESTS_PASSED=$((TESTS_PASSED + 1))
+        else
+            log_test "FAIL" "$CURRENT_TEST"
+            FAILED_TESTS+=("$CURRENT_TEST")
+            TESTS_FAILED=$((TESTS_FAILED + 1))
+        fi
+    done
+}
+
+# root_owned_safe and trusted_exec: what the root hook trusts enough to
+# source or run (#299). Each case: "<stat says: uid mode>:<path kind>:<expected y/n>"
+test_dispatcher_trust_checks() {
+    local work fn spec out
+    work=$(mktemp -d)
+    mkdir -p "$work/bin"
+    # stat reports the owner and mode from $work/owner_mode
+    printf '#!/bin/bash\ncat "%s/owner_mode"\n' "$work" > "$work/bin/stat"
+    chmod +x "$work/bin/stat"
+    touch "$work/file" "$work/plain"
+    chmod 755 "$work/file"
+    chmod 644 "$work/plain"
+    mkdir "$work/dir"
+    ln -s "$work/file" "$work/link"
+    for fn in root_owned_safe trusted_exec; do
+        for spec in "0 755:file:y" "0 700:file:y" "0 644:file:y" "0 775:file:n" "0 757:file:n" \
+            "0 777:file:n" "1000 755:file:n" "0 755:link:n" "0 755:missing:n" \
+            "0 755:dir:dirres" "0 755:plain:plainres"; do
+            local expect=${spec##*:}
+            if [[ $expect == dirres ]]; then
+                [[ $fn == root_owned_safe ]] && expect=y || expect=n
+            elif [[ $expect == plainres ]]; then
+                [[ $fn == root_owned_safe ]] && expect=y || expect=n
+            elif [[ $fn == trusted_exec && $spec == "0 644:file:y" ]]; then
+                expect=y # the mode stat reports; the file itself is executable
+            fi
+            out=$(env PATH="$work/bin:/usr/bin:/bin" bash -c '
+                hook=$1 work=$2 fn=$3 owner_mode=$4 kind=$5
+                # shellcheck disable=SC1090
+                source <(sed -n "/^root_owned_safe() {\$/,/^}\$/p; /^trusted_exec() {\$/,/^}\$/p" "$hook")
+                echo "$owner_mode" > "$work/owner_mode"
+                if "$fn" "$work/$kind"; then echo y; else echo n; fi
+            ' _ "$DISPATCHER_HOOK" "$work" "$fn" "${spec%%:*}" "$(cut -d: -f2 <<< "$spec")" 2> /dev/null)
+            start_test "Dispatcher: $fn with stat '${spec%%:*}' on a $(cut -d: -f2 <<< "$spec") -> $expect"
+            if [[ $out == "$expect" ]]; then
+                log_test "PASS" "$CURRENT_TEST"
+                TESTS_PASSED=$((TESTS_PASSED + 1))
+            else
+                log_test "FAIL" "$CURRENT_TEST: got '$out'"
+                FAILED_TESTS+=("$CURRENT_TEST")
+                TESTS_FAILED=$((TESTS_FAILED + 1))
+            fi
+        done
+    done
+    rm -rf "$work"
+
+    # Every program the hook runs as root goes through trusted_exec
+    local var bare
+    start_test "Dispatcher: vpn-kill-switch, vpn-manager and vpn-connector are run only after trusted_exec"
+    bare=$(grep -nE '\-x "?\$(KILL_SWITCH|VPN_MANAGER|VPN_CONNECTOR)' "$DISPATCHER_HOOK" || true)
+    local ok=1
+    [[ -z $bare ]] || ok=0
+    for var in KILL_SWITCH VPN_MANAGER VPN_CONNECTOR; do
+        grep -q "trusted_exec \"\\\$$var\"" "$DISPATCHER_HOOK" || ok=0
+    done
+    if [[ $ok -eq 1 ]]; then
+        log_test "PASS" "$CURRENT_TEST"
+        TESTS_PASSED=$((TESTS_PASSED + 1))
+    else
+        log_test "FAIL" "$CURRENT_TEST: bare -x checks: $bare"
+        FAILED_TESTS+=("$CURRENT_TEST")
+        TESTS_FAILED=$((TESTS_FAILED + 1))
+    fi
+}
+
 # ============================================================================
 # RUN ALL TESTS
 # ============================================================================
@@ -723,6 +832,8 @@ main() {
     test_security_default_cooldown_30s
     test_security_default_max_attempts_3
     test_security_logs_security_events
+    test_dispatcher_no_dev_fallback
+    test_dispatcher_trust_checks
 
     # Print summary
     show_test_summary
