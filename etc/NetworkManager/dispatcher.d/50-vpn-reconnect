@@ -295,7 +295,9 @@ validate_profile() {
 # Is the tunnel healthy (this tool's OpenVPN, tunnel up, and the VPN
 # gateway answers through it), wedged (up but passing nothing), or down?
 # Prints one word; logs nothing (its output is captured). An inconclusive
-# probe, or an older vpn-utils without one, counts as healthy.
+# probe, or an older vpn-utils without one, counts as healthy. The probe takes
+# at most 4 s and the wait for 41 at most 1 s, well inside NetworkManager's
+# dispatcher timeout (about 20 s).
 reconnect_decision() {
     local rc=0
     if ! vpn_is_healthy; then
@@ -315,7 +317,8 @@ reconnect_decision() {
 # Wait at most 1 s for 41-vpn-server-route's lock (it may be restoring the
 # server route). The lock file is opened read-only, only when it is a regular
 # file, and only inside a subshell, so the descriptor never outlives the wait.
-# Returns: 0 when 41 is idle (or done within the second), 1 when still busy
+# Returns: 0 when 41 is idle (or done within the second), 1 when it is still
+# busy or its lock file can't be opened (either way: don't reconnect now)
 wait_for_server_route() {
     [[ -f $SERVER_ROUTE_LOCK && ! -L $SERVER_ROUTE_LOCK ]] || return 0
     (flock -w 1 8) 8< "$SERVER_ROUTE_LOCK" 2> /dev/null
@@ -323,11 +326,9 @@ wait_for_server_route() {
 
 # Did 41 restore the server route for this OpenVPN within the grace period?
 in_restore_grace() {
-    declare -F restore_grace_active openvpn_is_ours > /dev/null || return 1
+    declare -F restore_grace_active openvpn_is_ours openvpn_pid_read > /dev/null || return 1
     openvpn_is_ours || return 1
-    local pid
-    pid=$(head -c 16 -- "$VPN_PID_FILE" 2> /dev/null | tr -cd '0-9') || return 1
-    restore_grace_active "$RESTORED_FILE" "$GRACE" "$pid"
+    restore_grace_active "$RESTORED_FILE" "$GRACE" "$(openvpn_pid_read "$VPN_PID_FILE")"
 }
 
 # The tunnel is not healthy (wedged or down): reconnect, unless 41 is still
@@ -410,14 +411,14 @@ main() {
         log_event "WARN" "Kill switch refresh failed, attempting reconnect anyway"
     fi
 
-    # Step 5: Healthy and passing traffic: nothing to do, without the lock
+    # Healthy and passing traffic: nothing to do, without the lock
     local state
     state=$(reconnect_decision)
     if [[ $state == healthy ]]; then
         exit 0
     fi
 
-    # Steps 6-9: lock, wait for 41, grace, cooldown, profile, reconnect
+    # Not healthy: lock, wait for 41, grace, cooldown, profile, reconnect
     reconnect_after_check "$state"
 }
 

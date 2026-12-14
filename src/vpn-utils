@@ -759,6 +759,12 @@ tunnel_gateway_probe() {
     timeout 4 ping -n -c2 -i0.5 -W2 -I "$tunnel" -- "$gw" > /dev/null 2>&1 9>&- 8>&- 200>&- || return 1
 }
 
+# The PID in an OpenVPN PID file (digits only), or nothing. Callers check
+# the file first (openvpn_is_ours). Args: $1 = PID file
+openvpn_pid_read() {
+    head -c 16 -- "$1" 2> /dev/null | tr -cd '0-9' || true
+}
+
 # Read a restore record: one line "<epoch> <pid>". Prints "<epoch> <pid>",
 # or fails for a missing, symlinked, non-root-owned (or group/other
 # writable), multi-line or corrupt record. Args: $1 = record file
@@ -801,7 +807,7 @@ restore_record_update() {
     if rec=$(restore_record_read "$record"); then
         epoch=${rec% *}
         rpid=${rec#* }
-        if [[ $rpid == "$pid" ]] && ((epoch <= now && now - epoch < 10#$rearm)); then
+        if [[ $rpid == "$pid" ]] && ((epoch <= 10#$now && 10#$now - epoch < 10#$rearm)); then
             return 0
         fi
     fi
@@ -899,4 +905,5 @@ export -f remove_stale_server_routes
 export -f tunnel_gateway_probe
 export -f restore_grace_active
 export -f restore_record_read
+export -f openvpn_pid_read
 export -f restore_record_update

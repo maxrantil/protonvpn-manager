@@ -81,7 +81,7 @@ source "$VPN_DIR/vpn-utils"
 # An older installed vpn-utils without these: do nothing (logged)
 if ! declare -F openvpn_is_ours vpn_restore_server_route default_routes path_private \
     run_dir_private rate_exceeded rate_record is_unicast_ipv4 is_ipv4 ipv4_canonical \
-    root_log_append restore_record_update > /dev/null; then
+    root_log_append restore_record_update openvpn_pid_read > /dev/null; then
     timeout 2 logger -t vpn-server-route -- "[WARN] $VPN_DIR/vpn-utils is older than this hook; re-run install.sh" 2> /dev/null || true
     exit 0
 fi
@@ -176,12 +176,6 @@ pick_uplink() {
     [[ -z $pick ]] || printf '%s\n' "$pick"
 }
 
-# The PID of this tool's OpenVPN (openvpn_is_ours checked the file), or
-# nothing
-openvpn_pid() {
-    head -c 16 -- "$VPN_PID_FILE" 2> /dev/null | tr -cd '0-9' || true
-}
-
 # Log what vpn_restore_server_route reported (tab-separated lines)
 log_result() {
     local verb addr gw dev
@@ -243,8 +237,11 @@ run_hook() {
     out=$(vpn_restore_server_route "$uplink" 9>&-) || rc=$?
     case "$rc" in
         0) ;;
-        2 | 10) rate_record "$TIMES_FILE" "$RATE_MAX" || true ;;&
-        10) restore_record_update "$RESTORED_FILE" "$(openvpn_pid)" "$RESTORE_REARM" || true ;;
+        2) rate_record "$TIMES_FILE" "$RATE_MAX" || true ;;
+        10)
+            rate_record "$TIMES_FILE" "$RATE_MAX" || true
+            restore_record_update "$RESTORED_FILE" "$(openvpn_pid_read "$VPN_PID_FILE")" "$RESTORE_REARM" || true
+            ;;
         *) hook_log ERROR "vpn_restore_server_route returned $rc for $uplink; nothing restored. Fix: vpn reconnect" ;;
     esac
     log_result "$out"

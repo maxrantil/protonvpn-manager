@@ -806,6 +806,7 @@ run_flow() {
         vpn_is_healthy() { trace health; [[ -e $W/healthy ]]; }
         tunnel_gateway_probe() { trace "probe $1"; return "$(cat "$W/probe_rc" 2> /dev/null || echo 0)"; }
         openvpn_is_ours() { [[ -e $W/ours ]]; }
+        openvpn_pid_read() { tr -cd "0-9" < "$1"; }
         restore_grace_active() { trace "grace-check $1 $2 $3"; [[ -e $W/grace ]]; }
         acquire_lock() { trace lock; }
         check_cooldown() { trace cooldown; [[ ! -e $W/cooldown_blocks ]]; }
@@ -857,6 +858,12 @@ test_reconnect_decision() {
     rm -f "$W/probe_rc"
     out=$(run_flow "$W" 'unset -f tunnel_gateway_probe; reconnect_decision')
     assert_flow "#308 decision: an older vpn-utils without the probe -> today's rule (healthy)" "$([[ $out == healthy ]] && echo yes)" "$out"
+    rm -f "$W/trace"
+    run_flow "$W" 'unset -f openvpn_pid_read; touch "$W/grace"; reconnect_after_check down' > /dev/null
+    out=$(tr '\n' '|' < "$W/trace")
+    assert_flow "#308 flow: an older vpn-utils without openvpn_pid_read -> no grace, reconnects as before" \
+        "$([[ $out == *"reconnect /p.ovpn"* ]] && echo yes)" "$out"
+    rm -f "$W/grace"
     rm -rf "$W"
 }
 

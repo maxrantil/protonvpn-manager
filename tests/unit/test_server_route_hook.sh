@@ -301,6 +301,8 @@ test_restore_record() {
     touch "$STATE/replace_fails"
     out=$(run_hook_fn)
     check "a failed restore (rc 2) writes no record" "" test ! -e "$rec"
+    check "a failed restore (rc 2) logs its failure once, and no 'returned 2' error" "$(cat "$STATE/syslog")" \
+        bash -c '[[ $(grep -c "Could not restore" "$0") -eq 1 ]] && ! grep -q "returned 2" "$0"' "$STATE/syslog"
     reset_state
     rm -f "$STATE/tunnel"
     echo '91.90.123.50 via 172.20.10.1 dev wlan0' >> "$STATE/routes"
