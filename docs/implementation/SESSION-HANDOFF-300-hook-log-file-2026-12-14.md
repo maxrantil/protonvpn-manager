@@ -24,7 +24,7 @@
 **Tests**: ✅
 
 - `run_tests.sh`: 13/13 suites, 136/136; `test_suite_safety` 97/97.
-- `test_hook_helpers` 94, `test_dns_repair_hook` 73, `test_server_route_hook` 100, `test_hardening` 78, `test_leak_protection` 50, the chain 15, the lab 8.
+- `test_hook_helpers` 97, `test_dns_repair_hook` 73, `test_server_route_hook` 100, `test_hardening` 78, `test_leak_protection` 50, the chain 15, the lab 8.
 
 **Mutation check**: without the race re-check, the race test fails.
 **ShellCheck**: ✅ 0.11 and pre-commit.
@@ -32,7 +32,9 @@
 
 ### Agent Validation Status
 
-- See the PR comment.
+- security-validator: 4.3/5, no blockers.
+  - Applied: DEL stripped; an existing log made mode 600; "already gone" logged when a disconnect won the race; comments on the symlink safety and the trim race (a lost line is accepted); tests for DEL, mode 644 and a dangling symlink.
+  - Checked by the review: nothing sensitive reaches openvpn.log (only fixed text and the validated device name), and the race re-check fails closed.
 
 ## 🚀 Next Session Priorities
 
