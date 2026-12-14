@@ -81,6 +81,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 
+- The profile cache rebuild validates profiles in chunks of 500, so a very
+  large profile set (above about 25,000) keeps the fast path instead of
+  exceeding the argument limit and falling back to per-profile checks (#277).
 - `vpn connect` polls the OpenVPN log 4x per second instead of sleeping in
   1-8s steps, so it returns as soon as the tunnel is up
 - If the fastest server does not answer, the next fastest is tried (one

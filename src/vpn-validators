@@ -75,9 +75,11 @@ validate_profile_path() {
 
 # The checks of validate_profile_path for many profiles at once, for the
 # profile cache rebuild: the allowed directory and the user are resolved once,
-# and one realpath and one stat cover all profiles (one set of processes per
-# profile made 1000 profiles take about 25 s, #272). If the batch output does
-# not line up with its input, every path goes through validate_profile_path.
+# and one realpath and one stat cover each chunk of PROFILE_VALIDATION_CHUNK
+# (500) profiles (one set of processes per profile made 1000 profiles take
+# about 25 s, #272; chunks keep a large set under ARG_MAX, #277). If the batch
+# output does not line up with its input, every path goes through
+# validate_profile_path.
 # Args: $1 = allowed directory; stdin: profile paths, one per line
 # Output: the paths that pass, in input order, one per line
 filter_valid_profile_paths() {
@@ -92,11 +94,21 @@ filter_valid_profile_paths() {
     done
     [[ ${#candidates[@]} -gt 0 ]] || return 0
 
-    local -a canonical=() owners=()
-    mapfile -d '' -t canonical < <(realpath -z -- "${candidates[@]}" 2> /dev/null)
-    if [[ ${#canonical[@]} -eq ${#candidates[@]} ]]; then
-        mapfile -t owners < <(stat -c "%U" -- "${canonical[@]}" 2> /dev/null)
-    fi
+    # In chunks, so a large profile set stays under ARG_MAX (E2BIG; #277):
+    # still one realpath and one stat per chunk, not per profile
+    local -a canonical=() owners=() chunk_canonical=() chunk_owners=()
+    local chunk=${PROFILE_VALIDATION_CHUNK:-500} start
+    [[ $chunk =~ ^[1-9][0-9]{0,5}$ ]] || chunk=500
+    for ((start = 0; start < ${#candidates[@]}; start += chunk)); do
+        chunk_canonical=()
+        chunk_owners=()
+        mapfile -d '' -t chunk_canonical < <(realpath -z -- "${candidates[@]:start:chunk}" 2> /dev/null)
+        if [[ ${#chunk_canonical[@]} -gt 0 ]]; then
+            mapfile -t chunk_owners < <(stat -c "%U" -- "${chunk_canonical[@]}" 2> /dev/null)
+        fi
+        canonical+=("${chunk_canonical[@]}")
+        owners+=("${chunk_owners[@]}")
+    done
     if [[ ${#canonical[@]} -ne ${#candidates[@]} || ${#owners[@]} -ne ${#candidates[@]} ]]; then
         for path in "${candidates[@]}"; do
             validate_profile_path "$path" "$allowed_dir" 2> /dev/null && printf '%s\n' "$path"
