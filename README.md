@@ -17,7 +17,7 @@ This project follows the Unix philosophy: **"Do one thing and do it right."** It
 - **Safe Process Management**: Prevents multiple OpenVPN processes, handles cleanup properly
 - **Performance Testing**: Tests server latency and speed for optimal connections
 - **Clear Status Information**: Shows connection state, external IP, and performance metrics
-- **Accessibility Support**: Screen reader mode, NO_COLOR support, WCAG AA compliant (October 2025)
+- **Accessibility Support**: a screen-reader friendly status report (`vpn status --accessible`, or `SCREEN_READER=1`: plain text, no box drawing, no symbols), and `NO_COLOR` support. Colour contrast depends on your terminal theme; no formal WCAG audit has been done.
 - **Configuration Management**: Validates and fixes OpenVPN configuration files
 - **Simple Logging**: Color-coded event logging for debugging and monitoring (October 2025)
 
