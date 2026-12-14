@@ -118,6 +118,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Auto-reconnect (`50-vpn-reconnect`, opt-in) no longer tears down a tunnel
+  that `41-vpn-server-route` has just rescued after a resume (a grace of
+  `AUTO_RECONNECT_GRACE` seconds, default 90, one per incident), and now
+  notices a tunnel that is up but passes nothing (a ping to the VPN gateway
+  through it). It also acts on `connectivity-change` events (#308).
 - After OpenVPN crashed (kill -9) with `persist-tun`, `vpn status` and
   `vpn doctor` only said DNS was blocked; the dead tunnel kept the VPN's
   routes and took all traffic. They now name the crashed tunnel, with

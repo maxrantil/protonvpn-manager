@@ -1077,6 +1077,19 @@ user named in `/etc/protonvpn-manager.conf` (`VPN_USER=...`, written by
 logged in and no config they do nothing. All file access in that user's home
 is done as that user.
 
+With auto-reconnect on, `50-vpn-reconnect` reconnects only when recovery won't
+happen by itself (#308):
+
+- **A tunnel that is up but passes nothing** (two pings to the VPN gateway
+  through it go unanswered) is reconnected.
+- **A tunnel that `41-vpn-server-route` has just rescued** is left alone for
+  `AUTO_RECONNECT_GRACE` seconds (default 90, 0-600, 0 turns it off). That's
+  one grace per incident, tied to the running OpenVPN.
+- **A tunnel `41` is still restoring**: `50` waits at most a second for it and
+  then does nothing.
+
+A probe that can't tell (no gateway found) never causes a reconnect.
+
 The `40-vpn-dns-repair` dispatcher hook is different: `install.sh` installs
 it (with the NetworkManager drop-in, see [DNS](#dns-no-leaks)), and it has no
 user context at all. It reads no user files or config, only sources
