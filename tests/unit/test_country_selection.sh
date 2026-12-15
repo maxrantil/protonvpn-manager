@@ -176,6 +176,13 @@ test_quarantine_selection() {
     [[ $got == *"All dk profiles are quarantined"* ]]
     report $? "every profile of a country quarantined: says so instead of 'no profiles'" "got: $(head -3 <<< "$got")"
 
+    # Without the library (an older install), selection is unchanged
+    quarantine se-1
+    got=$(bash -c "source '$SRC_DIR/vpn-connector' > /dev/null 2>&1; unset -f quarantine_filter; set +e
+        find_profiles_by_country se" 2> /dev/null | xargs -r -n1 basename | sort | tr '\n' ' ')
+    [[ $got == "se-1.ovpn se-66.protonvpn.udp.ovpn se-test.ovpn test-se-2.ovpn " ]]
+    report $? "without the quarantine library, selection is unchanged" "got: $got"
+
     quarantine
     expect_selection se "se-1.ovpn se-66.protonvpn.udp.ovpn se-test.ovpn test-se-2.ovpn "
     rm -f "$XDG_STATE_HOME/vpn/quarantine"

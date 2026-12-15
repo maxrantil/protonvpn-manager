@@ -125,6 +125,34 @@ rm -f "$QFILE"
 out=$(q 'quarantine_filter; echo rc=$?' < /dev/null)
 check "empty input: rc 0" "$out" test "$out" = rc=0
 
+echo -e "${T_BLUE}Review follow-up${T_NC}"
+reset
+printf 'se-1\r\nDK-2\r\n' > "$QFILE"
+chmod 600 "$QFILE"
+check "CRLF lines are read (not dropped)" "$(q 'quarantine_list')" test "$(q 'quarantine_list')" = $'se-1\ndk-2'
+q 'quarantine_add x-3' > /dev/null
+check "a later add keeps the CRLF entries" "$(cat "$QFILE")" test "$(cat "$QFILE")" = $'se-1\ndk-2\nx-3'
+check "the lock file is mode 600" "$(stat -c %a "$QFILE.lock" 2> /dev/null)" test "$(stat -c %a "$QFILE.lock")" = 600
+check "a .conf profile matches its name" "" test "$(q 'quarantine_is_listed /l/se-1.conf && echo y || true')" = y
+reset
+for i in $(seq 1 8); do q "quarantine_add c-$i" > /dev/null & done
+wait
+check "eight concurrent adds: all eight kept (the lock)" "$(cat "$QFILE")" test "$(wc -l < "$QFILE")" -eq 8
+chmod 000 "$QFILE"
+out=$(q 'rc=0; quarantine_add z-9 || rc=$?; echo rc=$rc')
+chmod 600 "$QFILE"
+check "an unreadable list is not overwritten" "$out" \
+    bash -c '[[ $0 == *rc=1* && $(wc -l < "$1") -eq 8 ]]' "$out" "$QFILE"
+reset
+printf 'p-2500\n' > "$QFILE"
+chmod 600 "$QFILE"
+seq 1 5000 | sed 's|^|/l/p-|; s|$|.ovpn|' > "$WORK/many"
+start=$(date +%s%N)
+out=$(q 'quarantine_filter' < "$WORK/many")
+ms=$((($(date +%s%N) - start) / 1000000))
+check "filtering 5000 profiles is quick (${ms} ms < 1500) and drops the one listed" "" \
+    bash -c '[[ $0 -lt 1500 && $(wc -l <<< "$1") -eq 4999 && $1 != *p-2500.ovpn* ]]' "$ms" "$out"
+
 echo -e "${T_BLUE}vpn profiles and vpn list${T_NC}"
 LOC="$WORK/home/.config/vpn/locations"
 mkdir -p "$LOC"
@@ -144,6 +172,7 @@ out=$(vpn_cmd profiles quarantined)
 check "vpn profiles quarantined lists it" "$out" grep -q 'se-66.protonvpn.udp' <<< "$out"
 out=$(vpn_cmd list)
 check "vpn list marks it [quarantined]" "$out" grep -q 'se-66.protonvpn.udp .*\[quarantined\]' <<< "$out"
+check "vpn list is sorted by name" "$out" bash -c '[[ $(grep -v "Available" <<< "$0" | sed "s/ \[quarantined\]//") == $(printf "dk-1\nse-66.protonvpn.udp") ]]' "$out"
 check "vpn list leaves others unmarked" "$out" bash -c 'grep -qx "dk-1" <<< "$0"' "$out"
 printf 'gone-1\n' >> "$QFILE"
 out=$(vpn_cmd profiles quarantined)

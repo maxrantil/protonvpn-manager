@@ -11,10 +11,16 @@ QUARANTINE_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/vpn/quarantine"
 
 # The quarantine name of a profile path. Args: $1 = path
 quarantine_name() {
-    local name=${1##*/}
-    name=${name%.ovpn}
-    name=${name%.conf}
-    printf '%s\n' "${name,,}"
+    quarantine_name_of "$1"
+    printf '%s\n' "$REPLY"
+}
+
+# The same, into REPLY, without a subshell (for loops over many paths)
+quarantine_name_of() {
+    REPLY=${1##*/}
+    REPLY=${REPLY%.ovpn}
+    REPLY=${REPLY%.conf}
+    REPLY=${REPLY,,}
 }
 
 # True if $1 is a valid quarantine name
@@ -33,6 +39,7 @@ quarantine_list() {
     local -A seen=()
     quarantine_file_ok || return 0
     while IFS= read -r line || [[ -n $line ]]; do
+        line=${line%$'\r'}
         line=${line,,}
         quarantine_valid_name "$line" || continue
         [[ -z ${seen[$line]:-} ]] || continue
@@ -42,27 +49,36 @@ quarantine_list() {
     return 0
 }
 
+# Load the list once into QUARANTINE_SET (name -> 1); later lookups are
+# array reads, not file reads (selection and listings run per profile)
+quarantine_load() {
+    local name
+    declare -gA QUARANTINE_SET=()
+    while IFS= read -r name; do
+        QUARANTINE_SET[$name]=1
+    done < <(quarantine_list)
+    QUARANTINE_LOADED=1
+}
+
 # Paths on stdin that are not quarantined, in order. This is the one filter
 # every automatic selection path uses. Always returns 0.
 quarantine_filter() {
     local path
-    local -A listed=()
-    while IFS= read -r path; do
-        [[ -n $path ]] && listed[$path]=1
-    done < <(quarantine_list)
+    quarantine_load
     while IFS= read -r path || [[ -n $path ]]; do
         [[ -n $path ]] || continue
-        [[ -n ${listed[$(quarantine_name "$path")]:-} ]] && continue
+        quarantine_name_of "$path"
+        [[ -n ${QUARANTINE_SET[$REPLY]:-} ]] && continue
         printf '%s\n' "$path"
     done
     return 0
 }
 
-# True if the profile at $1 is quarantined
+# True if the profile at $1 is quarantined (the list is loaded on first use)
 quarantine_is_listed() {
-    local name
-    name=$(quarantine_name "$1")
-    grep -qxF -- "$name" < <(quarantine_list)
+    [[ ${QUARANTINE_LOADED:-} == 1 ]] || quarantine_load
+    quarantine_name_of "$1"
+    [[ -n ${QUARANTINE_SET[$REPLY]:-} ]]
 }
 
 # Replace the list with the names on stdin, under its lock. The state dir
@@ -89,9 +105,16 @@ quarantine_locked() {
     (umask 077 && mkdir -p -- "$dir") 2> /dev/null || return 1
     [[ ! -L $QUARANTINE_FILE.lock ]] || return 1
     (
+        umask 077
+        exec 9>> "$QUARANTINE_FILE.lock" || exit 1
         flock -x 9 || exit 1
+        # An existing list we can't read must not be overwritten with less
+        if [[ -e $QUARANTINE_FILE && ! -r $QUARANTINE_FILE ]]; then
+            echo "Cannot read $QUARANTINE_FILE; not changing it" >&2
+            exit 1
+        fi
         "$@"
-    ) 9>> "$QUARANTINE_FILE.lock"
+    )
 }
 
 # Add names (validated, lowercased). Returns 1, changing nothing, when any
