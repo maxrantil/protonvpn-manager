@@ -1,0 +1,307 @@
+#!/bin/bash
+# ABOUTME: vpn speedtest (#297): measure each profile's throughput through the tunnel, record it, propose slow ones
+# ABOUTME: Opt-in and never automatic; restores the original connection and last_profile afterwards, also on Ctrl-C
+
+set -uo pipefail
+
+VPN_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+CONFIG_DIR="${VPN_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/vpn}"
+LOCATIONS_DIR="${LOCATIONS_DIR:-$CONFIG_DIR/locations}"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/vpn"
+RUN_DIR="${XDG_RUNTIME_DIR:-/tmp}/vpn"
+LOCK_FILE="$RUN_DIR/vpn_speedtest.lock"
+
+# shellcheck source=src/vpn-throughput
+source "$VPN_DIR/vpn-throughput"
+# shellcheck source=src/vpn-quarantine
+source "$VPN_DIR/vpn-quarantine"
+
+DOWN_URL="${SPEEDTEST_DOWN_URL:-https://speed.cloudflare.com/__down?bytes=25000000}"
+UP_URL="${SPEEDTEST_UP_URL:-https://speed.cloudflare.com/__up}"
+SECONDS_PER_TEST="${SPEEDTEST_SECONDS:-10}"
+MIN_BYTES=1000000
+
+usage() {
+    cat << 'EOF'
+Usage: vpn speedtest <profile>... | --all [--upload] [--yes]
+       vpn speedtest --report
+
+Measures each profile's download (and with --upload, upload) speed through
+the tunnel: it connects to each in turn, so the network drops between them.
+Afterwards your original connection (or disconnected state) is restored.
+--report shows the medians and the profiles proposed for quarantine, from
+history only. Quarantine a profile with: vpn profiles quarantine <name>
+EOF
+}
+
+say() { printf '%s\n' "$*"; }
+err() { printf '%s\n' "$*" >&2; }
+
+# A URL this tool will fetch: https only, a plain host, no whitespace, short
+valid_url() {
+    [[ ${#1} -le 300 && $1 =~ ^https://[A-Za-z0-9.-]+(/[^[:space:]]*)?$ ]]
+}
+
+url_host() {
+    local rest=${1#https://}
+    printf '%s\n' "${rest%%/*}"
+}
+
+# Resolve a profile argument (a name or a path) to a path in LOCATIONS_DIR
+resolve_profile() {
+    local arg=$1 path
+    if [[ $arg == */* && -f $arg && $(realpath "$arg") == "$(realpath "$LOCATIONS_DIR")"/* ]]; then
+        printf '%s\n' "$arg"
+        return 0
+    fi
+    while IFS= read -r path; do
+        if [[ $(quarantine_name "$path") == "${arg,,}" ]]; then
+            printf '%s\n' "$path"
+            return 0
+        fi
+    done < <(find "$LOCATIONS_DIR" -maxdepth 3 -xtype f -name '*.ovpn' 2> /dev/null | sort)
+    return 1
+}
+
+# The first tunnel interface that is up
+tunnel_interface() {
+    ip -o link show up 2> /dev/null | awk -F': ' '$2 ~ /^tun[0-9]+$/ { print $2; exit }'
+}
+
+vpn_running() { pgrep -x openvpn > /dev/null 2>&1; }
+
+# --- restore on exit ---------------------------------------------------------
+
+ORIGINAL=""
+CHANGED=0
+RESTORED=0
+CHILD=""
+SAVED_DIR=""
+
+# Put everything back once: stop a test connection, reconnect the original
+# profile (quarantine doesn't apply to it), restore last_profile and its
+# hash byte for byte. Not interruptible. Args: $1 = exit code
+on_exit() {
+    local rc=$1
+    if [[ $RESTORED == 1 ]]; then
+        exit "$rc"
+    fi
+    RESTORED=1
+    trap '' INT TERM HUP
+    if [[ -n $CHILD ]]; then
+        pkill -TERM -P "$CHILD" 2> /dev/null
+        kill "$CHILD" 2> /dev/null
+        wait "$CHILD" 2> /dev/null
+    fi
+    if [[ $CHANGED == 1 ]]; then
+        vpn_running && "$VPN_DIR/vpn-manager" stop > /dev/null 2>&1
+        if [[ -n $ORIGINAL ]]; then
+            say "Reconnecting to $(quarantine_name "$ORIGINAL")..."
+            if ! "$VPN_DIR/vpn-connector" custom "$ORIGINAL" > /dev/null 2>&1; then
+                err "Could not reconnect to $(quarantine_name "$ORIGINAL"): run vpn connect"
+                throughput_append "$(throughput_now)" "$(quarantine_name "$ORIGINAL")" 0 "" "" 2> /dev/null || true
+                rc=1
+            fi
+        fi
+        if [[ -n $SAVED_DIR ]]; then
+            local f
+            for f in last_profile last_profile.sha256; do
+                if [[ -f $SAVED_DIR/$f ]]; then
+                    command cp -f -- "$SAVED_DIR/$f" "$STATE_DIR/$f" 2> /dev/null ||
+                        err "Could not restore $STATE_DIR/$f"
+                fi
+            done
+        fi
+    fi
+    [[ -n $SAVED_DIR ]] && rm -rf -- "$SAVED_DIR"
+    exit "$rc"
+}
+
+# Run a command in the background and wait, so a signal is handled at once
+# (bash defers traps while a foreground child runs)
+run_child() {
+    # The lock's descriptor stays with this process: a child that outlives
+    # it must not keep the run "busy"
+    "$@" 7>&- &
+    CHILD=$!
+    wait "$CHILD"
+    local rc=$?
+    CHILD=""
+    return "$rc"
+}
+
+# --- measuring ---------------------------------------------------------------
+
+# curl through <tunnel>, pinned to <ip> for the URL's host. Prints
+# "<bytes> <bytes/s> <http code> <connect seconds>". Args: tunnel ip url mode
+curl_measure() {
+    local tun=$1 ip=$2 url=$3 mode=$4 host
+    host=$(url_host "$url")
+    local -a opts=(-q -s -o /dev/null --fail --noproxy '*' --interface "$tun" --proto "=https"
+        --max-redirs 0 -A "protonvpn-manager-speedtest" --max-time "$SECONDS_PER_TEST"
+        --resolve "$host:443:$ip")
+    if [[ $mode == up ]]; then
+        head -c 10000000 /dev/urandom |
+            timeout $((SECONDS_PER_TEST + 15)) curl "${opts[@]}" --data-binary @- \
+                -w '%{size_upload} %{speed_upload} %{http_code} %{time_connect}' "$url"
+    else
+        timeout $((SECONDS_PER_TEST + 15)) curl "${opts[@]}" \
+            -w '%{size_download} %{speed_download} %{http_code} %{time_connect}' "$url"
+    fi
+}
+
+# One transfer, in Mbit/s with one decimal, or nothing when it failed or
+# moved less than MIN_BYTES. Sets RTT_MS from the connect time.
+# Args: tunnel ip url mode
+measure_mbps() {
+    local out size speed code connect
+    out=$(mktemp "$RUN_DIR/measure.XXXXXX") || return 1
+    run_child curl_measure "$@" > "$out" 2> /dev/null
+    read -r size speed code connect < "$out"
+    rm -f -- "$out"
+    [[ ${code:-} == 200 && ${size:-0} =~ ^[0-9]+$ && $size -ge $MIN_BYTES ]] || return 1
+    [[ ${speed:-} =~ ^[0-9]+(\.[0-9]+)?$ ]] || return 1
+    if [[ ${connect:-} =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+        RTT_MS=$(awk -v c="$connect" 'BEGIN { printf "%d", c * 1000 }')
+    fi
+    awk -v s="$speed" 'BEGIN { printf "%.1f\n", s * 8 / 1000000 }'
+}
+
+# Connect to one profile, measure through its tunnel, record, disconnect
+measure_profile() {
+    local path=$1 upload=$2 name tun host ip down up=""
+    name=$(quarantine_name "$path")
+    say "== $name"
+    CHANGED=1
+    if ! run_child "$VPN_DIR/vpn-connector" custom "$path" > /dev/null 2>&1; then
+        say "   could not connect; skipped"
+        vpn_running && "$VPN_DIR/vpn-manager" stop > /dev/null 2>&1
+        return 0
+    fi
+    tun=$(tunnel_interface)
+    host=$(url_host "$DOWN_URL")
+    ip=$(getent ahostsv4 "$host" 2> /dev/null | awk 'NR == 1 { print $1 }')
+    if [[ -z $tun || ! $ip =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+        say "   no tunnel or no address for $host; skipped"
+    elif [[ " $(ip -4 route get "$ip" 2> /dev/null | head -1) " != *" dev $tun "* ]]; then
+        say "   $host does not route through $tun; skipped (nothing measured outside the tunnel)"
+    else
+        RTT_MS=""
+        if down=$(measure_mbps "$tun" "$ip" "$DOWN_URL" down); then
+            if [[ $upload == 1 ]]; then
+                up=$(measure_mbps "$tun" "$ip" "$UP_URL" up) || up=""
+            fi
+            throughput_append "$(throughput_now)" "$name" "$down" "$up" "${RTT_MS:-}" ||
+                err "   could not record the result"
+            say "   down ${down} Mbit/s${up:+, up ${up} Mbit/s}"
+        else
+            say "   the transfer failed; nothing recorded"
+        fi
+    fi
+    run_child "$VPN_DIR/vpn-manager" stop > /dev/null 2>&1
+}
+
+show_report() {
+    local report proposals
+    report=$(throughput_report)
+    if [[ -z $report ]]; then
+        say "No measurements in the last ${THROUGHPUT_WINDOW_DAYS} days. Run: vpn speedtest <profile>... or --all"
+        return 0
+    fi
+    printf '%-32s %7s %4s %10s %10s\n' "Profile" "Samples" "Days" "Down Mbit" "Up Mbit"
+    awk -F'\t' '{ printf "%-32s %7s %4s %10s %10s\n", $1, $2, $3, $4, ($5 == "" ? "-" : $5) }' <<< "$report"
+    proposals=$(throughput_proposals)
+    if [[ -n $proposals ]]; then
+        say ""
+        say "Proposed for quarantine (much slower than the rest, on at least 2 days):"
+        while IFS=$'\t' read -r name _; do
+            say "  vpn profiles quarantine $name"
+        done <<< "$proposals"
+    fi
+}
+
+# --- main --------------------------------------------------------------------
+
+main() {
+    local all=0 upload=0 yes=0 report=0 arg path
+    local -a profiles=()
+    for arg in "$@"; do
+        case "$arg" in
+            --all) all=1 ;;
+            --upload) upload=1 ;;
+            --yes | -y) yes=1 ;;
+            --report) report=1 ;;
+            -h | --help) usage; return 0 ;;
+            -*) err "Unknown option: $arg"; usage >&2; return 1 ;;
+            *)
+                if ! path=$(resolve_profile "$arg"); then
+                    err "No such profile: $arg (see: vpn list)"
+                    return 1
+                fi
+                profiles+=("$path")
+                ;;
+        esac
+    done
+    if [[ $report == 1 ]]; then
+        show_report
+        return 0
+    fi
+    if [[ $all == 1 ]]; then
+        mapfile -t profiles < <(find "$LOCATIONS_DIR" -maxdepth 3 -xtype f -name '*.ovpn' 2> /dev/null | sort)
+    fi
+    if [[ ${#profiles[@]} -eq 0 ]]; then
+        usage >&2
+        return 1
+    fi
+    if ! valid_url "$DOWN_URL" || ! valid_url "$UP_URL"; then
+        err "SPEEDTEST_DOWN_URL and SPEEDTEST_UP_URL must be https:// URLs with a plain host"
+        return 1
+    fi
+    [[ $SECONDS_PER_TEST =~ ^[0-9]{1,3}$ ]] && ((SECONDS_PER_TEST >= 1 && SECONDS_PER_TEST <= 120)) || SECONDS_PER_TEST=10
+
+    if [[ $all == 1 && $yes == 0 ]]; then
+        say "This tests ${#profiles[@]} profiles: about $((${#profiles[@]} * 25 / 60 + 1)) minutes, and the network drops between them."
+        local answer=""
+        if [[ -t 0 ]]; then
+            read -r -p "Continue? [y/N] " answer
+        fi
+        if [[ ! $answer =~ ^[Yy]$ ]]; then
+            say "Not started."
+            return 1
+        fi
+    fi
+
+    # One run at a time; while this lock is held, 50-vpn-reconnect pauses
+    (umask 077 && mkdir -p -- "$RUN_DIR") 2> /dev/null
+    if ! { exec 7>> "$LOCK_FILE"; } 2> /dev/null || ! flock -n 7; then
+        err "A speedtest is already running"
+        return 1
+    fi
+
+    # Where to return to, and last_profile as it is now
+    if vpn_running && [[ -f $STATE_DIR/last_profile ]]; then
+        ORIGINAL=$(head -n 1 -- "$STATE_DIR/last_profile")
+        [[ -f $ORIGINAL ]] || ORIGINAL=""
+    fi
+    SAVED_DIR=$(mktemp -d "$RUN_DIR/speedtest.XXXXXX") || return 1
+    for arg in last_profile last_profile.sha256; do
+        [[ -f $STATE_DIR/$arg ]] && command cp -f -- "$STATE_DIR/$arg" "$SAVED_DIR/$arg"
+    done
+    trap 'on_exit 130' INT
+    trap 'on_exit 143' TERM
+    trap 'on_exit $?' EXIT
+
+    say "Measuring through the tunnel (the network drops between profiles)..."
+    if vpn_running; then
+        CHANGED=1
+        run_child "$VPN_DIR/vpn-manager" stop > /dev/null 2>&1
+    fi
+    for path in "${profiles[@]}"; do
+        measure_profile "$path" "$upload"
+    done
+    say ""
+    show_report
+    return 0
+}
+
+main "$@"
