@@ -422,7 +422,9 @@ test_kill_switch_netns_leftovers() {
     out=$($netns_cmd bash -c '
         ip link set lo up
         ip tuntap add dev tun0 mode tun 2>/dev/null && ip link set tun0 up
-        bash "$1/vpn-kill-switch" enable > /dev/null 2>&1 || echo "ENABLE_FAILED"
+        # The server is named: these session files are not root-owned, and
+        # enable refuses without a server it can allow (#334)
+        bash "$1/vpn-kill-switch" enable 203.0.113.7 > /dev/null 2>&1 || echo "ENABLE_FAILED"
         # duplicate jumps, as left by an interrupted earlier run
         iptables -A OUTPUT -j VPN_KILL_SWITCH
         ip6tables -A OUTPUT -j VPN_KILL_SWITCH_V6

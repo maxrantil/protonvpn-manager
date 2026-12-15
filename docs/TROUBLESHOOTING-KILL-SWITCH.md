@@ -91,6 +91,20 @@ vpn connect se
 sudo vpn-kill-switch enable
 ```
 
+### Scenario 1b: "could not determine which VPN server to allow. Not enabled."
+
+`vpn kill-switch on` found no VPN server it can allow, so it changed nothing
+(#334): a kill switch without its server would block every reconnect. It reads
+the server from the session files in `/run/protonvpn-manager-session`, which
+must be readable by your group (`ls -ld` shows `root <your group>`).
+
+```bash
+vpn reconnect                         # rewrites the session files
+vpn kill-switch on                    # one "Allowing VPN server" line per address
+vpn kill-switch on 185.159.156.180    # or name the server yourself
+vpn kill-switch enable --force        # block everything anyway (no reconnect)
+```
+
 ### Scenario 2: Auto-reconnect not working
 
 Check requirements:

@@ -1186,11 +1186,27 @@ $(ks_port_rules 203.0.113.5 tcp 443)" \
 	ks_expect "" "an unreadable session file allows no server and does not abort"
 	rm -f "$KS_RULES/nocat"
 
-	# An out-of-range IP given to enable is not used
+	# enable with the tunnel up but no server it can allow refuses and
+	# changes nothing (#334): such a kill switch would block every reconnect
 	touch "$KS_RULES/tun0"
-	rm -f "$KS_SESSION/openvpn.log" "$KS_SESSION/profile.ovpn"
+	rm -f "$KS_SESSION/openvpn.log" "$KS_SESSION/profile.ovpn" "$KS_SESSION/kill_switch.server"
+	ks_run enable
+	local refused=1
+	[[ $(cat "$KS_RULES/rc") != 0 && ! -e $KS_RULES/v4 ]] && grep -q "Not enabled" "$KS_RULES/out" && refused=0
+	report "$refused" "enable with no VPN server it can allow refuses and changes nothing" \
+		"enable with no VPN server it can allow refuses and changes nothing" \
+		"rc=$(cat "$KS_RULES/rc") v4=$([[ -e $KS_RULES/v4 ]] && echo written) $(tr '\n' ' ' < "$KS_RULES/out")"
+
+	# An out-of-range IP given to enable is not used: also refused
 	ks_run enable 256.1.1.1
-	ks_expect "" "an invalid IP given to enable is not allowed"
+	refused=1
+	[[ $(cat "$KS_RULES/rc") != 0 && ! -e $KS_RULES/v4 ]] && refused=0
+	report "$refused" "an invalid IP given to enable is not allowed (refused)" \
+		"an invalid IP given to enable is not allowed (refused)" "rc=$(cat "$KS_RULES/rc")"
+
+	# --force is the deliberate way to block everything without a server
+	ks_run enable --force
+	ks_expect "" "enable --force with no server still enables (blocks everything)"
 
 	# disable removes the record
 	printf '198.51.100.7 udp 1194\n' > "$KS_SESSION/kill_switch.server"
