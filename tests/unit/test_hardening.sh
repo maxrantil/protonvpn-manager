@@ -1031,6 +1031,33 @@ test_kill_switch_trusted_server_sources() {
 	ks_expect "$(ks_port_rules 203.0.113.6 tcp 443,7770)" \
 		"a TCP session allows its server over TCP only"
 
+	# Every remote of the profile is allowed (the session's server first):
+	# with remote-random, OpenVPN's own restart or a reconnect picks another
+	# one, and a kill switch that allowed only the current server blocked it
+	# (found live: two 20 s server-poll timeouts per failed reconnect)
+	ks_session udp 203.0.113.5 4569 "203.0.113.7 80" "203.0.113.5 4569" "203.0.113.9 1194" "203.0.113.7 1194"
+	ks_refresh
+	ks_expect "$(ks_port_rules 203.0.113.5 udp 4569; ks_port_rules 203.0.113.7 udp 80,1194; ks_port_rules 203.0.113.9 udp 1194)" \
+		"every remote the profile lists is allowed, the session's server first"
+	rm -f "$KS_SESSION/kill_switch.server"
+	# Hostname, IPv6 and commented-out remotes are never allowed
+	ks_session udp 203.0.113.5 4569 "203.0.113.5 4569" "vpn.example.net 1194" "2001:db8::1 1194"
+	printf '# remote 203.0.113.66 1194\n;remote 203.0.113.67 1194\n' >> "$KS_SESSION/profile.ovpn"
+	ks_refresh
+	ks_expect "$(ks_port_rules 203.0.113.5 udp 4569)" \
+		"hostname, IPv6 and commented-out remotes are not allowed"
+	rm -f "$KS_SESSION/kill_switch.server"
+	local many=() i
+	for i in $(seq 1 20); do many+=("198.51.100.$i 1194"); done
+	ks_session udp 198.51.100.1 1194 "${many[@]}"
+	ks_refresh
+	local n_rules
+	n_rules=$(ks_server_rules | wc -l)
+	local capped=1
+	[[ $n_rules -eq 16 ]] && capped=0
+	report "$capped" "at most 16 remote addresses are allowed" "at most 16 remote addresses are allowed" "$n_rules rules"
+	rm -f "$KS_SESSION/kill_switch.server"
+
 	# A log IP the profile does not list is not trusted
 	rm -f "$KS_STATE"
 	ks_session udp 203.0.113.8 1194 "203.0.113.5 1194"
