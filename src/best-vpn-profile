@@ -247,7 +247,20 @@ list_profiles() {
 			grep -iE "/${country}([-_.#]|[0-9])[^/]*$" || true
 		else
 			cat
-		fi
+		fi | skip_quarantined_profiles
+}
+
+# Skip quarantined profiles (#297) when the quarantine library sits next to
+# this script; without it, or with an unreadable list, every profile stays
+skip_quarantined_profiles() {
+	local lib
+	lib="$(dirname "${SELF:-.}")/vpn-quarantine"
+	# shellcheck source=src/vpn-quarantine
+	if declare -F quarantine_filter > /dev/null || { [[ -f $lib ]] && source "$lib"; }; then
+		quarantine_filter
+	else
+		cat
+	fi
 }
 
 best_profile_name() {

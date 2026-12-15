@@ -179,7 +179,7 @@ remove_vpn_directory() {
 
 	local components=(
 		vpn vpn-manager vpn-connector vpn-error-handler vpn-utils vpn-colors
-		vpn-validators best-vpn-profile vpn-doctor vpn-kill-switch temp-file-manager
+		vpn-validators best-vpn-profile vpn-doctor vpn-kill-switch temp-file-manager vpn-quarantine
 	)
 	local removed=0 component
 	for component in "${components[@]}"; do

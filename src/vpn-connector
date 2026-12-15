@@ -173,6 +173,9 @@ source "$VPN_DIR/vpn-colors"
 source "$VPN_DIR/vpn-error-handler"
 source "$VPN_DIR/vpn-utils"
 source "$VPN_DIR/vpn-validators"
+# Profile quarantine (#297); without it nothing is filtered
+# shellcheck source=src/vpn-quarantine
+[[ -f "$VPN_DIR/vpn-quarantine" ]] && source "$VPN_DIR/vpn-quarantine"
 
 # ============================================================================
 # Profile Cache Functions (Issue #63 - 90% performance improvement)
@@ -651,7 +654,7 @@ list_profiles() {
                 fi
             fi
 
-            printf "  %-3d %-30s %-15s%s%s\n" "$count" "$name" "${server_ip:-N/A}" "$country_info" "$secure_core"
+            printf "  %-3d %-30s %-15s%s%s%s\n" "$count" "$name" "${server_ip:-N/A}" "$country_info" "$secure_core" "$(quarantine_mark "$profile")"
         else
             echo "  $count. $name"
         fi
@@ -661,7 +664,12 @@ list_profiles() {
     return 0
 }
 
+# Secure Core profiles, without quarantined ones (#297)
 detect_secure_core_profiles() {
+    detect_secure_core_raw | skip_quarantined_profiles
+}
+
+detect_secure_core_raw() {
     # Use cached profile list for performance (Issue #63)
     get_cached_profiles | while IFS= read -r profile; do
         local name
@@ -713,7 +721,7 @@ interactive_profile_selection() {
             secure_core=" [SECURE CORE]"
         fi
 
-        printf "  %-3d %s%s\n" "$count" "$name" "$secure_core"
+        printf "  %-3d %s%s%s\n" "$count" "$name" "$secure_core" "$(quarantine_mark "$profile")"
     done <<< "$profiles"
 
     echo
@@ -778,7 +786,34 @@ validate_country_code() {
     return 1
 }
 
+# Profiles for a country (all with no country), without quarantined ones
+# (#297). This is the one place automatic selection gets its candidates.
 find_profiles_by_country() {
+    local profiles
+    profiles=$(find_profiles_raw "${1:-}") || return 1
+    skip_quarantined_profiles <<< "$profiles"
+}
+
+# " [quarantined]" for a quarantined profile, else nothing (#297)
+# Args: $1 = profile path
+quarantine_mark() {
+    if declare -F quarantine_is_listed > /dev/null && quarantine_is_listed "$1"; then
+        echo " [quarantined]"
+    fi
+    return 0
+}
+
+# Paths on stdin without quarantined profiles; every path when the
+# quarantine library is missing. Always returns 0.
+skip_quarantined_profiles() {
+    if declare -F quarantine_filter > /dev/null; then
+        quarantine_filter
+    else
+        grep -v '^$' || true
+    fi
+}
+
+find_profiles_raw() {
     local country_code="$1"
 
     if [[ -z $country_code ]]; then
@@ -1676,7 +1711,9 @@ connect_by_country() {
 
     profiles=$(find_profiles_by_country "$country_code") || return 1
     if [[ -z $profiles ]]; then
-        if [[ -n $country_code ]]; then
+        if [[ -n $(find_profiles_raw "$country_code" 2> /dev/null) ]]; then
+            echo -e "\033[1;31mAll ${country_code:-the} profiles are quarantined; see: vpn profiles quarantined\033[0m"
+        elif [[ -n $country_code ]]; then
             echo -e "\033[1;31mNo profiles found for country: $country_code\033[0m"
         else
             echo -e "\033[1;31mNo VPN profiles available\033[0m"
@@ -1770,6 +1807,11 @@ connect_custom_profile() {
     if [[ ! -f $profile_path ]]; then
         echo -e "\033[1;31mError: Custom profile not found: $profile_path\033[0m"
         return 1
+    fi
+
+    # Chosen explicitly: allowed, but say it is quarantined (#297)
+    if [[ -n $(quarantine_mark "$profile_path") ]]; then
+        echo -e "\033[1;33mNote: $(quarantine_name "$profile_path") is quarantined (vpn profiles restore $(quarantine_name "$profile_path"))\033[0m"
     fi
 
     # Validate profile format - support both .ovpn and .conf

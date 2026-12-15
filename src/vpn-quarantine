@@ -1,0 +1,157 @@
+#!/bin/bash
+# ABOUTME: Profile quarantine list (#297): profiles you set aside are skipped by every automatic selection
+# ABOUTME: Sourced library; one name per line in $XDG_STATE_HOME/vpn/quarantine, never moving or changing profile files
+
+# The list holds profile names: the file name without .ovpn or .conf,
+# lowercased (selection lowercases names too). A .ovpn and a .conf with the
+# same name are both covered. Reading never fails selection: a missing,
+# untrusted or unreadable list means "nothing is quarantined".
+
+QUARANTINE_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/vpn/quarantine"
+
+# The quarantine name of a profile path. Args: $1 = path
+quarantine_name() {
+    quarantine_name_of "$1"
+    printf '%s\n' "$REPLY"
+}
+
+# The same, into REPLY, without a subshell (for loops over many paths)
+quarantine_name_of() {
+    REPLY=${1##*/}
+    REPLY=${REPLY%.ovpn}
+    REPLY=${REPLY%.conf}
+    REPLY=${REPLY,,}
+}
+
+# True if $1 is a valid quarantine name
+quarantine_valid_name() {
+    [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$ && $1 != *..* ]]
+}
+
+# True if the list file may be read: a regular file, not a symlink
+quarantine_file_ok() {
+    [[ -f $QUARANTINE_FILE && ! -L $QUARANTINE_FILE ]]
+}
+
+# The valid names in the list, lowercased, each once, in order
+quarantine_list() {
+    local line
+    local -A seen=()
+    quarantine_file_ok || return 0
+    while IFS= read -r line || [[ -n $line ]]; do
+        line=${line%$'\r'}
+        line=${line,,}
+        quarantine_valid_name "$line" || continue
+        [[ -z ${seen[$line]:-} ]] || continue
+        seen[$line]=1
+        printf '%s\n' "$line"
+    done < "$QUARANTINE_FILE" 2> /dev/null || true
+    return 0
+}
+
+# Load the list once into QUARANTINE_SET (name -> 1); later lookups are
+# array reads, not file reads (selection and listings run per profile)
+quarantine_load() {
+    local name
+    declare -gA QUARANTINE_SET=()
+    while IFS= read -r name; do
+        QUARANTINE_SET[$name]=1
+    done < <(quarantine_list)
+    QUARANTINE_LOADED=1
+}
+
+# Paths on stdin that are not quarantined, in order. This is the one filter
+# every automatic selection path uses. Always returns 0.
+quarantine_filter() {
+    local path
+    quarantine_load
+    while IFS= read -r path || [[ -n $path ]]; do
+        [[ -n $path ]] || continue
+        quarantine_name_of "$path"
+        [[ -n ${QUARANTINE_SET[$REPLY]:-} ]] && continue
+        printf '%s\n' "$path"
+    done
+    return 0
+}
+
+# True if the profile at $1 is quarantined (the list is loaded on first use)
+quarantine_is_listed() {
+    [[ ${QUARANTINE_LOADED:-} == 1 ]] || quarantine_load
+    quarantine_name_of "$1"
+    [[ -n ${QUARANTINE_SET[$REPLY]:-} ]]
+}
+
+# Replace the list with the names on stdin, under its lock. The state dir
+# must be ours and not writable by others; the list is never written through
+# a symlink, and is replaced atomically (a temp file in the same dir), mode
+# 600. Returns 1 when refused.
+quarantine_write() {
+    local dir=${QUARANTINE_FILE%/*} tmp mode
+    [[ -d $dir && ! -L $dir && -O $dir ]] || return 1
+    mode=$(stat -c %a -- "$dir" 2> /dev/null) || return 1
+    (((8#$mode & 8#022) == 0)) || return 1
+    [[ ! -L $QUARANTINE_FILE ]] || return 1
+    [[ ! -e $QUARANTINE_FILE || -f $QUARANTINE_FILE ]] || return 1
+    tmp=$(umask 077 && mktemp -- "$QUARANTINE_FILE.XXXXXX" 2> /dev/null) || return 1
+    if ! cat > "$tmp" || ! mv -f -- "$tmp" "$QUARANTINE_FILE"; then
+        rm -f -- "$tmp"
+        return 1
+    fi
+}
+
+# Run "$@" holding the list's lock (read-modify-write)
+quarantine_locked() {
+    local dir=${QUARANTINE_FILE%/*}
+    (umask 077 && mkdir -p -- "$dir") 2> /dev/null || return 1
+    [[ ! -L $QUARANTINE_FILE.lock ]] || return 1
+    (
+        umask 077
+        exec 9>> "$QUARANTINE_FILE.lock" || exit 1
+        flock -x 9 || exit 1
+        # An existing list we can't read must not be overwritten with less
+        if [[ -e $QUARANTINE_FILE && ! -r $QUARANTINE_FILE ]]; then
+            echo "Cannot read $QUARANTINE_FILE; not changing it" >&2
+            exit 1
+        fi
+        "$@"
+    )
+}
+
+# Add names (validated, lowercased). Returns 1, changing nothing, when any
+# name is invalid or the list can't be written.
+quarantine_add() {
+    local name
+    for name in "$@"; do
+        quarantine_valid_name "$name" || {
+            echo "Not a valid profile name: $name" >&2
+            return 1
+        }
+    done
+    quarantine_locked _quarantine_add "$@"
+}
+
+_quarantine_add() {
+    local name
+    {
+        quarantine_list
+        for name in "$@"; do printf '%s\n' "${name,,}"; done
+    } | awk '!seen[$0]++' | quarantine_write
+}
+
+# Remove names, or every entry with --all
+quarantine_remove() {
+    quarantine_locked _quarantine_remove "$@"
+}
+
+_quarantine_remove() {
+    local name
+    local -A drop=()
+    if [[ ${1:-} == --all ]]; then
+        quarantine_write < /dev/null
+        return
+    fi
+    for name in "$@"; do drop[${name,,}]=1; done
+    quarantine_list | while IFS= read -r name; do
+        [[ -n ${drop[$name]:-} ]] || printf '%s\n' "$name"
+    done | quarantine_write
+}

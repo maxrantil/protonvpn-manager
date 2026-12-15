@@ -62,6 +62,7 @@ show_help() {
     echo "  secure              - Connect to secure core server"
     echo "  custom <profile>    - Connect using custom profile path"
     echo "  list                - List available VPN profiles"
+    echo "  profiles <cmd>      - Quarantine slow profiles: quarantined | quarantine <name>... | restore <name>...|--all"
     echo
     echo -e "\033[1;32mManagement:\033[0m"
     echo "  kill                - Force kill all VPN processes"
@@ -191,7 +192,17 @@ case "${1:-}" in
         if [[ -d "$LOCATIONS_DIR" ]]; then
             echo -e "\033[1;33mAvailable VPN Profiles:\033[0m"
             # WireGuard (.conf) profiles are not offered until #223
-            find "$LOCATIONS_DIR" -name "*.ovpn" 2> /dev/null | sed 's|.*/||; s|\.ovpn$||' | sort
+            # shellcheck source=src/vpn-quarantine
+            source "$VPN_DIR/vpn-quarantine"
+            quarantine_load
+            find "$LOCATIONS_DIR" -name "*.ovpn" 2> /dev/null | sed 's|.*/||; s|\.ovpn$||' | sort |
+                while IFS= read -r name; do
+                    if [[ -n ${QUARANTINE_SET[${name,,}]:-} ]]; then
+                        echo "$name [quarantined]"
+                    else
+                        echo "$name"
+                    fi
+                done
         else
             file_not_found_error "$COMP_VPN_MAIN" "$LOCATIONS_DIR" "Create locations directory and add VPN profile files"
             exit 1
@@ -293,6 +304,61 @@ case "${1:-}" in
             file_not_found_error "$COMP_VPN_MAIN" "$KILL_SWITCH_SCRIPT" "Check installation and file permissions"
             exit 1
         fi
+        ;;
+    "profiles")
+        # Profiles set aside from automatic selection (#297)
+        # shellcheck source=src/vpn-quarantine
+        source "$VPN_DIR/vpn-quarantine"
+        profile_names=$(find "$LOCATIONS_DIR" -maxdepth 3 -xtype f \( -name "*.ovpn" -o -name "*.conf" \) 2> /dev/null |
+            while IFS= read -r p; do quarantine_name_of "$p" && echo "$REPLY"; done | sort -u)
+        case "${2:-}" in
+            "quarantined")
+                entries=$(quarantine_list)
+                if [[ -z $entries ]]; then
+                    echo "No profiles are quarantined"
+                fi
+                while IFS= read -r name; do
+                    [[ -n $name ]] || continue
+                    if grep -qxF -- "$name" <<< "$profile_names"; then
+                        echo "$name"
+                    else
+                        echo "$name (no such profile)"
+                    fi
+                done <<< "$entries"
+                ;;
+            "quarantine")
+                [[ $# -ge 3 ]] || {
+                    echo "Usage: vpn profiles quarantine <name>..." >&2
+                    exit 1
+                }
+                for name in "${@:3}"; do
+                    if ! grep -qxF -- "${name,,}" <<< "$profile_names"; then
+                        echo "No such profile: $name (see: vpn list)" >&2
+                        exit 1
+                    fi
+                done
+                quarantine_add "${@:3}" || {
+                    echo "Could not update the quarantine list" >&2
+                    exit 1
+                }
+                echo "Quarantined: ${*:3} (automatic selection skips it; vpn profiles restore to undo)"
+                ;;
+            "restore")
+                [[ $# -ge 3 ]] || {
+                    echo "Usage: vpn profiles restore <name>...|--all" >&2
+                    exit 1
+                }
+                quarantine_remove "${@:3}" || {
+                    echo "Could not update the quarantine list" >&2
+                    exit 1
+                }
+                echo "Restored: ${*:3}"
+                ;;
+            *)
+                echo "Usage: vpn profiles quarantined | quarantine <name>... | restore <name>...|--all" >&2
+                exit 1
+                ;;
+        esac
         ;;
     "help" | "h" | "")
         show_help
