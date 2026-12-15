@@ -379,9 +379,11 @@ attempt_reconnect() {
 
     log_event "INFO" "Attempting reconnect to: $profile"
 
-    # Cleanup any dead state
+    # Cleanup any dead state. The kill switch stays on throughout: without
+    # VPN_KEEP_KILL_SWITCH=1 the cleanup removes it, and the reconnect and
+    # everything after it would run unprotected
     if trusted_exec "$VPN_MANAGER"; then
-        HOME="$REAL_HOME" "$VPN_MANAGER" cleanup >/dev/null 2>&1 || true
+        HOME="$REAL_HOME" VPN_KEEP_KILL_SWITCH=1 "$VPN_MANAGER" cleanup >/dev/null 2>&1 || true
     fi
 
     # Attempt connection
