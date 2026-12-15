@@ -140,6 +140,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The kill switch allows every server address the profile lists (each on
+  its own protocol and ports, at most 16), not only the current server
+  (#332). Proton profiles pick a random remote (`remote-random`): OpenVPN's
+  own restart and auto-reconnect were blocked on 4 of 5 addresses, with a
+  20 s timeout each. Run `vpn kill-switch on` again after updating.
 - After an auto-reconnect, `/run/protonvpn-manager-session` and its
   `openvpn.log` stay readable by your group (#330); a connect run by root
   (the reconnect and sleep hooks) used to make them `root:root`.

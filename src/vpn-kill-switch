@@ -190,14 +190,25 @@ normalize_proto() {
     esac
 }
 
+# The trusted session profile without comments (whole-line and trailing ones
+# start with # or ;), or nothing if it is missing or untrusted
+session_profile_text() {
+    session_file_trusted profile.ovpn || return 0
+    read_session_file profile.ovpn | sed -E 's/^[[:space:]]*[#;].*//; s/[[:space:]]+[#;].*//'
+}
+
 # Print "<ip> <proto> <ports>" for each protocol the trusted session profile
 # reaches $1 with (a remote's own protocol overrides the global one).
 # Prints nothing if the profile is missing, untrusted or does not list $1.
+# Args: $1 = ip, $2 = the profile text (optional; read when not given)
 profile_allow_for() {
     local ip=$1 profile key a b c proto port
-    session_file_trusted profile.ovpn || return 0
-    # Without comments: whole-line and trailing ones start with # or ;
-    profile=$(read_session_file profile.ovpn | sed -E 's/^[[:space:]]*[#;].*//; s/[[:space:]]+[#;].*//')
+    if [[ $# -ge 2 ]]; then
+        profile=$2
+    else
+        profile=$(session_profile_text)
+    fi
+    [[ -n $profile ]] || return 0
     local default_proto="udp" default_port="1194"
     while read -r key a _; do
         case "$key" in
@@ -233,6 +244,41 @@ profile_allow_for() {
         fi
         echo "$ip $proto $(cut -d, -f1-15 <<< "${ports[$proto]}")"
     done
+}
+
+# At most this many remote addresses are allowed (each port is one rule)
+MAX_REMOTE_IPS=16
+
+# Print the allow lines for <ip> and then for every other IPv4 remote the
+# trusted session profile lists, in profile order, at most MAX_REMOTE_IPS
+# addresses. Profiles list several servers with remote-random: OpenVPN's
+# own restart (ping-restart after a resume) and a reconnect pick another
+# one, and a kill switch that allowed only the current server blocked it.
+# Args: $1 = the session's server (already checked to be in the profile)
+# Hostname and IPv6 remotes are skipped: the kill switch allows IPv4
+# addresses only (it cannot resolve names). The profile is read once, so a
+# disconnect meanwhile cannot drop part of the list.
+profile_allow_all() {
+    local first=$1 key ip n=1 allow profile
+    profile=$(session_profile_text)
+    [[ -n $profile ]] || return 0
+    profile_allow_for "$first" "$profile"
+    local -A seen=(["$first"]=1)
+    while read -r key ip _; do
+        if [[ $key != remote ]] || ! is_ipv4 "$ip"; then
+            continue
+        fi
+        [[ -n ${seen[$ip]:-} ]] && continue
+        seen[$ip]=1
+        if ((n >= MAX_REMOTE_IPS)); then
+            echo -e "${YELLOW}Warning: the profile lists more than $MAX_REMOTE_IPS server addresses; allowing the first $MAX_REMOTE_IPS${NC}" >&2
+            break
+        fi
+        allow=$(profile_allow_for "$ip" "$profile")
+        [[ -n $allow ]] || continue
+        echo "$allow"
+        n=$((n + 1))
+    done <<< "$profile"
 }
 
 # The server OpenVPN last connected to, from its root-owned session log
@@ -278,7 +324,7 @@ get_vpn_server_allow() {
             echo -e "${YELLOW}Warning: the session's server ($ip) is not in its profile (as an IPv4 udp/tcp remote); not allowing it${NC}" >&2
             return 0
         fi
-        echo "$allow"
+        profile_allow_all "$ip"
         return 0
     fi
 
@@ -292,7 +338,7 @@ get_vpn_server_allow() {
             while read -r route_ip; do
                 allow=$(profile_allow_for "$route_ip")
                 if [[ -n $allow ]]; then
-                    echo "$allow"
+                    profile_allow_all "$route_ip"
                     return 0
                 fi
             done < <(ip route show 2> /dev/null | grep "via.*dev $default_iface" | grep -v "default" |
