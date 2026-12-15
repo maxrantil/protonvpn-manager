@@ -76,7 +76,7 @@ resolve_profile() {
             printf '%s\n' "$path"
             return 0
         fi
-    done < <(location_profiles)
+    done < <(location_profiles 2> /dev/null) # it may still be writing when this returns
     return 1
 }
 
@@ -111,16 +111,17 @@ vpn_running() { pgrep -x openvpn > /dev/null 2>&1; }
 ORIGINAL=""
 CHANGED=0
 RESTORED=0
+RESTORE_RC=0
 CHILD=""
 SAVED_DIR=""
+MEASURE_OUT=""
 
 # Put everything back once: stop a test connection, reconnect the original
 # profile (quarantine doesn't apply to it), restore last_profile and its
-# hash byte for byte. Not interruptible. Args: $1 = exit code
-on_exit() {
-    local rc=$1
+# hash byte for byte. Not interruptible. Fails when the reconnect failed.
+restore_original() {
     if [[ $RESTORED == 1 ]]; then
-        exit "$rc"
+        return "$RESTORE_RC"
     fi
     RESTORED=1
     trap '' INT TERM HUP
@@ -128,15 +129,18 @@ on_exit() {
         pkill -TERM -P "$CHILD" 2> /dev/null
         kill "$CHILD" 2> /dev/null
         wait "$CHILD" 2> /dev/null
+        CHILD=""
     fi
     if [[ $CHANGED == 1 ]]; then
-        # Bounded: a hung disconnect or connect must not keep this trap forever
+        # Bounded: a hung disconnect or connect must not keep this forever
         vpn_running && timeout 60 "$VPN_DIR/vpn-manager" stop > /dev/null 2>&1
         if [[ -n $ORIGINAL ]]; then
             say "Reconnecting to $(quarantine_name "$ORIGINAL")..."
-            if ! timeout 60 "$VPN_DIR/vpn-connector" custom "$ORIGINAL" > /dev/null 2>&1; then
+            if timeout 60 "$VPN_DIR/vpn-connector" custom "$ORIGINAL" > /dev/null 2>&1; then
+                say "Back on $(quarantine_name "$ORIGINAL")."
+            else
                 err "Could not reconnect to $(quarantine_name "$ORIGINAL"): run vpn connect"
-                rc=1
+                RESTORE_RC=1
             fi
         fi
         if [[ -n $SAVED_DIR ]]; then
@@ -149,16 +153,28 @@ on_exit() {
             done
         fi
     fi
+    [[ -n $MEASURE_OUT ]] && rm -f -- "$MEASURE_OUT"
     [[ -n $SAVED_DIR ]] && rm -rf -- "$SAVED_DIR"
+    return "$RESTORE_RC"
+}
+
+# The signal and exit trap: restore (once), then exit. Args: $1 = exit code
+on_exit() {
+    local rc=$1
+    restore_original || rc=1
     exit "$rc"
 }
 
 # Run a command in the background and wait, so a signal is handled at once
-# (bash defers traps while a foreground child runs)
+# (bash defers traps while a foreground child runs). Only the child's
+# output is redirected: a redirect around this call would also swallow
+# what the trap prints. Args: <file for the child's stdout> <command...>
 run_child() {
+    local out=$1
+    shift
     # The lock's descriptor stays with this process: a child that outlives
     # it must not keep the run "busy"
-    "$@" 7>&- &
+    "$@" 7>&- > "$out" 2> /dev/null &
     CHILD=$!
     wait "$CHILD"
     local rc=$?
@@ -194,9 +210,11 @@ measure_mbps() {
     local out size="" speed="" code="" connect=""
     MBPS=""
     out=$(mktemp "$RUN_DIR/measure.XXXXXX") || return 1
-    run_child curl_measure "$@" > "$out" 2> /dev/null
+    MEASURE_OUT=$out
+    run_child "$out" curl_measure "$@"
     read -r size speed code connect < "$out"
     rm -f -- "$out"
+    MEASURE_OUT=""
     [[ $code == 200 && $size =~ ^[0-9]+$ && $size -ge $MIN_BYTES ]] || return 1
     [[ $speed =~ ^[0-9]+(\.[0-9]+)?$ ]] || return 1
     if [[ $connect =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
@@ -211,7 +229,7 @@ measure_profile() {
     name=$(quarantine_name "$path")
     say "== $name"
     CHANGED=1
-    if ! run_child "$VPN_DIR/vpn-connector" custom "$path" > /dev/null 2>&1; then
+    if ! run_child /dev/null "$VPN_DIR/vpn-connector" custom "$path"; then
         say "   could not connect; skipped"
         vpn_running && "$VPN_DIR/vpn-manager" stop > /dev/null 2>&1
         return 0
@@ -247,7 +265,7 @@ measure_profile() {
             say "   the transfer failed; nothing recorded"
         fi
     fi
-    run_child "$VPN_DIR/vpn-manager" stop > /dev/null 2>&1
+    run_child /dev/null "$VPN_DIR/vpn-manager" stop
 }
 
 show_report() {
@@ -259,6 +277,9 @@ show_report() {
     fi
     printf '%-32s %7s %4s %10s %10s\n' "Profile" "Samples" "Days" "Down Mbit" "Up Mbit"
     awk -F'\t' '{ printf "%-32s %7s %4s %10s %10s\n", $1, $2, $3, $4, ($5 == "" ? "-" : $5) }' <<< "$report"
+    if awk -F'\t' '$5 == "" { found = 1 } END { exit !found }' <<< "$report"; then
+        say "Up \"-\": upload not measured; add --upload to measure it (10 MB per profile)"
+    fi
     proposals=$(throughput_proposals)
     if [[ -n $proposals ]]; then
         say ""
@@ -359,14 +380,21 @@ main() {
     say "Measuring through the tunnel (the network drops between profiles)..."
     if vpn_running; then
         CHANGED=1
-        run_child "$VPN_DIR/vpn-manager" stop > /dev/null 2>&1
+        run_child /dev/null "$VPN_DIR/vpn-manager" stop
     fi
     for path in "${profiles[@]}"; do
         measure_profile "$path" "$upload"
     done
+    # Back where we started before the report, so the network is settled
+    # when the table appears; Ctrl-C is handled normally again afterwards
+    local rc=0
+    restore_original || rc=1
+    trap 'on_exit 130' INT
+    trap 'on_exit 143' TERM
+    trap 'on_exit 129' HUP
     say ""
     show_report
-    return 0
+    return "$rc"
 }
 
 main "$@"

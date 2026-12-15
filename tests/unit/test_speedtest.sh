@@ -137,6 +137,9 @@ check "the history has one line per profile, in Mbit/s" "$(hist)" \
 check "curl is bound to the tunnel, https only, pinned to the resolved address, no proxy" "$(grep '^curl' "$CALLS" | head -1)" \
     bash -c 'l=$(grep "^curl" "$0" | head -1); [[ $l == *"--interface tun0"* && $l == *"--proto =https"* && $l == *"--resolve speed.cloudflare.com:443:203.0.113.50"* && $l == *"--noproxy"* && $l == *"--fail"* ]]' "$CALLS"
 check "no upload without --upload" "" bash -c '! grep -q -- "--data-binary" "$0"' "$CALLS"
+check "without --upload, the report says how to measure the upload" "$out" grep -q "add --upload" <<< "$out"
+check "no stray shell errors in the output (a broken pipe while finding profiles)" "$out" \
+    bash -c '! grep -qiE "broken pipe|write error" <<< "$0"' "$out"
 check "back to the start: disconnected" "" test ! -e "$STATE/connected"
 check "the lock is released" "" bash -c 'exec 7>> "$0" && flock -n 7' "$WORK/run/vpn/vpn_speedtest.lock"
 sha_after=$(cd "$LOC" && find . -type f -exec sha256sum {} + | sort)
@@ -152,6 +155,8 @@ check "after the run it reconnects to the original profile" "$(cat "$CALLS")" \
     bash -c '[[ $(grep "^connect" "$0" | tail -1) == "connect custom $1/dk-1.ovpn" && $(cat "$2") == "$1/dk-1.ovpn" ]]' "$CALLS" "$LOC" "$STATE/connected"
 check "last_profile and its hash are restored byte for byte" "" \
     bash -c '[[ $(cat "$0/last_profile") == "$1/dk-1.ovpn" && $(cat "$0/last_profile.sha256") == ORIGINAL-HASH ]]' "$VSTATE" "$LOC"
+check "the restore comes before the report, and says it is back" "$out" \
+    bash -c 'r=$(grep -n "^Reconnecting to dk-1" <<< "$0" | cut -d: -f1); b=$(grep -n "^Back on dk-1" <<< "$0" | cut -d: -f1); p=$(grep -n "^Profile" <<< "$0" | cut -d: -f1); [[ -n $r && -n $b && -n $p && $r -lt $b && $b -lt $p ]]' "$out"
 
 echo -e "${T_BLUE}Upload, failures and the route check${T_NC}"
 setup
@@ -251,6 +256,31 @@ check "TERM during a transfer is handled at once (not after the transfer)" "${te
 check "TERM: reconnected to the original profile, last_profile restored" "$(cat "$CALLS")" \
     bash -c '[[ $(grep "^connect" "$0" | tail -1) == "connect custom $1/dk-1.ovpn" && $(cat "$2/last_profile.sha256") == ORIGINAL-HASH ]]' "$CALLS" "$LOC" "$VSTATE"
 check "TERM: the lock is released" "" bash -c 'exec 7>> "$0" && flock -n 7' "$WORK/run/vpn/vpn_speedtest.lock"
+check "TERM during a transfer: the restore is shown (not swallowed by the transfer's redirect)" "$out" \
+    grep -q "^Reconnecting to dk-1" <<< "$out"
+check "TERM during a transfer: no temporary measurement file is left" "$(ls "$WORK/run/vpn")" \
+    bash -c '! compgen -G "$0/measure.*" > /dev/null' "$WORK/run/vpn"
+
+setup
+echo "$LOC/dk-1.ovpn" > "$STATE/connected"
+printf '%s\n' "$LOC/dk-1.ovpn" > "$VSTATE/last_profile"
+touch "$STATE/connect_blocks"
+(speedtest se-1 > "$WORK/term.out") &
+runner=$!
+for _ in $(seq 50); do
+    grep -q "^connect custom $LOC/se-1.ovpn" "$CALLS" 2> /dev/null && break
+    sleep 0.1
+done
+sleep 0.2
+rm -f "$STATE/connect_blocks"
+pkill -TERM -f "$BIN/vpn-speedtest" 2> /dev/null
+for _ in $(seq 100); do
+    kill -0 "$runner" 2> /dev/null || break
+    sleep 0.1
+done
+out=$(cat "$WORK/term.out")
+check "TERM during a connect: the restore is shown and done" "$out" \
+    bash -c '[[ $0 == *"Reconnecting to dk-1"* && $(grep "^connect" "$1" | tail -1) == "connect custom $2/dk-1.ovpn" ]]' "$out" "$CALLS" "$LOC"
 
 echo -e "${T_BLUE}--report (history only, nothing connects)${T_NC}"
 setup

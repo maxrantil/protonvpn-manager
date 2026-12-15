@@ -135,6 +135,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `vpn speedtest` (#325): Ctrl-C during a measurement or a connect now shows
+  the restore ("Reconnecting to ...", "Back on ..."), which went into a
+  temporary file before, and leaves no file behind. The restore happens before
+  the report, and the report says `--upload` measures the upload.
 - Auto-reconnect (`50-vpn-reconnect`, opt-in) no longer tears down a tunnel
   that `41-vpn-server-route` has just rescued after a resume (a grace of
   `AUTO_RECONNECT_GRACE` seconds, default 90, one per incident), and now
