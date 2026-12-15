@@ -579,6 +579,17 @@ the clock keeps running while the machine sleeps.
 
 ---
 
+## 12. Speedtest and quarantine (#297)
+
+- [ ] `vpn speedtest <two or three profiles>` while connected: each one is
+      connected and measured in turn; afterwards you are back on the original
+      server (`vpn status`), and `~/.local/state/vpn/last_profile` names it again.
+- [ ] Ctrl-C during a measurement: the same restore happens.
+- [ ] `vpn speedtest --report` lists the medians. On another day, run it again
+      for the same profiles; a clearly slow one is then proposed.
+- [ ] `vpn profiles quarantine <name>`, then `vpn connect <its country>` never
+      picks it; `vpn list` marks it; `vpn profiles restore <name>` brings it back.
+
 ## Running the test suite on this machine
 
 `cd tests && ./run_tests.sh` is safe while you work, also next to a running VPN:
