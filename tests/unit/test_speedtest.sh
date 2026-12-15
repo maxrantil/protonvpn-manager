@@ -40,9 +40,9 @@ fi
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-BIN="$WORK/bin"       # the script and its libraries, beside fake siblings
-FAKES="$WORK/fakes"   # fake system tools, first on PATH
-STATE="$WORK/fstate"  # fake state (what is connected, call log)
+BIN="$WORK/bin"      # the script and its libraries, beside fake siblings
+FAKES="$WORK/fakes"  # fake system tools, first on PATH
+STATE="$WORK/fstate" # fake state (what is connected, call log)
 LOC="$WORK/home/.config/vpn/locations"
 VSTATE="$WORK/home/.local/state/vpn"
 CALLS="$STATE/calls"
@@ -168,6 +168,36 @@ out=$(speedtest se-1)
 check "the target does not route through the tunnel: nothing measured, no curl" "$out" \
     bash -c '[[ -z $(cat "$0" 2> /dev/null) ]] && ! grep -q "^curl" "$1"' "$VSTATE/throughput.tsv" "$CALLS"
 
+setup
+out=$(speedtest se-1)
+check "the RTT (curl's connect time) is recorded" "$(hist)" bash -c '[[ $(cut -f5 <<< "$0") == 42 ]]' "$(hist)"
+setup
+echo "$LOC/dk-1.ovpn" > "$STATE/connected"
+printf '%s\n' "$LOC/dk-1.ovpn" > "$VSTATE/last_profile"
+echo "$LOC/dk-1.ovpn" > "$STATE/connect_fails"
+out=$(speedtest se-1)
+check "a failed reconnect to the original profile is reported and never recorded as a measurement" "$out; $(hist)" \
+    bash -c '[[ $0 == *"Could not reconnect"* ]] && ! grep -q "dk-1" <<< "$1"' "$out" "$(hist)"
+setup
+echo "$LOC/gone.ovpn" > "$STATE/connected"
+printf '%s\n' "$WORK/elsewhere/gone.ovpn" > "$VSTATE/last_profile"
+out=$(speedtest se-1)
+check "connected but the original profile is unknown: it says so" "$out" grep -q "original profile" <<< "$out"
+setup
+ln -s "$WORK/outside.ovpn" "$LOC/zz-link.ovpn"
+printf 'client\nremote 203.0.113.9 1194\n' > "$WORK/outside.ovpn"
+out=$(speedtest --all --yes)
+check "--all only takes profiles inside the locations directory" "$(grep '^connect' "$CALLS")" \
+    bash -c '! grep -q "zz-link" "$0"' "$CALLS"
+setup
+out=$(
+    env -i PATH="$FAKES:/usr/bin:/bin" HOME="$WORK/home" XDG_STATE_HOME="$WORK/home/.local/state" \
+        LOCATIONS_DIR="$LOC" STATE="$STATE" CALLS="$CALLS" "$BASH" "$BIN/vpn-speedtest" se-1 2>&1
+    echo "rc=$?"
+)
+check "no XDG_RUNTIME_DIR: refused (no predictable /tmp lock)" "$out" \
+    bash -c '[[ $0 == *rc=1* && $0 == *XDG_RUNTIME_DIR* ]] && ! grep -q "^connect" "$1"' "$out" "$CALLS"
+
 echo -e "${T_BLUE}Refusals${T_NC}"
 setup
 out=$(speedtest no-such-1)
@@ -182,7 +212,11 @@ check "--all without --yes and no answer: declined, nothing connects" "$out" \
     bash -c '[[ $0 == *rc=1* ]] && ! grep -q "^connect" "$1"' "$out" "$CALLS"
 setup
 mkdir -p "$WORK/run/vpn"
-(exec 7>> "$WORK/run/vpn/vpn_speedtest.lock"; flock 7; sleep 5) &
+(
+    exec 7>> "$WORK/run/vpn/vpn_speedtest.lock"
+    flock 7
+    sleep 5
+) &
 holder=$!
 sleep 0.3
 out=$(speedtest se-1)
@@ -199,12 +233,21 @@ echo "ORIGINAL-HASH" > "$VSTATE/last_profile.sha256"
 touch "$STATE/curl_hangs"
 (speedtest se-1 se-2 > "$WORK/term.out") &
 runner=$!
-for _ in $(seq 50); do grep -q '^curl' "$CALLS" 2> /dev/null && break; sleep 0.1; done
+for _ in $(seq 50); do
+    grep -q '^curl' "$CALLS" 2> /dev/null && break
+    sleep 0.1
+done
+term_start=$(date +%s%N)
 pkill -TERM -f "$BIN/vpn-speedtest" 2> /dev/null
-for _ in $(seq 100); do kill -0 "$runner" 2> /dev/null || break; sleep 0.1; done
+for _ in $(seq 100); do
+    kill -0 "$runner" 2> /dev/null || break
+    sleep 0.1
+done
+term_ms=$((($(date +%s%N) - term_start) / 1000000))
 rm -f "$STATE/curl_hangs"
 out=$(cat "$WORK/term.out")
 check "TERM: exit code 143" "$out" grep -q '^rc=143$' <<< "$out"
+check "TERM during a transfer is handled at once (not after the transfer)" "${term_ms} ms" test "$term_ms" -lt 4000
 check "TERM: reconnected to the original profile, last_profile restored" "$(cat "$CALLS")" \
     bash -c '[[ $(grep "^connect" "$0" | tail -1) == "connect custom $1/dk-1.ovpn" && $(cat "$2/last_profile.sha256") == ORIGINAL-HASH ]]' "$CALLS" "$LOC" "$VSTATE"
 check "TERM: the lock is released" "" bash -c 'exec 7>> "$0" && flock -n 7' "$WORK/run/vpn/vpn_speedtest.lock"

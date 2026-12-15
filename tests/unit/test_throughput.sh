@@ -90,6 +90,11 @@ ln -s "$WORK/target" "$HIST"
 out=$(t 'rc=0; throughput_append 1765800000 se-1 10 "" "" || rc=$?; echo rc=$rc')
 check "a symlinked history is never written through" "$out" bash -c '[[ $(cat "$0") == kept && $1 == *rc=1* ]]' "$WORK/target" "$out"
 
+reset
+t "throughput_append $NOW e-1 50.0 '' 12" > /dev/null
+check "an empty upload with an RTT keeps its fields (tabs don't collapse)" "$(cat "$HIST")" \
+    bash -c '[[ $(t throughput_lines) == $'"'"'1765800000\te-1\t50.0\t\t12'"'"' && $(t throughput_report | cut -f5) == "" ]]'
+
 echo -e "${T_BLUE}Report: medians of the last 3 samples within 30 days${T_NC}"
 reset
 add $((NOW - 2 * DAY)) se-1 100
@@ -125,17 +130,29 @@ add $NOW slow-1 20
 check "a profile below 30% of the median of all, on 2 days, is proposed" "$(t throughput_proposals)" \
     test "$(t throughput_proposals | cut -f1)" = slow-1
 reset
-for p in a b c; do add $((NOW - DAY)) $p 100; add $NOW $p 100; done
+for p in a b c; do
+    add $((NOW - DAY)) $p 100
+    add $NOW $p 100
+done
 add $((NOW - DAY)) edge-1 30
 add $NOW edge-1 30
 check "exactly 30% is not below 30%: not proposed" "" test -z "$(t throughput_proposals)"
 reset
-for p in a b c; do add $((NOW - DAY)) $p 100; add $NOW $p 100; done
+for p in a b c; do
+    add $((NOW - DAY)) $p 100
+    add $NOW $p 100
+done
 add $NOW slow-1 5
 check "one sample (one day) is not enough to propose" "" test -z "$(t throughput_proposals)"
 reset
-for p in a b; do add $((NOW - DAY)) $p 100; add $NOW $p 100; done
-for p in s1 s2 s3; do add $((NOW - DAY)) $p 10; add $NOW $p 10; done
+for p in a b; do
+    add $((NOW - DAY)) $p 100
+    add $NOW $p 100
+done
+for p in s1 s2 s3; do
+    add $((NOW - DAY)) $p 10
+    add $NOW $p 10
+done
 # Relative to the median, a slow line slows every profile alike: nothing
 # falls below 30% of it, so nothing is proposed by itself
 check "a uniformly slow line: the relative rule proposes nothing" "" test -z "$(t throughput_proposals)"
@@ -144,12 +161,18 @@ check "more than half below a floor (a slow line, not slow servers): nothing pro
     "$(t 'MIN_DOWNLOAD_MBPS=50; throughput_proposals' 2>&1)" \
     bash -c '[[ -z $(t "MIN_DOWNLOAD_MBPS=50; throughput_proposals 2> /dev/null") && $(t "MIN_DOWNLOAD_MBPS=50; throughput_proposals 2>&1 >/dev/null") == *"line itself"* ]]'
 reset
-for p in a b c; do add $((NOW - DAY)) $p 100 50; add $NOW $p 100 50; done
+for p in a b c; do
+    add $((NOW - DAY)) $p 100 50
+    add $NOW $p 100 50
+done
 add $((NOW - DAY)) up-1 100 5
 add $NOW up-1 100 5
 check "a slow upload (where measured) is proposed too" "" test "$(t throughput_proposals | cut -f1)" = up-1
 reset
-for p in a b c; do add $((NOW - DAY)) $p 100; add $NOW $p 100; done
+for p in a b c; do
+    add $((NOW - DAY)) $p 100
+    add $NOW $p 100
+done
 add $((NOW - DAY)) floor-1 40
 add $NOW floor-1 40
 check "the optional floor MIN_DOWNLOAD_MBPS adds to the rule" "" \

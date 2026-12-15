@@ -298,6 +298,8 @@ validate_profile() {
 # runtime dir for the whole run; while that lock is held, this hook does
 # nothing. The lock is tested as the user, and only when it is a regular
 # file (never through a symlink, never a FIFO that would block).
+# Limit, accepted: any process of the user that holds this lock pauses
+# auto-reconnect; it is the user's own session, so nothing is gained by it.
 speedtest_running() {
     local uid lock
     uid=$(id -u "$REAL_USER" 2> /dev/null) || return 1

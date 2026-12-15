@@ -8,7 +8,7 @@ VPN_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 CONFIG_DIR="${VPN_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/vpn}"
 LOCATIONS_DIR="${LOCATIONS_DIR:-$CONFIG_DIR/locations}"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/vpn"
-RUN_DIR="${XDG_RUNTIME_DIR:-/tmp}/vpn"
+RUN_DIR="${XDG_RUNTIME_DIR:-}/vpn"
 LOCK_FILE="$RUN_DIR/vpn_speedtest.lock"
 
 # shellcheck source=src/vpn-throughput
@@ -47,10 +47,27 @@ url_host() {
     printf '%s\n' "${rest%%/*}"
 }
 
+# Is <path> a regular file that really lies inside LOCATIONS_DIR (also
+# when it is a symlink)?
+inside_locations() {
+    local real base
+    real=$(realpath -e -- "$1" 2> /dev/null) || return 1
+    base=$(realpath -e -- "$LOCATIONS_DIR" 2> /dev/null) || return 1
+    [[ -f $real && $real == "$base"/* ]]
+}
+
+# The profiles in LOCATIONS_DIR, sorted, only those inside it
+location_profiles() {
+    local path
+    while IFS= read -r path; do
+        inside_locations "$path" && printf '%s\n' "$path"
+    done < <(find "$LOCATIONS_DIR" -maxdepth 3 -xtype f -name '*.ovpn' 2> /dev/null | sort)
+}
+
 # Resolve a profile argument (a name or a path) to a path in LOCATIONS_DIR
 resolve_profile() {
     local arg=$1 path
-    if [[ $arg == */* && -f $arg && $(realpath "$arg") == "$(realpath "$LOCATIONS_DIR")"/* ]]; then
+    if [[ $arg == */* ]] && inside_locations "$arg"; then
         printf '%s\n' "$arg"
         return 0
     fi
@@ -59,8 +76,27 @@ resolve_profile() {
             printf '%s\n' "$path"
             return 0
         fi
-    done < <(find "$LOCATIONS_DIR" -maxdepth 3 -xtype f -name '*.ovpn' 2> /dev/null | sort)
+    done < <(location_profiles)
     return 1
+}
+
+# The runtime dir the lock lives in: XDG_RUNTIME_DIR, a real directory of
+# this user (never a predictable /tmp path another user could plant)
+runtime_dir_ok() {
+    local dir=${XDG_RUNTIME_DIR:-}
+    [[ -n $dir && $dir == /* && -d $dir && ! -L $dir && -O $dir ]]
+}
+
+# One IPv4 address for <host>, or nothing
+resolve_ipv4() {
+    local ip
+    ip=$(getent ahostsv4 "$1" 2> /dev/null | awk 'NR == 1 { print $1 }')
+    [[ $ip =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] && printf '%s\n' "$ip"
+}
+
+# Does <ip> route through <tunnel>?
+routes_through() {
+    [[ " $(ip -4 route get "$1" 2> /dev/null | head -1) " == *" dev $2 "* ]]
 }
 
 # The first tunnel interface that is up
@@ -94,12 +130,12 @@ on_exit() {
         wait "$CHILD" 2> /dev/null
     fi
     if [[ $CHANGED == 1 ]]; then
-        vpn_running && "$VPN_DIR/vpn-manager" stop > /dev/null 2>&1
+        # Bounded: a hung disconnect or connect must not keep this trap forever
+        vpn_running && timeout 60 "$VPN_DIR/vpn-manager" stop > /dev/null 2>&1
         if [[ -n $ORIGINAL ]]; then
             say "Reconnecting to $(quarantine_name "$ORIGINAL")..."
-            if ! "$VPN_DIR/vpn-connector" custom "$ORIGINAL" > /dev/null 2>&1; then
+            if ! timeout 60 "$VPN_DIR/vpn-connector" custom "$ORIGINAL" > /dev/null 2>&1; then
                 err "Could not reconnect to $(quarantine_name "$ORIGINAL"): run vpn connect"
-                throughput_append "$(throughput_now)" "$(quarantine_name "$ORIGINAL")" 0 "" "" 2> /dev/null || true
                 rc=1
             fi
         fi
@@ -150,26 +186,28 @@ curl_measure() {
     fi
 }
 
-# One transfer, in Mbit/s with one decimal, or nothing when it failed or
-# moved less than MIN_BYTES. Sets RTT_MS from the connect time.
+# One transfer. Sets MBPS (Mbit/s, one decimal) and RTT_MS (the connect
+# time); fails when the transfer failed or moved less than MIN_BYTES. Runs
+# in this shell, never in $(...): the signal trap must see CHILD.
 # Args: tunnel ip url mode
 measure_mbps() {
-    local out size speed code connect
+    local out size="" speed="" code="" connect=""
+    MBPS=""
     out=$(mktemp "$RUN_DIR/measure.XXXXXX") || return 1
     run_child curl_measure "$@" > "$out" 2> /dev/null
     read -r size speed code connect < "$out"
     rm -f -- "$out"
-    [[ ${code:-} == 200 && ${size:-0} =~ ^[0-9]+$ && $size -ge $MIN_BYTES ]] || return 1
-    [[ ${speed:-} =~ ^[0-9]+(\.[0-9]+)?$ ]] || return 1
-    if [[ ${connect:-} =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    [[ $code == 200 && $size =~ ^[0-9]+$ && $size -ge $MIN_BYTES ]] || return 1
+    [[ $speed =~ ^[0-9]+(\.[0-9]+)?$ ]] || return 1
+    if [[ $connect =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
         RTT_MS=$(awk -v c="$connect" 'BEGIN { printf "%d", c * 1000 }')
     fi
-    awk -v s="$speed" 'BEGIN { printf "%.1f\n", s * 8 / 1000000 }'
+    MBPS=$(awk -v s="$speed" 'BEGIN { printf "%.1f", s * 8 / 1000000 }')
 }
 
 # Connect to one profile, measure through its tunnel, record, disconnect
 measure_profile() {
-    local path=$1 upload=$2 name tun host ip down up=""
+    local path=$1 upload=$2 name tun host ip up_host up_ip="" down up=""
     name=$(quarantine_name "$path")
     say "== $name"
     CHANGED=1
@@ -180,16 +218,27 @@ measure_profile() {
     fi
     tun=$(tunnel_interface)
     host=$(url_host "$DOWN_URL")
-    ip=$(getent ahostsv4 "$host" 2> /dev/null | awk 'NR == 1 { print $1 }')
-    if [[ -z $tun || ! $ip =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+    ip=$(resolve_ipv4 "$host")
+    if [[ -z $tun || -z $ip ]]; then
         say "   no tunnel or no address for $host; skipped"
-    elif [[ " $(ip -4 route get "$ip" 2> /dev/null | head -1) " != *" dev $tun "* ]]; then
+    elif ! routes_through "$ip" "$tun"; then
         say "   $host does not route through $tun; skipped (nothing measured outside the tunnel)"
     else
         RTT_MS=""
-        if down=$(measure_mbps "$tun" "$ip" "$DOWN_URL" down); then
+        if measure_mbps "$tun" "$ip" "$DOWN_URL" down; then
+            down=$MBPS
             if [[ $upload == 1 ]]; then
-                up=$(measure_mbps "$tun" "$ip" "$UP_URL" up) || up=""
+                up_host=$(url_host "$UP_URL")
+                if [[ $up_host == "$host" ]]; then
+                    up_ip=$ip
+                else
+                    up_ip=$(resolve_ipv4 "$up_host")
+                fi
+                if [[ -z $up_ip ]] || ! routes_through "$up_ip" "$tun"; then
+                    say "   $up_host has no address or does not route through $tun; upload skipped"
+                elif measure_mbps "$tun" "$up_ip" "$UP_URL" up; then
+                    up=$MBPS
+                fi
             fi
             throughput_append "$(throughput_now)" "$name" "$down" "$up" "${RTT_MS:-}" ||
                 err "   could not record the result"
@@ -231,8 +280,15 @@ main() {
             --upload) upload=1 ;;
             --yes | -y) yes=1 ;;
             --report) report=1 ;;
-            -h | --help) usage; return 0 ;;
-            -*) err "Unknown option: $arg"; usage >&2; return 1 ;;
+            -h | --help)
+                usage
+                return 0
+                ;;
+            -*)
+                err "Unknown option: $arg"
+                usage >&2
+                return 1
+                ;;
             *)
                 if ! path=$(resolve_profile "$arg"); then
                     err "No such profile: $arg (see: vpn list)"
@@ -247,7 +303,7 @@ main() {
         return 0
     fi
     if [[ $all == 1 ]]; then
-        mapfile -t profiles < <(find "$LOCATIONS_DIR" -maxdepth 3 -xtype f -name '*.ovpn' 2> /dev/null | sort)
+        mapfile -t profiles < <(location_profiles)
     fi
     if [[ ${#profiles[@]} -eq 0 ]]; then
         usage >&2
@@ -271,6 +327,11 @@ main() {
         fi
     fi
 
+    if ! runtime_dir_ok; then
+        err "XDG_RUNTIME_DIR must be set to your own runtime directory (e.g. /run/user/$(id -u)); not started"
+        return 1
+    fi
+
     # One run at a time; while this lock is held, 50-vpn-reconnect pauses
     (umask 077 && mkdir -p -- "$RUN_DIR") 2> /dev/null
     if ! { exec 7>> "$LOCK_FILE"; } 2> /dev/null || ! flock -n 7; then
@@ -283,12 +344,16 @@ main() {
         ORIGINAL=$(head -n 1 -- "$STATE_DIR/last_profile")
         [[ -f $ORIGINAL ]] || ORIGINAL=""
     fi
+    if vpn_running && [[ -z $ORIGINAL ]]; then
+        err "Connected, but the original profile is unknown: you stay disconnected afterwards (reconnect with: vpn connect)"
+    fi
     SAVED_DIR=$(mktemp -d "$RUN_DIR/speedtest.XXXXXX") || return 1
     for arg in last_profile last_profile.sha256; do
         [[ -f $STATE_DIR/$arg ]] && command cp -f -- "$STATE_DIR/$arg" "$SAVED_DIR/$arg"
     done
     trap 'on_exit 130' INT
     trap 'on_exit 143' TERM
+    trap 'on_exit 129' HUP
     trap 'on_exit $?' EXIT
 
     say "Measuring through the tunnel (the network drops between profiles)..."

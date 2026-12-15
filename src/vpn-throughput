@@ -28,11 +28,24 @@ throughput_valid_name() {
     [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$ && $1 != *..* ]]
 }
 
+# Split a tab-separated line into the array TP_F, keeping empty fields
+# (tab is IFS whitespace, so `read` would collapse two tabs into one)
+throughput_split() {
+    local rest=$1
+    TP_F=()
+    while [[ $rest == *$'\t'* ]]; do
+        TP_F+=("${rest%%$'\t'*}")
+        rest=${rest#*$'\t'}
+    done
+    TP_F+=("$rest")
+}
+
 # True if the line $1 is a valid history line
 throughput_valid_line() {
-    local epoch name down up rtt rest
-    IFS=$'\t' read -r epoch name down up rtt rest <<< "$1"
-    [[ -z $rest ]] || return 1
+    local epoch name down up rtt
+    throughput_split "$1"
+    [[ ${#TP_F[@]} -eq 5 ]] || return 1
+    epoch=${TP_F[0]} name=${TP_F[1]} down=${TP_F[2]} up=${TP_F[3]} rtt=${TP_F[4]}
     [[ $epoch =~ ^[1-9][0-9]{0,11}$ ]] || return 1
     throughput_valid_name "$name" || return 1
     throughput_valid_speed "$down" || return 1
@@ -71,7 +84,10 @@ throughput_append() {
         exec 9>> "$THROUGHPUT_FILE.lock" || exit 1
         flock -x 9 || exit 1
         tmp=$(mktemp -- "$THROUGHPUT_FILE.XXXXXX") || exit 1
-        if ! { throughput_lines | tail -n $((THROUGHPUT_MAX_LINES - 1)); printf '%s\n' "$line"; } > "$tmp" ||
+        if ! {
+            throughput_lines | tail -n $((THROUGHPUT_MAX_LINES - 1))
+            printf '%s\n' "$line"
+        } > "$tmp" ||
             ! mv -f -- "$tmp" "$THROUGHPUT_FILE"; then
             rm -f -- "$tmp"
             exit 1
@@ -97,7 +113,9 @@ throughput_report() {
     local -A rows=()
     now=$(throughput_now)
     since=$((now - THROUGHPUT_WINDOW_DAYS * 86400))
-    while IFS=$'\t' read -r epoch name down up rtt; do
+    while IFS= read -r line; do
+        throughput_split "$line"
+        epoch=${TP_F[0]} name=${TP_F[1]} down=${TP_F[2]} up=${TP_F[3]}
         ((epoch > since && epoch <= now)) || continue
         rows[$name]+="$epoch"$'\t'"$down"$'\t'"$up"$'\n'
     done < <(throughput_lines)

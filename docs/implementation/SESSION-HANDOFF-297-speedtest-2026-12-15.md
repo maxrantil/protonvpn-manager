@@ -2,7 +2,7 @@
 
 **Date**: 2026-12-15 (previous: SESSION-HANDOFF-297-quarantine-2026-12-14.md)
 **Issue**: #297 (phase 1B, which completes phase 1)
-**PR**: opened this session
+**PR**: #322 (feat(speedtest): vpn speedtest, phase 1B of #297)
 **Branch**: `feat/issue-297-speedtest`
 
 ## ✅ Completed Work
@@ -21,9 +21,19 @@
 - **`50-vpn-reconnect`**: `speedtest_running` checks the lock as the user, regular files only, before the kill switch refresh.
 - **`vpn speedtest`** in the CLI; the install and uninstall lists; README, MACHINE-VALIDATION §12, CHANGELOG.
 - **Tests**:
-  - `test_throughput.sh` 18;
-  - `test_speedtest.sh` 22, stable across 5 runs: the run, the restore when starting connected, upload, connect failures, the route check, the refusals, the lock, TERM mid-measure, `--report`, and the profile files checksummed;
+  - `test_throughput.sh` 19;
+  - `test_speedtest.sh` 28, stable across 5 runs: the run, the restore when starting connected, upload, connect failures, the route check, the refusals, the lock, TERM mid-measure, `--report`, and the profile files checksummed;
   - `test_auto_reconnect.sh` 108: the pause, FIFO and symlink locks, and the ordering.
+- **Review follow-up** (code-quality and security review of #322):
+  - `measure_mbps` no longer runs in `$(...)`: it sets `MBPS` and `RTT_MS`, so the RTT is recorded and the trap sees the curl child (TERM mid-transfer is handled at once);
+  - a failed reconnect to the original profile is reported, never recorded as a 0 Mbit/s measurement;
+  - the restore bounds `vpn-manager stop` and the reconnect with `timeout 60`; HUP is trapped too (exit 129);
+  - connected but with an unknown original profile: it says so (you stay disconnected afterwards);
+  - the upload host is resolved and route-checked on its own;
+  - `XDG_RUNTIME_DIR` is required (set, a directory of this user, no symlink): no predictable `/tmp` lock;
+  - `--all` and profile paths only take files whose real path is inside the locations directory;
+  - `vpn-throughput` splits lines on tabs keeping empty fields (bash `read` collapsed an empty upload and shifted the RTT);
+  - documented: any process of the user holding the lock pauses auto-reconnect (accepted; it is the user's own session).
 - **Found while testing**: a background child inherited the lock's descriptor and kept the run "busy" after TERM. Fixed: children get `7>&-`, and the trap kills the child's children.
 
 ## 🎯 Current Project State
@@ -37,7 +47,8 @@
 
 ### Agent Validation Status
 
-- PDR: architecture with security 3.5, tests 3; all blockers fixed (D1-D11). A code-quality review at the PR.
+- PDR: architecture with security 3.5, tests 3; all blockers fixed (D1-D11).
+- PR review (code quality, security): all findings fixed in the review follow-up commit, with a test each.
 
 ## 🚀 Next Session Priorities
 
