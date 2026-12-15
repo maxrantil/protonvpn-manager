@@ -140,6 +140,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `vpn kill-switch on` refuses, and changes nothing, when it can't
+  determine a VPN server to allow (#334). Before, it enabled anyway with a
+  warning, and every reconnect was then blocked. `--force` still enables
+  without one.
 - The kill switch allows every server address the profile lists (each on
   its own protocol and ports, at most 16), not only the current server
   (#332). Proton profiles pick a random remote (`remote-random`): OpenVPN's

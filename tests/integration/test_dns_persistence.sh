@@ -126,7 +126,7 @@ cat > "$FAKES/sudo" << 'EOF'
 [[ $1 == -n ]] && shift
 case "$1" in
     true | iptables | ip6tables | iptables-restore | ip6tables-restore | resolvconf | ip | tailscale) exec "$@" ;;
-    install | rm)
+    install | rm | cat | mktemp | tee | mv)
         # Only paths inside the test directory, never through ..
         for a in "${@:2}"; do
             [[ ($a != */* || $a == "$WORK_DIR"/*) && $a != *..* ]] || { echo "sudo:$*" >> "$CALLS"; exit 1; }
@@ -136,6 +136,16 @@ case "$1" in
 esac
 echo "sudo:$*" >> "$CALLS"
 exit 1
+EOF
+# stat: an unprivileged test cannot create root-owned files, so the session
+# directory's files are reported as owned by uid 0 (the first field)
+cat > "$FAKES/stat" << 'EOF'
+#!/bin/bash
+out=$(command -p stat "$@") || exit
+for a in "$@"; do
+    [[ $a == "$WORK_DIR/session" || $a == "$WORK_DIR/session"/* ]] && out=$(sed -E 's/^[0-9]+/0/' <<< "$out")
+done
+printf '%s\n' "$out"
 EOF
 # tailscale: tailscaled runs only while $WORK_DIR/ts_corpdns exists (it holds
 # CorpDNS, true|false). "set" calls go to the fake firewall's call log, so
@@ -445,6 +455,13 @@ connect() {
     start_fake_openvpn
     touch "$LINKS/tun0"
     rc_add tun0.protonvpn "$VPN_NS" -x
+    # The root-owned session a real connect leaves, naming the server the
+    # kill switch then allows (without one, enable refuses: #334)
+    chmod 700 "$WORK_DIR/session"
+    printf 'client\nproto udp\nremote 198.51.100.7 1194\n' > "$WORK_DIR/session/profile.ovpn"
+    echo "2026-12-15 10:00:00 UDPv4 link remote: [AF_INET]198.51.100.7:1194" > "$WORK_DIR/session/openvpn.log"
+    chmod 600 "$WORK_DIR/session/profile.ovpn"
+    chmod 640 "$WORK_DIR/session/openvpn.log"
     [[ ${2:-} == tailscale ]] && echo true > "$WORK_DIR/ts_corpdns"
     RUN_ENV=(VPN_KILL_SWITCH="${1:-1}")
     run_src "$DRIVER" "$SRC_DIR"

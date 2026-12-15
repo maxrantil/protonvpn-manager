@@ -426,8 +426,19 @@ enable_kill_switch() {
         return 1
     fi
 
-    # Verify we have a VPN server IP
+    # No server to allow: such a kill switch blocks every reconnect. A user's
+    # enable refuses and changes nothing (#334); refresh (already on, must
+    # keep blocking) and --force go on without one.
     if [[ -z "$vpn_server_ip" ]]; then
+        if [[ ${REQUIRE_SERVER:-} == 1 ]]; then
+            echo -e "${RED}Error: could not determine which VPN server to allow. Not enabled.${NC}"
+            echo "A kill switch without its server would block every reconnect."
+            echo "The session files in $SESSION_DIR may be unreadable, or the server"
+            echo "is not in the profile. Reconnect (vpn reconnect) and try again, or name"
+            echo "the server: vpn kill-switch on <server-ip>; to block everything anyway:"
+            echo "  vpn kill-switch enable --force"
+            return 1
+        fi
         echo -e "${YELLOW}Warning: Could not determine VPN server IP${NC}"
         echo "Kill switch may not allow VPN reconnection if the tunnel drops."
         echo ""
@@ -1002,6 +1013,9 @@ case "${1:-}" in
             VPN_INTERFACE="${VPN_INTERFACE:-tun0}"
             # Create a dummy check function that always succeeds
             check_vpn_interface() { return 0; }
+        else
+            # Refuse rather than block every reconnect (#334)
+            REQUIRE_SERVER=1
         fi
         enable_kill_switch "$SERVER_IP"
         ;;
