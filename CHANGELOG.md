@@ -101,6 +101,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A connect keeps the previous session's OpenVPN log (its last 1 MB) as
+  `/run/protonvpn-manager-session/openvpn.log.1` (#323), so a session that
+  died can still be diagnosed after `vpn reconnect`.
 - `vpn speedtest <profile>... | --all [--upload]` and `vpn speedtest --report`
   (#297, phase 1B):
   - It measures each profile's throughput through the tunnel (curl pinned to

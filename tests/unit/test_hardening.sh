@@ -261,6 +261,7 @@ sudo() {
 			shift
 		done
 		if [[ $dir -eq 1 ]]; then mkdir -p "${args[0]}"; return; fi
+		rm -f -- "${args[1]}" # like install: replace the file, never write through a link
 		cat "${args[0]}" > "${args[1]}" && chmod "$mode" "${args[1]}"
 	elif [[ $1 == "$OPENVPN_BINARY" ]]; then
 		shift
@@ -320,6 +321,35 @@ test_openvpn_invocation() {
 		test_pass "swapped-in malicious profile is rejected before openvpn starts"
 	fi
 	printf 'client\ndev tun\nremote 10.0.0.1 1194\n' > "$loc/se-1.ovpn"
+
+	# A connect starts a fresh openvpn.log; the previous session's log is
+	# kept as openvpn.log.1 (the last 1 MB), so a dropped session can still
+	# be diagnosed after the reconnect
+	printf 'previous session line\n' > "$VPN_SESSION_DIR/openvpn.log"
+	run_daemon_start "$loc/se-1.ovpn"
+	if [[ $(cat "$VPN_SESSION_DIR/openvpn.log.1" 2> /dev/null) == "previous session line" &&
+		! -s "$VPN_SESSION_DIR/openvpn.log" ]]; then
+		test_pass "the previous session's log is kept as openvpn.log.1"
+	else
+		test_fail "the previous session's log is kept as openvpn.log.1"
+	fi
+	head -c 3000000 /dev/zero | tr '\0' 'x' > "$VPN_SESSION_DIR/openvpn.log"
+	run_daemon_start "$loc/se-1.ovpn"
+	if [[ $(stat -c %s "$VPN_SESSION_DIR/openvpn.log.1" 2> /dev/null) -eq 1048576 ]]; then
+		test_pass "openvpn.log.1 keeps at most the last 1 MB"
+	else
+		test_fail "openvpn.log.1 keeps at most the last 1 MB" "$(stat -c %s "$VPN_SESSION_DIR/openvpn.log.1" 2>&1)"
+	fi
+	rm -f "$VPN_SESSION_DIR/openvpn.log.1"
+	ln -s "$HOME/.config/vpn/vpn-credentials.txt" "$VPN_SESSION_DIR/openvpn.log.lnk"
+	rm -f "$VPN_SESSION_DIR/openvpn.log"
+	mv "$VPN_SESSION_DIR/openvpn.log.lnk" "$VPN_SESSION_DIR/openvpn.log"
+	run_daemon_start "$loc/se-1.ovpn"
+	if [[ ! -e $VPN_SESSION_DIR/openvpn.log.1 ]]; then
+		test_pass "a symlinked openvpn.log is never copied (nothing read through a link)"
+	else
+		test_fail "a symlinked openvpn.log is never copied (nothing read through a link)"
+	fi
 }
 
 # ---------------------------------------------------------------------------

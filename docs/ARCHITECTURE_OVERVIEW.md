@@ -266,7 +266,8 @@ $XDG_RUNTIME_DIR/vpn/             # default /run/user/$UID/vpn/
 
 /run/protonvpn-manager-session/   # root-owned; VPN_SESSION_DIR overrides
 ├── profile.ovpn, credentials     # Copies OpenVPN reads while connected
-└── openvpn.log                   # OpenVPN log, readable by your group
+├── openvpn.log                   # OpenVPN log, readable by your group
+└── openvpn.log.1                 # The previous session's log (last 1 MB)
 
 /var/run/openvpn.pid              # OpenVPN process ID; VPN_PID_FILE overrides
 ```

@@ -1134,8 +1134,12 @@ start_openvpn_daemon() {
 
     if ! prepare_session_dir ||
         ! printf '%s\n' "$profile_text" | write_session_file profile.ovpn 600 ||
-        ! printf '%s\n' "$credentials_text" | write_session_file credentials 600 ||
-        ! write_session_file openvpn.log 640 < /dev/null; then
+        ! printf '%s\n' "$credentials_text" | write_session_file credentials 600; then
+        echo "ERROR: Cannot prepare root-owned session files in $SESSION_DIR" >&2
+        return 1
+    fi
+    keep_previous_openvpn_log
+    if ! write_session_file openvpn.log 640 < /dev/null; then
         echo "ERROR: Cannot prepare root-owned session files in $SESSION_DIR" >&2
         return 1
     fi
@@ -1186,6 +1190,15 @@ prepare_session_dir() {
 # Args: $1 = file name, $2 = mode
 write_session_file() {
     sudo install -m "$2" -o root -g "$(id -gn)" /dev/stdin "$SESSION_DIR/$1"
+}
+
+# A connect starts a fresh openvpn.log. Keep the previous session's log (its
+# last 1 MB) as openvpn.log.1, so a session that died can still be diagnosed
+# after the reconnect. Never read through a symlink; best effort.
+keep_previous_openvpn_log() {
+    local log="$SESSION_DIR/openvpn.log"
+    [[ -f $log && ! -L $log && -s $log ]] || return 0
+    tail -c 1048576 -- "$log" 2> /dev/null | write_session_file openvpn.log.1 640 2> /dev/null || true
 }
 
 # Remove the session copies of the profile and credentials
