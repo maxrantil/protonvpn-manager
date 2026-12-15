@@ -359,6 +359,7 @@ test_session_files_user_group() {
 	local groups
 	groups=$(
 		source_connector
+		# shellcheck disable=SC2034  # read by the sourced connector
 		REAL_GROUP="vpnusergrp"
 		sudo() {
 			local prev=""
