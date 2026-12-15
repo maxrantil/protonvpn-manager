@@ -12,7 +12,12 @@ Changes covered: #231 hardening, #233 fastest server, #234 DNS and session
 files, #235 clean-up, #236 faster connect, #237 tests/CI, #241 kill switch
 clean-up, #243 IPv6/DNS leaks, #245 country selection, #247 and #255 test-suite
 safety, #295 DNS guard and NetworkManager DNS (§10), #294 VPN recovery after
-a resume (§11).
+a resume (§11), #308 auto-reconnect (§9), #297 speedtest (§12).
+
+**Live results, 2026-12-15** (Artix, OpenVPN 2.7 with DCO, an iPhone hotspot
+over wifi and USB): §9, §11 and §12 pass. §9 found #328 (auto-reconnect turned
+the kill switch off), #330 (session files became `root:root`) and #332 (the
+kill switch allowed only one of the profile's servers); all three are fixed.
 
 ---
 
@@ -215,7 +220,19 @@ best-vpn-profile clear
 
 `install.sh` doesn't install these two (it does install `40-vpn-dns-repair`,
 see §10, and `41-vpn-server-route`, see §11). Only do this if you want
-auto-reconnect. After a resume, `41` restores the server route first, and
+auto-reconnect. The sleep hook (`50-vpn-sleep`) is optional: it disconnects
+before every suspend. `41` and `50-vpn-reconnect` already recover a resume.
+`install.sh` never updates a hook you installed by hand: install it again
+after an update. Run `vpn kill-switch on` again after an update too, so the
+rules allow all of the profile's servers (#332).
+
+> **2026-12-15:** passed with `50-vpn-reconnect` and the kill switch, without
+> `50-vpn-sleep`.
+>
+> - **Resume:** `Recovering after a server route restore` was logged, with no
+>   second connect. The route moved from wifi to USB tethering.
+> - **Dropped tunnel, twice:** reconnected in 5-6 s, and nothing loaded until
+>   the tunnel was up. The kill switch stayed on. After a resume, `41` restores the server route first, and
 `50` then leaves the recovering tunnel alone for `AUTO_RECONNECT_GRACE`
 seconds (default 90; #308).
 
@@ -574,6 +591,10 @@ back. This needs a real suspend, and the kill switch and auto-reconnect stay
 - [ ] If it doesn't come back within 90 s, collect the log and
       `tail -30 /run/protonvpn-manager-session/openvpn.log`, then `vpn reconnect`.
 
+> **2026-12-15:** passed on a phone hotspot. The resume left the route on
+> `tun0`, `41` moved it back within 3 s, OpenVPN's own `ping-restart`
+> reconnected, and pages loaded 16 s after the resume. No command was typed.
+
 If you watch it with a script, count loop ticks rather than wall-clock time:
 the clock keeps running while the machine sleeps.
 
@@ -589,6 +610,11 @@ the clock keeps running while the machine sleeps.
       for the same profiles; a clearly slow one is then proposed.
 - [ ] `vpn profiles quarantine <name>`, then `vpn connect <its country>` never
       picks it; `vpn list` marks it; `vpn profiles restore <name>` brings it back.
+
+> **2026-12-15:** the run, the restore, the history (with RTT) and Ctrl-C
+> passed. Ctrl-C restored silently at first; #325 fixed that, moved the
+> restore before the report, and explained an empty Up column. Not yet run:
+> the proposal on a second day, and quarantine.
 
 ## Running the test suite on this machine
 
