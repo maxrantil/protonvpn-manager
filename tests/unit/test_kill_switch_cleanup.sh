@@ -202,6 +202,29 @@ test_disconnect_keep_kill_switch() {
     report $? "VPN_KEEP_KILL_SWITCH=1 disconnect still removes the VPN DNS entry" "$(cat "$CALLS")"
 }
 
+# The reconnect hook cleans up a dead tunnel before reconnecting, and must
+# keep the protection while it does
+test_cleanup_keep_kill_switch() {
+    reset_state
+    WORK_DIR="$WORK_DIR" VPN_KEEP_KILL_SWITCH=1 bash -c "$(stubbed_source vpn-manager)
+        hierarchical_process_cleanup() { return 0; }
+        cleanup_files() { :; }
+        cleanup_routes_light() { :; }
+        notify_event() { :; }
+        full_cleanup" > /dev/null 2>&1
+    [[ -f $KS_ON ]] && ! grep -q "kill-switch:disable" "$CALLS"
+    report $? "VPN_KEEP_KILL_SWITCH=1 cleanup keeps the kill switch" "$(cat "$CALLS")"
+    reset_state
+    WORK_DIR="$WORK_DIR" bash -c "$(stubbed_source vpn-manager)
+        hierarchical_process_cleanup() { return 0; }
+        cleanup_files() { :; }
+        cleanup_routes_light() { :; }
+        notify_event() { :; }
+        full_cleanup" > /dev/null 2>&1
+    [[ ! -f $KS_ON ]]
+    report $? "a typed cleanup with no VPN removes the kill switch" "$(cat "$CALLS")"
+}
+
 # Ctrl+C / SIGTERM during disconnect must not abort the cleanup halfway
 # Args: $1 = signal name
 test_disconnect_survives_signal() {
@@ -460,6 +483,10 @@ test_hooks_keep_kill_switch() {
     grep -E '/vpn disconnect' "$sleep_hook" | grep -qv 'VPN_KEEP_KILL_SWITCH=1' && bad+=" sleep:disconnect"
     grep -E 'vpn-connector custom' "$sleep_hook" | grep -qv 'VPN_KEEP_KILL_SWITCH=1' && bad+=" sleep:custom"
     grep -E 'VPN_CONNECTOR" custom' "$nm_hook" | grep -qv 'VPN_KEEP_KILL_SWITCH=1' && bad+=" nm:custom"
+    # The cleanup before the reconnect too: without it, it disabled the kill
+    # switch and the reconnect ran unprotected (found live, 2026-12-15)
+    grep -E '"\$VPN_MANAGER" cleanup' "$nm_hook" | grep -qv 'VPN_KEEP_KILL_SWITCH=1' && bad+=" nm:cleanup"
+    grep -qE '"\$VPN_MANAGER" cleanup' "$nm_hook" || bad+=" nm:cleanup-not-found"
     [[ -z $bad ]]
     report $? "hooks pass VPN_KEEP_KILL_SWITCH=1 when they disconnect/reconnect" "missing in:$bad"
 }
@@ -471,6 +498,7 @@ echo -e "${T_BLUE}========================================${T_NC}"
 test_disconnect_with_dead_tunnel
 test_disconnect_with_auto_reconnect
 test_disconnect_keep_kill_switch
+test_cleanup_keep_kill_switch
 test_disconnect_survives_signal TERM
 test_disconnect_survives_signal INT
 test_disconnect_does_not_claim_skipping_dns

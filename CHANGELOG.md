@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Auto-reconnect (`50-vpn-reconnect`) no longer turns the kill switch off
+  (#328). Its cleanup before the reconnect ran without
+  `VPN_KEEP_KILL_SWITCH=1`, so the reconnect, and everything after it, ran
+  unprotected until you enabled the kill switch again. Reinstall the hook
+  by hand (MACHINE-VALIDATION §9).
 - The temp file registry is always mode 600 (#196): an existing registry
   that `chmod` can't fix is recreated private, and otherwise refused.
 - The `50-vpn-reconnect` dispatcher hook (root) no longer falls back to a
