@@ -951,6 +951,57 @@ test_reconnect_grace_config() {
     done
 }
 
+# #297: while a vpn speedtest holds its lock, auto-reconnect pauses
+test_speedtest_pause() {
+    local W out holder
+    W=$(mktemp -d)
+    mkdir -p "$W/run/1000/vpn"
+    pause_says() {
+        env -i PATH=/usr/bin:/bin W="$W" HOOK="$DISPATCHER_HOOK" "$BASH" -c '
+            # shellcheck disable=SC1090
+            source <(sed -n "/^speedtest_running() {\$/,/^}\$/p" "$HOOK")
+            USER_RUNTIME_BASE=$W/run
+            REAL_USER=tester
+            id() { echo 1000; }
+            as_user() { "$@"; }
+            if speedtest_running; then echo paused; else echo active; fi
+        ' 2>&1
+    }
+    out=$(pause_says)
+    assert_flow "#297 pause: no speedtest lock -> active" "$([[ $out == active ]] && echo yes)" "$out"
+    touch "$W/run/1000/vpn/vpn_speedtest.lock"
+    out=$(pause_says)
+    assert_flow "#297 pause: a lock nobody holds (a finished run) -> active" "$([[ $out == active ]] && echo yes)" "$out"
+    (exec 7>> "$W/run/1000/vpn/vpn_speedtest.lock"; flock 7; sleep 3) &
+    holder=$!
+    sleep 0.3
+    out=$(pause_says)
+    kill "$holder" 2> /dev/null
+    wait "$holder" 2> /dev/null
+    assert_flow "#297 pause: a speedtest holds its lock -> paused" "$([[ $out == paused ]] && echo yes)" "$out"
+    rm -f "$W/run/1000/vpn/vpn_speedtest.lock"
+    mkfifo "$W/run/1000/vpn/vpn_speedtest.lock"
+    out=$(timeout 5 bash -c "$(declare -f pause_says); W='$W' DISPATCHER_HOOK='$DISPATCHER_HOOK' pause_says")
+    assert_flow "#297 pause: a FIFO planted as the lock is not opened -> active" "$([[ $out == active ]] && echo yes)" "$out"
+    rm -f "$W/run/1000/vpn/vpn_speedtest.lock"
+    ln -s /etc/passwd "$W/run/1000/vpn/vpn_speedtest.lock"
+    out=$(pause_says)
+    assert_flow "#297 pause: a symlinked lock is not followed -> active" "$([[ $out == active ]] && echo yes)" "$out"
+    start_test "#297 pause: checked before the kill switch refresh"
+    local pause_line refresh_line
+    pause_line=$(grep -n 'if speedtest_running; then' "$DISPATCHER_HOOK" | cut -d: -f1)
+    refresh_line=$(grep -n '"$KILL_SWITCH" refresh' "$DISPATCHER_HOOK" | cut -d: -f1)
+    if [[ -n $pause_line && -n $refresh_line && $pause_line -lt $refresh_line ]]; then
+        log_test "PASS" "$CURRENT_TEST"
+        TESTS_PASSED=$((TESTS_PASSED + 1))
+    else
+        log_test "FAIL" "$CURRENT_TEST: pause=$pause_line refresh=$refresh_line"
+        FAILED_TESTS+=("$CURRENT_TEST")
+        TESTS_FAILED=$((TESTS_FAILED + 1))
+    fi
+    rm -rf "$W"
+}
+
 test_connectivity_change_passes() {
     local out
     # shellcheck disable=SC2034  # read by the extracted validate_inputs
@@ -1025,6 +1076,7 @@ main() {
     test_reconnect_after_check_order
     test_reconnect_grace_config
     test_connectivity_change_passes
+    test_speedtest_pause
 
     # Print summary
     show_test_summary

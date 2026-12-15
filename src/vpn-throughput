@@ -1,0 +1,170 @@
+#!/bin/bash
+# ABOUTME: Throughput history and the quarantine proposal rule for vpn speedtest (#297)
+# ABOUTME: Sourced library; one line per measurement in $XDG_STATE_HOME/vpn/throughput.tsv, private to the user
+
+# History line: <epoch> TAB <profile name> TAB <down Mbit/s> TAB <up Mbit/s> TAB <rtt ms>
+# (an empty up or rtt means "not measured"). Speeds are plain numbers with at
+# most one decimal. The clock is SPEEDTEST_NOW when set (tests), and local
+# days follow TZ.
+
+THROUGHPUT_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/vpn/throughput.tsv"
+THROUGHPUT_MAX_LINES=5000
+THROUGHPUT_WINDOW_DAYS=30
+THROUGHPUT_SAMPLES=3
+
+throughput_now() {
+    local now=${SPEEDTEST_NOW:-}
+    [[ $now =~ ^[1-9][0-9]{0,11}$ ]] || now=$(date +%s)
+    printf '%s\n' "$now"
+}
+
+# True if $1 is a speed: a plain number with at most one decimal
+throughput_valid_speed() {
+    [[ $1 =~ ^[0-9]{1,6}(\.[0-9])?$ ]]
+}
+
+# True if $1 is a profile name (the quarantine list's rule)
+throughput_valid_name() {
+    [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$ && $1 != *..* ]]
+}
+
+# Split a tab-separated line into the array TP_F, keeping empty fields
+# (tab is IFS whitespace, so `read` would collapse two tabs into one)
+throughput_split() {
+    local rest=$1
+    TP_F=()
+    while [[ $rest == *$'\t'* ]]; do
+        TP_F+=("${rest%%$'\t'*}")
+        rest=${rest#*$'\t'}
+    done
+    TP_F+=("$rest")
+}
+
+# True if the line $1 is a valid history line
+throughput_valid_line() {
+    local epoch name down up rtt
+    throughput_split "$1"
+    [[ ${#TP_F[@]} -eq 5 ]] || return 1
+    epoch=${TP_F[0]} name=${TP_F[1]} down=${TP_F[2]} up=${TP_F[3]} rtt=${TP_F[4]}
+    [[ $epoch =~ ^[1-9][0-9]{0,11}$ ]] || return 1
+    throughput_valid_name "$name" || return 1
+    throughput_valid_speed "$down" || return 1
+    [[ -z $up ]] || throughput_valid_speed "$up" || return 1
+    [[ -z $rtt || $rtt =~ ^[0-9]{1,6}$ ]]
+}
+
+# The valid lines of the history (a missing or symlinked file has none)
+throughput_lines() {
+    local line
+    [[ -f $THROUGHPUT_FILE && ! -L $THROUGHPUT_FILE ]] || return 0
+    while IFS= read -r line || [[ -n $line ]]; do
+        line=${line%$'\r'}
+        throughput_valid_line "$line" && printf '%s\n' "$line"
+    done < "$THROUGHPUT_FILE" 2> /dev/null || true
+    return 0
+}
+
+# Append a measurement, keeping the last THROUGHPUT_MAX_LINES lines. Under
+# the file's lock; the state dir must be ours and private; the file is
+# replaced atomically, never through a symlink, mode 600.
+# Args: epoch name down up rtt (up and rtt may be empty). Returns 1 when
+# refused.
+throughput_append() {
+    local line
+    printf -v line '%s\t%s\t%s\t%s\t%s' "$1" "$2" "$3" "${4:-}" "${5:-}"
+    throughput_valid_line "$line" || return 1
+    local dir=${THROUGHPUT_FILE%/*}
+    (umask 077 && mkdir -p -- "$dir") 2> /dev/null || return 1
+    [[ -d $dir && ! -L $dir && -O $dir ]] || return 1
+    (((8#$(stat -c %a -- "$dir") & 8#022) == 0)) || return 1
+    [[ ! -L $THROUGHPUT_FILE && ! -L $THROUGHPUT_FILE.lock ]] || return 1
+    [[ ! -e $THROUGHPUT_FILE || -f $THROUGHPUT_FILE ]] || return 1
+    (
+        umask 077
+        exec 9>> "$THROUGHPUT_FILE.lock" || exit 1
+        flock -x 9 || exit 1
+        tmp=$(mktemp -- "$THROUGHPUT_FILE.XXXXXX") || exit 1
+        if ! {
+            throughput_lines | tail -n $((THROUGHPUT_MAX_LINES - 1))
+            printf '%s\n' "$line"
+        } > "$tmp" ||
+            ! mv -f -- "$tmp" "$THROUGHPUT_FILE"; then
+            rm -f -- "$tmp"
+            exit 1
+        fi
+    )
+}
+
+# The median of the numbers on stdin (one per line), one decimal; nothing
+# for no input
+throughput_median() {
+    sort -g | awk '{ v[NR] = $1 } END {
+        if (NR == 0) exit
+        if (NR % 2) m = v[(NR + 1) / 2]; else m = (v[NR / 2] + v[NR / 2 + 1]) / 2
+        printf "%.1f\n", m }'
+}
+
+# Per profile with measurements in the last THROUGHPUT_WINDOW_DAYS: its last
+# THROUGHPUT_SAMPLES samples, how many local days they fall on, and the
+# median download and upload (upload only where measured):
+# <name> TAB <samples> TAB <days> TAB <median down> TAB <median up>
+throughput_report() {
+    local now since line epoch name down up rtt
+    local -A rows=()
+    now=$(throughput_now)
+    since=$((now - THROUGHPUT_WINDOW_DAYS * 86400))
+    while IFS= read -r line; do
+        throughput_split "$line"
+        epoch=${TP_F[0]} name=${TP_F[1]} down=${TP_F[2]} up=${TP_F[3]}
+        ((epoch > since && epoch <= now)) || continue
+        rows[$name]+="$epoch"$'\t'"$down"$'\t'"$up"$'\n'
+    done < <(throughput_lines)
+
+    local last days med_down med_up n
+    for name in $(printf '%s\n' "${!rows[@]}" | sort); do
+        last=$(printf '%s' "${rows[$name]}" | sort -t$'\t' -k1,1nr | head -n "$THROUGHPUT_SAMPLES")
+        n=$(wc -l <<< "$last")
+        days=$(while IFS=$'\t' read -r epoch _; do printf '%(%F)T\n' "$epoch"; done <<< "$last" | sort -u | wc -l)
+        med_down=$(cut -f2 <<< "$last" | throughput_median)
+        med_up=$(cut -f3 <<< "$last" | grep -v '^$' | throughput_median || true)
+        printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$n" "$days" "$med_down" "$med_up"
+    done
+}
+
+# Profiles to propose for quarantine: at least 2 samples on at least 2 local
+# days, and a median download (or upload, where measured) below
+# SLOW_FRACTION (default 0.3) of the median over all reported profiles, or
+# below the optional floors MIN_DOWNLOAD_MBPS / MIN_UPLOAD_MBPS. When more
+# than half of the reported profiles would qualify, the line itself looks
+# slow: nothing is proposed (said on stderr).
+# Output: <name> TAB <median down> TAB <median up>
+throughput_proposals() {
+    local report fraction=${SLOW_FRACTION:-0.3} min_down=${MIN_DOWNLOAD_MBPS:-} min_up=${MIN_UPLOAD_MBPS:-}
+    [[ $fraction =~ ^0?\.[0-9]{1,3}$|^1$ ]] || fraction=0.3
+    throughput_valid_speed "$min_down" || min_down=""
+    throughput_valid_speed "$min_up" || min_up=""
+    report=$(throughput_report)
+    [[ -n $report ]] || return 0
+    local all_down all_up
+    all_down=$(cut -f4 <<< "$report" | throughput_median)
+    all_up=$(cut -f5 <<< "$report" | grep -v '^$' | throughput_median || true)
+    awk -F'\t' -v fr="$fraction" -v ad="$all_down" -v au="$all_up" -v fd="$min_down" -v fu="$min_up" '
+        {
+            slow = ($4 < fr * ad)
+            if ($5 != "" && au != "" && $5 < fr * au) slow = 1
+            if (fd != "" && $4 < fd) slow = 1
+            if (fu != "" && $5 != "" && $5 < fu) slow = 1
+            total++
+            if (slow) {
+                qualifying++
+                if ($2 >= 2 && $3 >= 2) proposed[++np] = $1 "\t" $4 "\t" $5
+            }
+        }
+        END {
+            if (qualifying * 2 > total) {
+                print "Most profiles measure slow: the line itself looks slow, so nothing is proposed" > "/dev/stderr"
+                exit
+            }
+            for (i = 1; i <= np; i++) print proposed[i]
+        }' <<< "$report"
+}

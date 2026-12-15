@@ -232,6 +232,8 @@ run_unit_tests() {
         unit/test_server_route_hook.sh
         unit/test_status_output.sh
         unit/test_quarantine.sh
+        unit/test_throughput.sh
+        unit/test_speedtest.sh
         unit/test_install_nm_dns.sh
         unit/test_process_detection.sh
         unit/test_profile_resolution.sh

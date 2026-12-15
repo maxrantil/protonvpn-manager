@@ -59,6 +59,8 @@ LOCK_FILE="$RUN_DIR/reconnect.lock"
 # 41-vpn-server-route's lock and its restore record (#308)
 SERVER_ROUTE_LOCK="$RUN_DIR/server-route.lock"
 RESTORED_FILE="$RUN_DIR/server-route.restored"
+# Users' runtime dirs (a speedtest's lock lives there, #297)
+USER_RUNTIME_BASE="/run/user"
 ATTEMPTS_FILE="$RUN_DIR/reconnect.attempts"
 
 # This tool's OpenVPN, as vpn-connector starts it (root-written PID file,
@@ -291,6 +293,22 @@ validate_profile() {
     return 0
 }
 
+# === SPEEDTEST PAUSE (#297) ===
+# A vpn speedtest switches servers on purpose. It holds a lock in the user's
+# runtime dir for the whole run; while that lock is held, this hook does
+# nothing. The lock is tested as the user, and only when it is a regular
+# file (never through a symlink, never a FIFO that would block).
+# Limit, accepted: any process of the user that holds this lock pauses
+# auto-reconnect; it is the user's own session, so nothing is gained by it.
+speedtest_running() {
+    local uid lock
+    uid=$(id -u "$REAL_USER" 2> /dev/null) || return 1
+    [[ $uid =~ ^[0-9]{1,10}$ ]] || return 1
+    lock="$USER_RUNTIME_BASE/$uid/vpn/vpn_speedtest.lock"
+    as_user test -f "$lock" -a ! -L "$lock" 2> /dev/null || return 1
+    ! as_user flock -n "$lock" true 2> /dev/null
+}
+
 # === HEALTH (#308) ===
 # Is the tunnel healthy (this tool's OpenVPN, tunnel up, and the VPN
 # gateway answers through it), wedged (up but passing nothing), or down?
@@ -395,6 +413,12 @@ main() {
 
     # Step 3: Check if enabled
     if [[ "$AUTO_RECONNECT" != "true" ]]; then
+        exit 0
+    fi
+
+    # A speedtest is switching servers on purpose (#297)
+    if speedtest_running; then
+        log_event "INFO" "Auto-reconnect paused (a speedtest is running)"
         exit 0
     fi
 

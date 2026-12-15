@@ -101,6 +101,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `vpn speedtest <profile>... | --all [--upload]` and `vpn speedtest --report`
+  (#297, phase 1B):
+  - It measures each profile's throughput through the tunnel (curl pinned to
+    the tunnel, https only) and records it in
+    `~/.local/state/vpn/throughput.tsv`.
+  - It proposes profiles that are much slower than the rest, on at least 2 days,
+    for quarantine.
+  - It restores the original connection and `last_profile` afterwards, also on
+    Ctrl-C, and pauses auto-reconnect while it runs.
 - Profile quarantine (#297, phase 1A): `vpn profiles quarantine <name>`,
   `vpn profiles quarantined` and `vpn profiles restore <name>|--all`. Every
   automatic profile choice skips quarantined profiles; `vpn list` marks them.

@@ -63,6 +63,8 @@ show_help() {
     echo "  custom <profile>    - Connect using custom profile path"
     echo "  list                - List available VPN profiles"
     echo "  profiles <cmd>      - Quarantine slow profiles: quarantined | quarantine <name>... | restore <name>...|--all"
+    echo "  speedtest <profile>... | --all [--upload] | --report"
+    echo "                      - Measure throughput through the tunnel; propose slow profiles"
     echo
     echo -e "\033[1;32mManagement:\033[0m"
     echo "  kill                - Force kill all VPN processes"
@@ -304,6 +306,10 @@ case "${1:-}" in
             file_not_found_error "$COMP_VPN_MAIN" "$KILL_SWITCH_SCRIPT" "Check installation and file permissions"
             exit 1
         fi
+        ;;
+    "speedtest")
+        # Measures through the tunnel; restores the original state (#297)
+        exec "$VPN_DIR/vpn-speedtest" "${@:2}"
         ;;
     "profiles")
         # Profiles set aside from automatic selection (#297)

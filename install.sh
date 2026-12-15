@@ -19,6 +19,8 @@ COMPONENTS=(
 	"vpn-kill-switch"
 	"temp-file-manager"
 	"vpn-quarantine"
+	"vpn-throughput"
+	"vpn-speedtest"
 )
 
 # Root-owned helper OpenVPN runs as root to apply the VPN's DNS (resolvconf).

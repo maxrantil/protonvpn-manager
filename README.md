@@ -294,6 +294,8 @@ resolution, and `vpn status`/`vpn disconnect` only know OpenVPN. Use OpenVPN
 ./src/vpn profiles quarantine se-66.protonvpn.udp   # set a slow server aside
 ./src/vpn profiles quarantined                      # what is set aside
 ./src/vpn profiles restore se-66.protonvpn.udp      # (or --all) bring it back
+./src/vpn speedtest se-66.protonvpn.udp dk-1        # measure throughput (or --all, --upload)
+./src/vpn speedtest --report                        # medians, and profiles proposed for quarantine
 ./src/vpn test               # Test current connection performance
 best-vpn-profile test [country]  # Show measured latency per server
 ```
@@ -304,6 +306,25 @@ failover and `vpn reconnect`. `vpn list` marks it `[quarantined]`. An
 explicit `vpn custom <path>`, and the auto-reconnect hooks (which reuse the
 last profile), still use it, with a note. The profile files are never moved
 or changed; the list lives in `~/.local/state/vpn/quarantine`.
+
+**Speedtest (#297).** `vpn speedtest` measures each named profile's download
+(and with `--upload`, upload) speed through the tunnel. It's opt-in and never
+runs by itself.
+
+- **How it measures**: it connects to each profile in turn, so the network
+  drops between them. The transfer is pinned to the tunnel, and nothing is
+  measured outside it.
+- **Afterwards**: your original connection, or disconnected state, is restored,
+  as is the profile auto-reconnect would reuse, also after Ctrl-C.
+  Auto-reconnect pauses while it runs.
+- **History**: results go to `~/.local/state/vpn/throughput.tsv`.
+- **Proposals**: `vpn speedtest --report` names the profiles that measured far
+  slower than the rest (below 30% of the median, on at least 2 days), with the
+  `vpn profiles quarantine` command to set each aside. Nothing is quarantined
+  without you.
+- **Where it measures**: Cloudflare's speed endpoints by default
+  (`SPEEDTEST_DOWN_URL`, `SPEEDTEST_UP_URL`, https only). Cloudflare sees the
+  VPN exit address, not your home address.
 
 **How the fastest server is chosen:** each candidate profile's server
 (`remote` in `.ovpn`) is pinged in parallel
