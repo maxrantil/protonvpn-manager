@@ -1181,15 +1181,22 @@ start_openvpn_daemon() {
     return 0
 }
 
+# The group the session files belong to: the real user's, also when root
+# runs this (the reconnect and sleep hooks), so the user can still read
+# openvpn.log after an auto-reconnect
+session_group() {
+    printf '%s\n' "${REAL_GROUP:-$(id -gn)}"
+}
+
 # Create the root-owned session directory (group-readable for the user)
 prepare_session_dir() {
-    sudo install -d -m 750 -o root -g "$(id -gn)" "$SESSION_DIR"
+    sudo install -d -m 750 -o root -g "$(session_group)" "$SESSION_DIR"
 }
 
 # Write stdin to a root-owned file in the session directory
 # Args: $1 = file name, $2 = mode
 write_session_file() {
-    sudo install -m "$2" -o root -g "$(id -gn)" /dev/stdin "$SESSION_DIR/$1"
+    sudo install -m "$2" -o root -g "$(session_group)" /dev/stdin "$SESSION_DIR/$1"
 }
 
 # A connect starts a fresh openvpn.log. Keep the previous session's log (its

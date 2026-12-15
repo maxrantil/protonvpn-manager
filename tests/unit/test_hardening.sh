@@ -352,6 +352,33 @@ test_openvpn_invocation() {
 	fi
 }
 
+# When root runs the connector (the reconnect and sleep hooks), the session
+# files must still belong to the user's group, or the user can no longer
+# read openvpn.log after an auto-reconnect
+test_session_files_user_group() {
+	local groups
+	groups=$(
+		source_connector
+		# shellcheck disable=SC2034  # read by the sourced connector
+		REAL_GROUP="vpnusergrp"
+		sudo() {
+			local prev=""
+			for a in "$@"; do
+				[[ $prev == -g ]] && echo "$a"
+				prev=$a
+			done
+			[[ $1 == install && $2 == -d ]] || cat > /dev/null
+		}
+		prepare_session_dir
+		printf 'x' | write_session_file probe.txt 640
+	) 2> /dev/null
+	if [[ $(sort -u <<< "$groups") == vpnusergrp ]]; then
+		test_pass "session files use the real user's group when root connects"
+	else
+		test_fail "session files use the real user's group when root connects" "groups: $(tr '\n' ' ' <<< "$groups")"
+	fi
+}
+
 # ---------------------------------------------------------------------------
 # 6b. DNS helper is only handed to root OpenVPN when it is root-owned and safe
 # ---------------------------------------------------------------------------
@@ -1197,6 +1224,7 @@ test_tmp_log_cannot_spoof_success
 test_progress_stage_transitions
 test_profile_content_validation
 test_openvpn_invocation
+test_session_files_user_group
 test_openvpn_start_failure_detected
 test_dns_helper_trust
 test_dns_helper_script

@@ -140,6 +140,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- After an auto-reconnect, `/run/protonvpn-manager-session` and its
+  `openvpn.log` stay readable by your group (#330); a connect run by root
+  (the reconnect and sleep hooks) used to make them `root:root`.
 - `vpn speedtest` (#325): Ctrl-C during a measurement or a connect now shows
   the restore ("Reconnecting to ...", "Back on ..."), which went into a
   temporary file before, and leaves no file behind. The restore happens before
