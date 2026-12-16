@@ -162,6 +162,10 @@ give_to_real_user() {
     chown -h "$REAL_USER:${REAL_GROUP:-}" "$@" 2> /dev/null || true
 }
 
+# While Tailscale manages DNS (CorpDNS), switch it off for the VPN's
+# lifetime so DNS goes to the VPN, recording first how Tailscale managed it
+# (its own resolv.conf, or a resolvconf entry) so a crash can still
+# restore it. Returns: 1 when the record or the switch fails
 pause_tailscale_dns() {
     command -v tailscale > /dev/null 2>&1 || return 0
     # Only when tailscaled runs and manages DNS
@@ -188,6 +192,9 @@ pause_tailscale_dns() {
     echo "DNS goes through the VPN (Tailscale DNS paused until disconnect)"
 }
 
+# Give DNS back to Tailscale after a disconnect, when a pause record says
+# it was paused, and wait (up to VPN_TAILSCALE_TAKEOVER_WAIT s) until
+# resolv.conf names 100.100.100.100 again; warns when it never does
 restore_tailscale_dns() {
     local record
     record=$(tailscale_dns_record)

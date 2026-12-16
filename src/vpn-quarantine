@@ -130,6 +130,8 @@ quarantine_add() {
     quarantine_locked _quarantine_add "$@"
 }
 
+# (Under the lock) the current list plus the given names, lowercased,
+# each once, written back
 _quarantine_add() {
     local name
     {
@@ -143,6 +145,8 @@ quarantine_remove() {
     quarantine_locked _quarantine_remove "$@"
 }
 
+# (Under the lock) the current list without the given names, or empty
+# with --all, written back
 _quarantine_remove() {
     local name
     local -A drop=()

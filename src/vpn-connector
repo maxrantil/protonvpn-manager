@@ -419,6 +419,8 @@ cached_profile_paths() {
 # Protocol Detection Functions
 # ============================================================================
 
+# The protocol of a profile, by its extension: openvpn (.ovpn), wireguard
+# (.conf) or unknown. Args: $1 = profile path. Prints the protocol.
 detect_protocol() {
     local profile_path="$1"
 
@@ -450,6 +452,8 @@ validate_wireguard_config() {
     return 0
 }
 
+# Is the internet reachable (one ping to 8.8.8.8, 5 s)? Reports a network
+# error otherwise. Returns: 0 reachable, 1 not
 check_internet() {
     if ping -c 1 -W 5 8.8.8.8 > /dev/null 2>&1; then
         return 0
@@ -459,6 +463,8 @@ check_internet() {
     fi
 }
 
+# Are the programs connecting needs installed (openvpn, ip, flock)?
+# Reports the missing ones with the install command. Returns: 0 all found
 check_dependencies() {
     local missing_deps=()
 
@@ -476,6 +482,9 @@ check_dependencies() {
     return 0
 }
 
+# Take the connect lock (flock on fd 200, LOCK_FILE) so only one connect
+# runs at a time; the holder's PID is written into it. Says who holds it
+# otherwise. Returns: 0 locked, 1 another connect is in progress
 acquire_lock() {
     # Security: Use flock for atomic locking (prevents race conditions)
     # File descriptor 200 is used for the lock
@@ -496,10 +505,12 @@ acquire_lock() {
     return 0
 }
 
+# Remove the connect lock file (the flock ends with the process)
 release_lock() {
     rm -f "$LOCK_FILE" 2> /dev/null || true
 }
 
+# EXIT trap: release the lock and remove this run's temporary files
 cleanup_on_exit() {
     release_lock
     # Cleanup temp files if temp-file-manager is loaded (this trap replaces the
@@ -574,6 +585,10 @@ begin_connect() {
     clear_stale_vpn_state
 }
 
+# Print the profiles, all or those of one country, with a [quarantined]
+# mark where it applies. Args: $1 = country code filter (optional),
+# $2 = non-empty for details. Returns: 1 when the locations directory is
+# missing
 list_profiles() {
     local filter="${1:-}"
     local show_details="${2:-}"
@@ -651,6 +666,8 @@ detect_secure_core_profiles() {
     detect_secure_core_raw | skip_quarantined_profiles
 }
 
+# Print the Secure Core profiles before quarantine is applied: names with
+# two country codes (ch-se-01), or legacy names/comments that say so
 detect_secure_core_raw() {
     # Use cached profile list for performance (Issue #63)
     get_cached_profiles | while IFS= read -r profile; do
@@ -671,6 +688,9 @@ detect_secure_core_raw() {
     done
 }
 
+# List the profiles (all, or one country's), read a number from the user
+# and connect to that profile. Args: $1 = country filter (optional).
+# Returns: 1 when nothing matches or the choice is invalid
 interactive_profile_selection() {
     local filter="$1"
 
@@ -726,6 +746,8 @@ interactive_profile_selection() {
     connect_to_profile "$selected_profile"
 }
 
+# Is $1 a safe country code: exactly two letters or digits (nothing that
+# could reach a path or a pattern)? Returns: 0 valid, 1 not
 validate_country_code() {
     local country_code="$1"
 
@@ -795,6 +817,9 @@ skip_quarantined_profiles() {
     fi
 }
 
+# Print the profiles of a country (all without one) before quarantine is
+# applied, from the cached profile list. Args: $1 = country code.
+# Returns: 1 for an invalid country code
 find_profiles_raw() {
     local country_code="$1"
 
@@ -842,6 +867,8 @@ find_profiles_raw() {
     done | sort
 }
 
+# Print the country codes the profiles cover, each once, sorted, from the
+# profile names (se-45..., SE#374, _se_)
 get_available_countries() {
     # Use cached profile list for performance (Issue #63)
     get_cached_profiles | while IFS= read -r profile; do
@@ -990,6 +1017,8 @@ refuse_wireguard() {
     return 1
 }
 
+# Refuse a second VPN: fails when an OpenVPN process or a WireGuard
+# interface already exists, and says how to close it. Returns: 0 none
 check_vpn_processes() {
     # Check for any existing VPN connections (both OpenVPN and WireGuard)
     local openvpn_processes
@@ -1217,6 +1246,8 @@ dns_helper_usable() {
     return 0
 }
 
+# Warn that the VPN's DNS won't be applied (resolvconf missing, or the DNS
+# helper not installed root-owned), unless DNS_MODE=none says not to
 warn_dns_not_managed() {
     [[ "$(connector_config_value DNS_MODE resolvconf)" == "none" ]] && return 0
     if ! command -v resolvconf > /dev/null 2>&1; then
@@ -1467,6 +1498,10 @@ monitor_connection_establishment_with_backoff() {
     return 2 # Timeout (server did not complete the handshake in time)
 }
 
+# Connect one OpenVPN profile, retrying up to <max_attempts> times: start
+# the daemon, watch it come up, clean up a failed attempt. A failure that
+# is not a timeout (bad credentials) stops at once.
+# Args: $1 = profile path, $2 = max attempts. Returns: 0 connected
 connect_openvpn_profile() {
     local profile_path="$1"
     local max_attempts="$2"
@@ -1620,6 +1655,8 @@ connect_wireguard_profile() {
     return 2 # every attempt failed: the server did not answer
 }
 
+# Connect a random profile of a country (any without one), for when no
+# latency ranking is wanted. Args: $1 = country code (optional)
 connect_random() {
     local country_code="$1"
 
@@ -1762,6 +1799,9 @@ best_server_connect() {
     connect_with_failover <<< "$best"
 }
 
+# Connect a Secure Core profile: the fastest by latency when several are
+# found, otherwise a random one. Never falls back to a regular server.
+# Returns: 1 when there is no Secure Core profile
 secure_core_connect() {
     echo -e "\033[1;36mSecure core server selection\033[0m"
     # Secure core provides enhanced privacy through double-hop routing
@@ -1794,6 +1834,10 @@ secure_core_connect() {
     connect_to_profile "$selected_profile"
 }
 
+# Connect one profile given by path (`vpn custom`), after checking it
+# exists and looks like an OpenVPN profile; a quarantined one is allowed
+# with a note, a WireGuard one is refused for now (#223).
+# Args: $1 = profile path
 connect_custom_profile() {
     local profile_path="$1"
 
