@@ -82,8 +82,10 @@ case "$host" in
 	# Never returns (e.g. a resolver that hangs); exec so a timeout kills it
 	10.0.0.9) exec sleep 60 ;;
 	shared.example) avg=7 ;;
-	# Answers only while $PING_STATE/up exists
-	127.0.0.2)
+	# Answers only while $PING_STATE/up exists. A documentation address
+	# (never routed): when ping fails, the TCP fallback to :443 must fail
+	# too, and on loopback any local service on 443 answered it (#327)
+	203.0.113.2)
 		[[ -e $PING_STATE/up ]] || exit 1
 		avg=30
 		;;
@@ -337,7 +339,7 @@ check "profiles sharing a host get the same measurement" "20 20 20 20 20 20 20" 
 
 # 15. A server that did not answer is measured again instead of being reused
 #     from the cache: one bad measurement must not hide it for LATENCY_CACHE_MAX_AGE
-printf 'client\nproto udp\nremote 127.0.0.2 1194\n' > "$SHARED/se-50.ovpn"
+printf 'client\nproto udp\nremote 203.0.113.2 1194\n' > "$SHARED/se-50.ovpn"
 state recheck
 rm -f "$PING_STATE/up"
 if echo "$SHARED/se-50.ovpn" | bash "$EVALUATOR" rank --max-age 900 > /dev/null 2>&1; then
