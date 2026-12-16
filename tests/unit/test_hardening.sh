@@ -409,6 +409,12 @@ test_openvpn_start_failure_detected() {
 		echo "connect_rc=$rc"
 		grep -c MONITORED "$WORK_DIR/connect.out"
 	)
+	# ...and lands in the error log too, not only on screen (#179)
+	if grep -q "OpenVPN could not be started" "$VPN_LOG_DIR/vpn_errors.log" 2> /dev/null; then
+		test_pass "a failed OpenVPN start is written to the error log"
+	else
+		test_fail "a failed OpenVPN start is written to the error log" "$(tail -2 "$VPN_LOG_DIR/vpn_errors.log" 2> /dev/null)"
+	fi
 	if grep -q "^start_rc=[1-9]" <<< "$out"; then
 		test_pass "a failed sudo openvpn start is reported (non-zero)"
 	else
