@@ -126,13 +126,15 @@ protonvpn-manager/
 │   ├── vpn-connector            # Connection logic
 │   ├── best-vpn-profile         # Performance testing
 │   ├── vpn-error-handler        # Error handling
-│   └── fix-ovpn-configs         # Config validation
-├── locations/                    # OpenVPN config files
-│   ├── se-45.protonvpn.udp.ovpn
-│   ├── dk-49.protonvpn.udp.ovpn
-│   └── ...
-├── credentials.txt               # Your VPN credentials
+│   ├── vpn-kill-switch          # Kill switch, DNS and IPv6 guards
+│   └── ...                      # see ARCHITECTURE_OVERVIEW.md
+├── etc/                          # NetworkManager and elogind hooks
 └── README.md
+
+~/.config/vpn/                    # Your settings (not in the repository)
+├── locations/                    # OpenVPN profiles (.ovpn)
+├── vpn-credentials.txt           # Your VPN credentials (mode 600)
+└── config                        # Options (KEY=value)
 ```
 
 ### Optional Optimizations

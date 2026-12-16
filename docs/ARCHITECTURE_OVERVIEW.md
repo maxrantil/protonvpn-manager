@@ -47,12 +47,12 @@ This VPN manager follows the **Unix philosophy**: "Do one thing and do it right.
 │  │  └─────────────────┘  └─────────────────┘  └──────────────┘ │
 │  │                                                             │
 │  │  ┌─────────────────┐  ┌─────────────────┐  ┌──────────────┐ │
-│  │  │vpn-error-       │  │fix-ovpn-configs │  │              │ │
-│  │  │handler          │  │                 │  │              │ │
-│  │  │                 │  │ • Config        │  │              │ │
-│  │  │ • Error         │  │   validation    │  │   (unused)   │ │
-│  │  │   recovery      │  │ • File fixing   │  │              │ │
-│  │  │ • User feedback │  │ • Profile prep  │  │              │ │
+│  │  │vpn-error-       │  │vpn-kill-switch  │  │NM hooks      │ │
+│  │  │handler          │  │                 │  │(40, 41, 50)  │ │
+│  │  │                 │  │ • Firewall      │  │              │ │
+│  │  │ • Error         │  │ • DNS guard     │  │ • DNS repair │ │
+│  │  │   recovery      │  │ • IPv6 guard    │  │ • Route fix  │ │
+│  │  │ • User feedback │  │ • Server allow  │  │ • Reconnect  │ │
 │  │  └─────────────────┘  └─────────────────┘  └──────────────┘ │
 │  └─────────────────────────────────────────────────────────────┘
 │           │                                                     │
@@ -84,9 +84,9 @@ This VPN manager follows the **Unix philosophy**: "Do one thing and do it right.
 
 ## Component Overview
 
-### Core Components (6 total, ~2,800 lines)
+### Core Components
 
-#### 1. Main Interface (`vpn` - 331 lines)
+#### 1. Main Interface (`vpn`)
 
 **Purpose**: Primary user interface and command router
 
@@ -107,7 +107,7 @@ vpn best                # Connect to best performing server
 vpn list                # List available servers
 ```
 
-#### 2. VPN Manager (`vpn-manager` - 875 lines)
+#### 2. VPN Manager (`vpn-manager`)
 
 **Purpose**: Core VPN process and connection management
 
@@ -126,7 +126,7 @@ vpn list                # List available servers
 - External IP detection
 - Process health monitoring
 
-#### 3. VPN Connector (`vpn-connector` - 968 lines)
+#### 3. VPN Connector (`vpn-connector`)
 
 **Purpose**: Server selection and connection logic
 
@@ -145,7 +145,7 @@ vpn list                # List available servers
 - Multiple connection attempts
 - Profile validation
 
-#### 4. Best Profile Engine (`best-vpn-profile` - 104 lines)
+#### 4. Best Profile Engine (`best-vpn-profile`)
 
 **Purpose**: Performance testing and server optimization
 
@@ -163,7 +163,7 @@ vpn list                # List available servers
 - Ping and download speed tests
 - Performance scoring algorithm
 
-#### 5. Error Handler (`vpn-error-handler` - 275 lines)
+#### 5. Error Handler (`vpn-error-handler`)
 
 **Purpose**: Centralized error handling and recovery
 
@@ -181,23 +181,27 @@ vpn list                # List available servers
 - Debug information collection
 - Graceful degradation
 
-#### 6. Config Fixer (`fix-ovpn-configs` - 280 lines)
+#### 6. Supporting components
 
-**Purpose**: OpenVPN configuration file validation and repair
+| Component | Role |
+|---|---|
+| `vpn-kill-switch` | iptables kill switch, DNS guard and IPv6 guard; allows only the profile's servers |
+| `vpn-utils` | Shared helpers for the CLI, the kill switch and the root hooks (validation, routes, config reader) |
+| `vpn-validators` | Input validation before anything runs with privileges |
+| `vpn-dns-update` | OpenVPN up/down helper: the VPN's DNS through resolvconf (root-owned) |
+| `vpn-doctor` | `vpn doctor`: health checks |
+| `vpn-quarantine` | Profiles set aside are skipped by every automatic selection |
+| `vpn-speedtest`, `vpn-throughput` | `vpn speedtest`: throughput through the tunnel, history, quarantine proposals |
+| `temp-file-manager` | Registry of temporary files for coordinated cleanup |
+| `vpn-colors` | Colours and title boxes, honouring `NO_COLOR` |
 
-**Responsibilities**:
+**Root hooks** (installed under `/etc/NetworkManager/dispatcher.d/`):
 
-- Validate OpenVPN config files
-- Fix common configuration issues
-- Ensure compatibility
-- Profile optimization
-
-**Key Features**:
-
-- Config file syntax validation
-- Automatic fixing of common issues
-- DNS configuration handling
-- Certificate validation
+| Hook | Role |
+|---|---|
+| `40-vpn-dns-repair` | Rebuilds resolv.conf when NetworkManager rewrites it while the VPN is up (#295) |
+| `41-vpn-server-route` | Restores the VPN server's host route after a resume or a network change (#294) |
+| `50-vpn-reconnect` | Opt-in auto-reconnect, with the kill switch kept on (installed by hand) |
 
 ## Data Flow
 
@@ -237,14 +241,26 @@ User feedback ← Error message ← Error analysis ← Cleanup/retry
 
 ```text
 src/
-├── vpn                    # Main CLI interface (331 lines)
-├── vpn-manager           # Process management (875 lines)
-├── vpn-connector         # Connection logic (968 lines)
-├── best-vpn-profile      # Performance testing (104 lines)
-├── vpn-error-handler     # Error handling (275 lines)
-└── fix-ovpn-configs      # Config validation (280 lines)
+├── vpn                  # Main CLI interface
+├── vpn-manager          # Process management, status, cleanup
+├── vpn-connector        # Connection logic, profile selection
+├── best-vpn-profile     # Latency ranking
+├── vpn-kill-switch      # Kill switch, DNS and IPv6 guards
+├── vpn-utils            # Shared helpers (also used by the root hooks)
+├── vpn-validators       # Input validation
+├── vpn-error-handler    # Error reporting and the error log
+├── vpn-dns-update       # OpenVPN DNS helper (root)
+├── vpn-doctor           # Health checks
+├── vpn-quarantine       # Profile quarantine
+├── vpn-speedtest        # Throughput measurement
+├── vpn-throughput       # Throughput history and proposals
+├── temp-file-manager    # Temporary file registry
+└── vpn-colors           # Colours and titles
 
-Total: ~2,800 lines of focused VPN functionality
+etc/NetworkManager/dispatcher.d/
+├── 40-vpn-dns-repair
+├── 41-vpn-server-route
+└── 50-vpn-reconnect     # opt-in, installed by hand
 ```
 
 ### Runtime Files
