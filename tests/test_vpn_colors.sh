@@ -180,12 +180,36 @@ echo "VPN Colors Test Suite"
 echo "=================================="
 echo
 
+# print_title (#173): a box normally; plain text and an underline with
+# NO_COLOR; no script draws a box itself
+test_print_title() {
+    local out esc=$'\033'
+    out=$(NO_COLOR=1 bash -c 'source "$0/src/vpn-colors"; print_title "VPN Log Entries"' "$PROJECT_ROOT") || true
+    assert_equals $'VPN Log Entries\n===============' "$out" "print_title with NO_COLOR: text and an underline"
+    out=$(env -u NO_COLOR bash -c 'source "$0/src/vpn-colors"; print_title "VPN Log Entries"' "$PROJECT_ROOT") || true
+    assert_contains "╔" "$out" "print_title without NO_COLOR: a box"
+    assert_contains "║            VPN Log Entries             ║" "$out" "print_title: the title is centred in a 40-column box"
+    out=$(NO_COLOR=1 bash "$PROJECT_ROOT/src/vpn" help 2>&1 || true)
+    TESTS_RUN=$((TESTS_RUN + 1))
+    if [[ $out != *"╔"* && $out != *"║"* && $out != *"$esc"* ]]; then
+        echo "✓ PASS: NO_COLOR=1 vpn help: no box drawing, no escape codes"
+        TESTS_PASSED=$((TESTS_PASSED + 1))
+    else
+        echo "✗ FAIL: NO_COLOR=1 vpn help: no box drawing, no escape codes"
+        TESTS_FAILED=$((TESTS_FAILED + 1))
+    fi
+    local boxes
+    boxes=$(grep -ln '╔' "$PROJECT_ROOT"/src/* | grep -v '/vpn-colors$' || true)
+    assert_equals "" "$boxes" "no script draws a box itself (print_title does)"
+}
+
 test_color_variables_defined
 test_colors_have_ansi_codes
 test_no_color_support
 test_colorize_function
 test_colorize_no_color
 test_colorize_invalid_color
+test_print_title
 
 # Summary
 echo

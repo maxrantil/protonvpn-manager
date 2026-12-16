@@ -39,24 +39,21 @@ LOCATIONS_DIR="${LOCATIONS_DIR:-$CONFIG_DIR/locations}"
 source "$VPN_DIR/vpn-error-handler"
 
 show_banner() {
-    echo -e "\033[1;36m╔════════════════════════════════════════╗\033[0m"
-    echo -e "\033[1;36m║           VPN Manager v1.0.0           ║\033[0m"
-    echo -e "\033[1;36m║         Artix/Arch Linux Edition       ║\033[0m"
-    echo -e "\033[1;36m╚════════════════════════════════════════╝\033[0m"
+    print_title "VPN Manager v1.0.0 - Artix/Arch Linux"
     echo
 }
 
 show_help() {
     show_banner
-    echo -e "\033[1;33mUsage: vpn <command> [options]\033[0m"
+    echo -e "${YELLOW}${BOLD}Usage: vpn <command> [options]${NC}"
     echo
-    echo -e "\033[1;32mConnection Commands:\033[0m"
+    echo -e "${GREEN}${BOLD}Connection Commands:${NC}"
     echo "  connect [country]    - Connect to the fastest server (optional country code)"
     echo "  disconnect          - Disconnect from VPN"
     echo "  reconnect           - Reconnect to current VPN server"
     echo "  status              - Show VPN connection status"
     echo
-    echo -e "\033[1;32mServer Selection:\033[0m"
+    echo -e "${GREEN}${BOLD}Server Selection:${NC}"
     echo "  best [country]      - Re-measure latency, connect to the fastest server"
     echo "  fast [country]      - Fastest server using latency results up to 2h old"
     echo "  secure              - Connect to secure core server"
@@ -66,7 +63,7 @@ show_help() {
     echo "  speedtest <profile>... | --all [--upload] | --report"
     echo "                      - Measure throughput through the tunnel; propose slow profiles"
     echo
-    echo -e "\033[1;32mManagement:\033[0m"
+    echo -e "${GREEN}${BOLD}Management:${NC}"
     echo "  kill                - Force kill all VPN processes"
     echo "  cleanup             - Clean up VPN processes and routes (safe)"
     echo "  emergency-reset     - Emergency network reset (restarts NetworkManager)"
@@ -75,15 +72,15 @@ show_help() {
     echo "  test                - Test VPN performance"
     echo "  logs [lines]        - View recent log entries (default: 50 lines)"
     echo
-    echo -e "\033[1;32mSecurity:\033[0m"
+    echo -e "${GREEN}${BOLD}Security:${NC}"
     echo "  kill-switch <cmd>   - Manage kill switch (on/off/status)"
     echo ""
-    echo -e "\033[1;32mConfiguration:\033[0m"
+    echo -e "${GREEN}${BOLD}Configuration:${NC}"
     echo "  setup               - Initial VPN setup and configuration"
     echo "  update              - Update VPN profiles"
     echo "  help                - Show this help message"
     echo
-    echo -e "\033[1;33mExamples:\033[0m"
+    echo -e "${YELLOW}${BOLD}Examples:${NC}"
     echo "  vpn connect se             - Connect to Swedish server"
     echo "  vpn connect se --kill-switch - Connect with kill switch enabled"
     echo "  vpn best                   - Connect to best server automatically"
