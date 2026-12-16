@@ -220,6 +220,26 @@ if [[ "$output" == *"Suggestion"* ]]; then test_pass "Optional suggestion shown"
 if [[ "$output" == *"ERR-001"* ]]; then test_pass "Optional error ID shown"; else test_fail "Optional error ID shown"; fi
 
 #############################################
+# Test Suite: the error log file (#170)
+#############################################
+echo -e "\n${T_BLUE}Testing the error log file${T_NC}"
+
+# A message with a newline must stay one log line: otherwise any text that
+# reaches a message can write a forged-looking entry of its own
+output=$(run_test "set +e; vpn_error 2 'TEST' 'PROCESS' \$'first line\n[2026-01-01 00:00:00] [CRITICAL] [FAKE] [X] forged' > /dev/null 2>&1; cat \"\$VPN_LOG_DIR/vpn_errors.log\"")
+lines=$(grep -c '^\[' <<< "$(grep -E '^\[[0-9]{4}-' <<< "$output")")
+if [[ $lines == 1 ]]; then test_pass "A message with a newline is one log line"; else test_fail "A message with a newline is one log line"; fi
+
+output=$(run_test "set +e; unset NO_COLOR; vpn_error 2 'TEST' 'PROCESS' 'Colourless'; cat \"\$VPN_LOG_DIR/vpn_errors.log\"")
+if [[ $(grep 'Colourless' <<< "$output" | grep -E '^\[[0-9]{4}-') != *$'\033'* ]]; then test_pass "The log file holds no colour codes"; else test_fail "The log file holds no colour codes"; fi
+
+output=$(run_test "set +e; ln -s \"\$VPN_LOG_DIR/target\" \"\$VPN_LOG_DIR/vpn_errors.log\"; vpn_error 2 'TEST' 'PROCESS' 'via link'; [[ -e \"\$VPN_LOG_DIR/target\" ]] && echo WROTE-THROUGH-LINK || echo refused")
+if [[ $output == *refused* ]]; then test_pass "A symlinked error log is never written through"; else test_fail "A symlinked error log is never written through"; fi
+
+output=$(run_test "set +e; for i in \$(seq 1 20); do vpn_error 2 'TEST' 'PROCESS' \"parallel-\$i\" > /dev/null 2>&1 & done; wait; grep -c 'parallel-' \"\$VPN_LOG_DIR/vpn_errors.log\"; grep -cvE '^\[[0-9]{4}-[0-9]{2}-[0-9]{2} ' \"\$VPN_LOG_DIR/vpn_errors.log\"")
+if [[ $output == $'20\n0' ]]; then test_pass "20 concurrent errors give 20 intact log lines"; else test_fail "20 concurrent errors give 20 intact log lines"; fi
+
+#############################################
 # Summary
 #############################################
 

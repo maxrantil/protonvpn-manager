@@ -268,25 +268,15 @@ log_error() {
     timestamp=$(date '+%Y-%m-%d %H:%M:%S')
     local log_entry="[$timestamp] [$level] [$component] [$category] $message"
     [[ -n "$context" ]] && log_entry="$log_entry | Context: $context"
+    # One entry is one line: newlines and other control characters (also
+    # colour codes) become spaces, so no text in a message can write an
+    # entry of its own (#170)
+    log_entry=${log_entry//[[:cntrl:]]/ }
 
     # Ensure log directory exists and is writable
     if [[ -w "$VPN_LOG_DIR" ]] || (umask 077 && mkdir -p "$VPN_LOG_DIR") 2> /dev/null; then
         [[ -L "$ERROR_LOG" ]] && return 0
         (umask 077 && echo "$log_entry" >> "$ERROR_LOG") 2> /dev/null || true
-    fi
-}
-
-# Progressive error disclosure support
-display_error_summary() {
-    echo -e "\n${BLUE}Recent VPN Errors Summary:${NC}"
-    if [[ -f "$ERROR_LOG" ]]; then
-        tail -5 "$ERROR_LOG" | while IFS= read -r line; do
-            echo "  $line"
-        done
-        echo -e "\nRun 'vpn errors --full' to see complete error log"
-        echo "Run 'vpn help troubleshooting' for common solutions"
-    else
-        echo "No recent errors found."
     fi
 }
 
