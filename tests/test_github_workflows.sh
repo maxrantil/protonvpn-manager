@@ -204,6 +204,40 @@ fi
 
 echo ""
 
+# Test 6b: shfmt in pre-commit matches CI's Shell Format Check (#175): the
+# same shfmt version and flags, over at least the files CI checks, so a
+# formatting failure shows at commit time rather than in CI
+echo "=== Test 6b: shfmt pre-commit hook matches CI ==="
+SQ="$PROJECT_ROOT/.github/workflows/shell-quality.yml"
+PC="$PROJECT_ROOT/config/.pre-commit-config.yaml"
+ci_ver=$(grep -oE 'mvdan/sh/releases/download/v[0-9.]+' "$SQ" | head -1 | sed 's|.*/v||')
+pc_rev=$(grep -A1 'shfmt-py' "$PC" | grep -oE 'rev: v[0-9.]+' | sed 's/rev: v//')
+if [[ -n $ci_ver && $pc_rev == "$ci_ver".* ]]; then
+    pass "pre-commit shfmt is CI's version ($ci_ver)"
+else
+    fail "pre-commit shfmt is CI's version (CI '$ci_ver', pre-commit '$pc_rev')"
+fi
+pc_block=$(sed -n '/shfmt-py/,/^  - repo:/p' "$PC")
+if grep -qF -- "['-d', '-i', '4', '-ci', '-sr']" <<< "$pc_block" && grep -qF -- "-d -i 4 -ci -sr" "$SQ"; then
+    pass "pre-commit shfmt uses CI's flags (-d -i 4 -ci -sr)"
+else
+    fail "pre-commit shfmt uses CI's flags (-d -i 4 -ci -sr)"
+fi
+pc_files=$(grep -oE "files: '[^']+'" <<< "$pc_block" | sed "s/files: '//; s/'$//")
+uncovered=""
+for f in $(grep -oE 'shfmt -d -i 4 -ci -sr .*' "$SQ" | head -1 | cut -d' ' -f6-); do
+    for path in $(cd "$PROJECT_ROOT" && compgen -G "$f"); do
+        grep -qE "$pc_files" <<< "$path" || uncovered+=" $path"
+    done
+done
+if [[ -n $pc_files && -z $uncovered ]]; then
+    pass "pre-commit shfmt covers every file CI checks"
+else
+    fail "pre-commit shfmt covers every file CI checks (missing:${uncovered:- no files pattern})"
+fi
+
+echo ""
+
 # Test 7: Workflow File Syntax
 echo "=== Test 7: Workflow File Syntax ==="
 for workflow in "$PROJECT_ROOT"/.github/workflows/*.yml; do
