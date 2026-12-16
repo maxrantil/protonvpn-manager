@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- `vpn cleanup` and `vpn disconnect` never signal a reused PID (#181). Each
+  OpenVPN process's start time is recorded when it is first listed, and the
+  TERM, KILL and sudo KILL stages skip a PID whose start time has changed
+  (another process took the number during the wait).
 - Auto-reconnect (`50-vpn-reconnect`) no longer turns the kill switch off
   (#328). Its cleanup before the reconnect ran without
   `VPN_KEEP_KILL_SWITCH=1`, so the reconnect, and everything after it, ran
