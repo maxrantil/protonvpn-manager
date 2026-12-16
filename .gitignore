@@ -46,6 +46,8 @@ locations/*.ovpn.original
 
 # VPN location files (user-specific, download your own)
 locations/*.ovpn
+# WireGuard profiles hold a private key: never commit them
+locations/*.conf
 locations/.download-metadata/
 
 # Development workflow files (keep local)
