@@ -52,3 +52,54 @@ jobs:
           echo ""
           echo "Per CLAUDE.md Section 3: TDD is MANDATORY"
           echo "All features must have tests before merging"
+
+  # Coverage (#169): the same suite under kcov, limited to src/. Advisory:
+  # it never fails the PR; the figure goes to the job summary and the HTML
+  # report is an artifact. kcov comes from apt when the runner image has it,
+  # otherwise from its official container image.
+  coverage:
+    name: Coverage (advisory)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y openvpn coreutils curl bc libnotify-bin wireguard-tools iproute2
+          sudo apt-get install -y kcov || echo "KCOV_FROM_APT=no" >> "$GITHUB_ENV"
+
+      - name: Run the suite under kcov
+        run: |
+          mkdir -p coverage
+          if [[ ${KCOV_FROM_APT:-} == no ]]; then
+            docker run --rm --security-opt seccomp=unconfined -v "$PWD:/src" -w /src kcov/kcov \
+              kcov --include-path=/src/src coverage tests/run_tests.sh || true
+          else
+            kcov --include-path="$PWD/src" coverage tests/run_tests.sh || true
+          fi
+
+      - name: Report coverage
+        run: |
+          f=$(find coverage -name coverage.json -path '*run_tests*' | head -1)
+          [[ -n $f ]] || f=$(find coverage -name coverage.json | head -1)
+          if [[ -n $f ]]; then
+            pct=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["percent_covered"])' "$f")
+            echo "## Coverage of src/ (kcov): ${pct}%" >> "$GITHUB_STEP_SUMMARY"
+            python3 -c 'import json,sys
+          d = json.load(open(sys.argv[1]))
+          for f in sorted(d.get("files", []), key=lambda f: float(f["percent_covered"])):
+              print("| %s | %s%% |" % (f["file"].split("/src/")[-1], f["percent_covered"]))' "$f" | sed '1i | File | Covered |\n|---|---|' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No kcov report was produced" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload the coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage
+          if-no-files-found: ignore
