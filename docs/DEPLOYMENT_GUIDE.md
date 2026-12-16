@@ -1,7 +1,6 @@
 # Simple VPN Manager - Deployment Guide
 
-**Version:** vpn-simple branch
-**Last Updated:** September 28, 2025
+**Version:** the `master` branch (see CHANGELOG.md for changes)
 **Deployment Status:** Simple Installation - No Complex Services
 
 ## Table of Contents
@@ -61,7 +60,6 @@ sudo pacman -S bc iproute2 ping
 ```bash
 git clone https://github.com/maxrantil/protonvpn-manager.git
 cd protonvpn-manager
-git checkout vpn-simple  # Use simplified version
 ```
 
 2. **Verify Dependencies**:
@@ -390,7 +388,8 @@ rm ~/.local/state/vpn/vpn_performance.cache
 3. **Check for Updates** (as needed):
 
 ```bash
-git pull origin vpn-simple
+git pull origin master
+./install.sh   # installs the updated scripts and hooks
 ```
 
 ### No Complex Maintenance Required

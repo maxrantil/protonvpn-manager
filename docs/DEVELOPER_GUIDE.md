@@ -1,7 +1,6 @@
 # Simple VPN Manager - Developer Guide
 
-**Version:** vpn-simple branch
-**Last Updated:** September 28, 2025
+**Version:** the `master` branch (see CHANGELOG.md for changes)
 **Development Status:** Simple Bash Development - Unix Philosophy
 
 ## Table of Contents
@@ -87,7 +86,6 @@ sudo pacman -S iproute2 ping
 # Clone the repository
 git clone https://github.com/maxrantil/protonvpn-manager.git
 cd protonvpn-manager
-git checkout vpn-simple
 
 # Verify your setup
 ./src/vpn help
@@ -370,15 +368,16 @@ Testing is manual and focused on real-world usage patterns.
 
 **Main Branches:**
 
-- `vpn-simple`: Main development branch (current simplified version)
-- `master`: Enterprise version (archived, for reference only)
+- `master`: the only long-lived branch. Never commit to it directly: every
+  change goes through a feature branch and a pull request, merged after CI
+  passes.
 
 **Feature Development:**
 
 ```bash
-# Create feature branch from vpn-simple
-git checkout vpn-simple
-git pull origin vpn-simple
+# Create a feature branch from master
+git checkout master
+git pull origin master
 git checkout -b fix/server-selection-bug
 
 # Make changes
@@ -571,10 +570,12 @@ rm ~/.local/state/vpn/vpn_performance.cache
 
 #### "Git conflicts with master branch"
 
+Rebase your feature branch on the current master (`git fetch && git rebase
+origin/master`), then push with `--force-with-lease`.
+
 **Avoid:**
 
-- Don't merge from master to vpn-simple
-- Don't develop on master branch
+- Don't develop on the master branch
 - Keep branches separate and focused
 
 #### "Code doesn't match project style"
