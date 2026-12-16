@@ -149,6 +149,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- With `NO_COLOR` set, no command draws boxes or prints escape codes in its
+  titles (#173): `vpn help`, logs, config, the kill switch status and
+  `vpn doctor` now use one `print_title`, which prints plain text and an
+  underline under `NO_COLOR`.
 - `vpn kill-switch on` refuses, and changes nothing, when it can't
   determine a VPN server to allow (#334). Before, it enabled anyway with a
   warning, and every reconnect was then blocked. `--force` still enables

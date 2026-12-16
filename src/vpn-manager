@@ -117,9 +117,7 @@ view_logs() {
         return 1
     fi
 
-    echo -e "\033[1;36m╔════════════════════════════════════════╗\033[0m"
-    echo -e "\033[1;36m║         VPN Log Entries                ║\033[0m"
-    echo -e "\033[1;36m╚════════════════════════════════════════╝\033[0m"
+    print_title "VPN Log Entries"
     echo
 
     tail -n "$num_lines" "$log_file" | while IFS= read -r line; do
@@ -336,15 +334,8 @@ show_status() {
         return
     fi
 
-    # Box drawing - disable for NO_COLOR
-    if [[ -z ${NO_COLOR:-} ]]; then
-        echo -e "${CYAN}${BOLD}╔════════════════════════════════════════╗${NC}"
-        echo -e "${CYAN}${BOLD}║            VPN Status Report           ║${NC}"
-        echo -e "${CYAN}${BOLD}╚════════════════════════════════════════╝${NC}"
-    else
-        echo "VPN Status Report"
-        echo "====================================="
-    fi
+    # A box, or plain text with NO_COLOR (vpn-colors)
+    print_title "VPN Status Report"
     echo
 
     # Check for process health issues first
@@ -1106,9 +1097,7 @@ handle_config() {
             handle_config_auto_reconnect "$@"
             ;;
         show | "")
-            echo -e "\033[1;36m╔════════════════════════════════════════╗\033[0m"
-            echo -e "\033[1;36m║         VPN Configuration              ║\033[0m"
-            echo -e "\033[1;36m╚════════════════════════════════════════╝\033[0m"
+            print_title "VPN Configuration"
             echo ""
             echo "Config file: $CONFIG_FILE"
             echo ""

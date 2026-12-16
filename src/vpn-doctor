@@ -68,10 +68,7 @@ CHECK_FILTER=""
 
 show_banner() {
     if [[ "$QUIET" == "false" ]] && [[ "$JSON_OUTPUT" == "false" ]]; then
-        echo -e "${CYAN}╔════════════════════════════════════════╗${NC}"
-        echo -e "${CYAN}║       VPN System Diagnostics           ║${NC}"
-        echo -e "${CYAN}║         Running Health Checks          ║${NC}"
-        echo -e "${CYAN}╚════════════════════════════════════════╝${NC}"
+        print_title "VPN System Diagnostics"
         echo
     fi
 }
@@ -425,9 +422,7 @@ generate_summary() {
         fi
     done
 
-    echo -e "${CYAN}╔════════════════════════════════════════╗${NC}"
-    echo -e "${CYAN}║         Diagnostic Summary             ║${NC}"
-    echo -e "${CYAN}╚════════════════════════════════════════╝${NC}"
+    print_title "Diagnostic Summary"
     echo
 
     # Determine overall status

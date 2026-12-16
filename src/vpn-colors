@@ -71,3 +71,23 @@ colorize() {
 
 # Export the colorize function
 export -f colorize
+
+# A section title (#173): a 40-column box in bold cyan, the text centred;
+# with NO_COLOR the text and an underline of = (no box drawing, no escapes)
+# Args: $1 = title (at most 40 characters)
+print_title() {
+    local title=$1 width=40 left right line
+    if [[ -n "${NO_COLOR:-}" ]]; then
+        printf '%s\n' "$title"
+        printf '%*s\n' "${#title}" '' | tr ' ' '='
+        return 0
+    fi
+    left=$(((width - ${#title}) / 2))
+    ((left < 0)) && left=0
+    right=$((width - ${#title} - left))
+    ((right < 0)) && right=0
+    line=$(printf '%*s' "$width" '' | sed 's/ /═/g')
+    printf '%b%s%b\n' "${CYAN}${BOLD}" "╔${line}╗" "${NC}"
+    printf '%b║%*s%s%*s║%b\n' "${CYAN}${BOLD}" "$left" '' "$title" "$right" '' "${NC}"
+    printf '%b%s%b\n' "${CYAN}${BOLD}" "╚${line}╝" "${NC}"
+}

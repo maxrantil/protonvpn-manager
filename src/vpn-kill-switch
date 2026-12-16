@@ -907,9 +907,7 @@ save_state() {
 
 # Show current status
 show_status() {
-    echo -e "${CYAN}╔════════════════════════════════════════╗${NC}"
-    echo -e "${CYAN}║         VPN Kill Switch Status         ║${NC}"
-    echo -e "${CYAN}╚════════════════════════════════════════╝${NC}"
+    print_title "VPN Kill Switch Status"
     echo ""
 
     # Check iptables availability
