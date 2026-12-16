@@ -691,6 +691,38 @@ test_cleanup_fast_and_graceful() {
 	wait "$fake" 2> /dev/null
 }
 
+# 10b. A PID reused between escalation stages is never signalled (#181):
+#      cleanup records each process's start time when it first lists it;
+#      TERM, KILL and sudo KILL skip a PID whose start time has changed
+test_pid_reuse_between_stages() {
+	local log="$WORK_DIR/pid_reuse.log" start_file="$WORK_DIR/pid_start"
+	: > "$log"
+	(
+		# shellcheck disable=SC1091
+		source "$SRC_DIR/vpn-manager" > /dev/null 2>&1
+		set +e
+		validate_openvpn_process() { return 0; }
+		is_real_openvpn_process() { return 0; }
+		wait_for_pids_exit() { return 0; }
+		process_start_time() { cat "$start_file"; }
+		kill() { echo "kill $*" >> "$log"; }
+		sudo() { echo "sudo $*" >> "$log"; }
+		echo 100 > "$start_file"
+		remember_pid_starts "4242"
+		attempt_forceful_termination "4242" > /dev/null 2>&1
+		echo "-- reused" >> "$log"
+		echo 200 > "$start_file"
+		attempt_forceful_termination "4242" > /dev/null 2>&1
+		attempt_sudo_termination "4242" > /dev/null 2>&1
+		attempt_graceful_termination "4242" > /dev/null 2>&1
+	)
+	if [[ $(sed -n '1p' "$log") == "kill -KILL 4242" && $(sed -n '/-- reused/,$p' "$log" | grep -c 'kill') == 0 ]]; then
+		test_pass "a PID reused between cleanup stages is never signalled"
+	else
+		test_fail "a PID reused between cleanup stages is never signalled" "$(tr '\n' '|' < "$log")"
+	fi
+}
+
 # ---------------------------------------------------------------------------
 # 11. Shared libs: no guessable /tmp paths, symlinked dirs refused.
 # ---------------------------------------------------------------------------
@@ -1275,6 +1307,7 @@ test_cleanup_keeps_held_lock
 test_process_matching
 test_stale_pid_file_ignored
 test_cleanup_fast_and_graceful
+test_pid_reuse_between_stages
 test_shared_lib_paths
 test_detect_real_user
 test_kill_switch_netns

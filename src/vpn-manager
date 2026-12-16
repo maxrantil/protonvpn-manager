@@ -522,6 +522,45 @@ stop_vpn_process() {
     return 0
 }
 
+# --- PID reuse between escalation stages (#181) ------------------------------
+# A process's start time (clock ticks since boot, /proc/<pid>/stat field 22)
+# tells a reused PID apart: cleanup records it when it first lists the PIDs,
+# and every later signal skips a PID whose start time has changed (our
+# OpenVPN exited during the wait and another process took its number).
+declare -A PID_START=()
+
+# Print the start time of <pid>, or nothing. The command name (field 2) may
+# hold spaces or parentheses: the fields after it follow the last ')'.
+process_start_time() {
+    local stat rest
+    local -a _f=()
+    stat=$(cat "/proc/$1/stat" 2> /dev/null) || return 0
+    rest=${stat##*) }
+    # rest starts at field 3; field 22 is the 20th word of it
+    read -r -a _f <<< "$rest"
+    [[ ${_f[19]:-} =~ ^[0-9]+$ ]] && echo "${_f[19]}"
+    return 0
+}
+
+# Record the start time of each PID (newline-separated)
+remember_pid_starts() {
+    local pid
+    while IFS= read -r pid; do
+        [[ $pid =~ ^[0-9]+$ ]] || continue
+        PID_START[$pid]=$(process_start_time "$pid")
+    done <<< "$1"
+}
+
+# Is <pid> still the process recorded earlier? A PID never recorded, or one
+# whose start time can't be read, counts as unchanged (the other checks still
+# apply); one with a different start time does not.
+same_process_as_listed() {
+    local pid=$1 now
+    [[ -n ${PID_START[$pid]:-} ]] || return 0
+    now=$(process_start_time "$pid")
+    [[ -z $now || $now == "${PID_START[$pid]}" ]]
+}
+
 # Attempt graceful termination using TERM signal
 # Args: $1 = newline-separated PIDs
 # Returns: 0 on success
@@ -532,7 +571,9 @@ attempt_graceful_termination() {
         if [[ -z $pid ]]; then
             continue
         fi
-        if validate_openvpn_process "$pid"; then
+        if ! same_process_as_listed "$pid"; then
+            log_message "SECURITY: PID $pid was reused since it was listed; not signalled" "$VPN_LOG_FILE"
+        elif validate_openvpn_process "$pid"; then
             echo "  Sending TERM signal to process $pid..."
             # Root daemons ignore an unprivileged kill (EPERM); deliver TERM via
             # sudo so OpenVPN can shut down cleanly and restore routes.
@@ -558,7 +599,9 @@ attempt_forceful_termination() {
         if [[ -z $pid ]]; then
             continue
         fi
-        if validate_openvpn_process "$pid"; then
+        if ! same_process_as_listed "$pid"; then
+            log_message "SECURITY: PID $pid was reused since it was listed; not signalled" "$VPN_LOG_FILE"
+        elif validate_openvpn_process "$pid"; then
             echo "  Sending KILL signal to process $pid..."
             kill -KILL "$pid" 2> /dev/null || true
         else
@@ -579,7 +622,9 @@ attempt_sudo_termination() {
         if [[ -z $pid ]]; then
             continue
         fi
-        if validate_openvpn_process "$pid"; then
+        if ! same_process_as_listed "$pid"; then
+            log_message "SECURITY: PID $pid was reused since it was listed; not signalled" "$VPN_LOG_FILE"
+        elif validate_openvpn_process "$pid"; then
             echo "  Using sudo KILL on process $pid..."
             sudo kill -KILL "$pid" 2> /dev/null || true
         else
@@ -635,6 +680,8 @@ attempt_escalated_cleanup_with_timeout() {
     local start_time="$2"
     local max_cleanup_time="$3"
     local escalation_levels=("graceful" "forceful" "sudo" "pattern")
+    # Each process as first listed: later stages skip a reused PID (#181)
+    remember_pid_starts "$pids"
 
     for level in "${escalation_levels[@]}"; do
         local current_time
@@ -660,7 +707,7 @@ attempt_escalated_cleanup_with_timeout() {
                 echo "  Using validated PID-based process killing..."
                 # Only kill processes we've validated as OpenVPN
                 while IFS= read -r pid; do
-                    if [[ -n $pid ]] && is_real_openvpn_process "$pid"; then
+                    if [[ -n $pid ]] && same_process_as_listed "$pid" && is_real_openvpn_process "$pid"; then
                         sudo kill -KILL "$pid" 2> /dev/null || true
                     fi
                 done <<< "$pids"
