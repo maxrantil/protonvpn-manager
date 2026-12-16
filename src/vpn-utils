@@ -269,19 +269,35 @@ clear_stale_vpn_state() {
     remove_stale_server_routes || true
 }
 
-# Read KEY=value from the user's ~/.config/vpn/config (quotes stripped),
-# the file vpn-connector reads its opt-outs from. Never run as root for
-# another user's file: only unprivileged status code uses it. Same contract
-# as vpn-kill-switch's config_value and vpn-connector's
-# connector_config_value (last value wins, symlinked file ignored);
-# vpn-manager's get_config_value differs.
-# Args: $1 = key, $2 = default
+# The one reader of the user's ~/.config/vpn/config (#298): KEY=value lines,
+# the last one wins, one pair of surrounding quotes and trailing blanks or a
+# CR removed. A key that is not a plain name, a value with control
+# characters, an empty value, a missing file or a symlinked file give the
+# default. Never run as root for another user's file: callers that do pass
+# the real user's directory and validate the value themselves.
+# Args: $1 = key, $2 = default, $3 = config directory (default
+#       $VPN_CONFIG_DIR or ~/.config/vpn)
 vpn_config_value() {
-    local key="$1" default="${2:-}" value="" file="${VPN_CONFIG_DIR:-$HOME/.config/vpn}/config"
-    if [[ -f $file && ! -L $file ]]; then
-        value=$(grep -E "^${key}=" "$file" 2> /dev/null | tail -1 | cut -d= -f2- | tr -d "\"'") || true
+    local key=$1 default=${2:-} dir=${3:-${VPN_CONFIG_DIR:-$HOME/.config/vpn}}
+    local file="$dir/config" line value="" found=0
+    if [[ $key =~ ^[A-Za-z_][A-Za-z0-9_]*$ && -f $file && ! -L $file ]]; then
+        while IFS= read -r line || [[ -n $line ]]; do
+            [[ $line == "$key="* ]] || continue
+            value=${line#"$key="}
+            found=1
+        done < "$file"
     fi
-    echo "${value:-$default}"
+    if [[ $found == 1 ]]; then
+        value=${value%$'\r'}
+        value=${value%"${value##*[![:space:]]}"}
+        if [[ $value =~ ^\"(.*)\"$ || $value =~ ^\'(.*)\'$ ]]; then
+            value=${BASH_REMATCH[1]}
+        fi
+        # Quotes elsewhere were always dropped; control characters never pass
+        value=${value//[\"\']/}
+        [[ $value == *[[:cntrl:]]* ]] && value=""
+    fi
+    printf '%s\n' "${value:-$default}"
 }
 
 # The nameserver addresses in resolv.conf-style text on stdin, each once,
