@@ -76,6 +76,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- One reader for `~/.config/vpn/config` (#298): `vpn_config_value` in
+  `vpn-utils` replaces the copies in `vpn-kill-switch`, `vpn-connector` and
+  `vpn-manager`. The last value wins everywhere; `vpn-manager` used to return
+  every line of a key set twice, and to follow a symlinked config. Key names
+  are never a pattern, and values with control characters or a CR are handled.
 - The README no longer claims WCAG AA compliance (#203): it describes the
   screen-reader status report and `NO_COLOR` support, and says no formal
   audit has been done.

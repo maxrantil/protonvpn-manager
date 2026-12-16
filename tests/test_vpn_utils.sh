@@ -158,6 +158,31 @@ echo "VPN Utils Test Suite"
 echo "=================================="
 echo
 
+# --- vpn_config_value: the one reader of ~/.config/vpn/config (#298) ---
+test_config_value() {
+    local dir
+    dir=$(mktemp -d)
+    printf 'BLOCK_IPV6=false\nQUOTED="keep"\nSINGLE='"'"'one'"'"'\nTWICE=first\nTWICE=second\n# COMMENTED=yes\nCRLF=dos\r\nSPACES=trail   \nAXB=regex\nCTRL=a\033b\nEMPTY=\n' > "$dir/config"
+    assert_equals "false" "$(vpn_config_value BLOCK_IPV6 true "$dir")" "config: a plain value"
+    assert_equals "keep" "$(vpn_config_value QUOTED x "$dir")" "config: double quotes stripped"
+    assert_equals "one" "$(vpn_config_value SINGLE x "$dir")" "config: single quotes stripped"
+    assert_equals "second" "$(vpn_config_value TWICE x "$dir")" "config: the last value wins (one line, not two)"
+    assert_equals "dflt" "$(vpn_config_value COMMENTED dflt "$dir")" "config: a commented-out key is not read"
+    assert_equals "dos" "$(vpn_config_value CRLF x "$dir")" "config: a CRLF line has no trailing CR"
+    assert_equals "trail" "$(vpn_config_value SPACES x "$dir")" "config: trailing spaces trimmed"
+    assert_equals "dflt" "$(vpn_config_value A.B dflt "$dir")" "config: an invalid key name is never a pattern"
+    assert_equals "dflt" "$(vpn_config_value CTRL dflt "$dir")" "config: a value with control characters is refused"
+    assert_equals "dflt" "$(vpn_config_value EMPTY dflt "$dir")" "config: an empty value gives the default"
+    assert_equals "dflt" "$(vpn_config_value MISSING dflt "$dir")" "config: a missing key gives the default"
+    mv "$dir/config" "$dir/real"
+    ln -s "$dir/real" "$dir/config"
+    assert_equals "dflt" "$(vpn_config_value BLOCK_IPV6 dflt "$dir")" "config: a symlinked config is ignored"
+    rm -f "$dir/config"
+    assert_equals "dflt" "$(vpn_config_value BLOCK_IPV6 dflt "$dir")" "config: no config file gives the default"
+    rm -rf "$dir"
+}
+
+test_config_value
 test_notify_event_full
 test_notify_event_two_args
 test_notify_event_one_arg

@@ -1664,14 +1664,10 @@ connect_random() {
     connect_to_profile "$selected_profile"
 }
 
-# Read a value from ~/.config/vpn/config (KEY=value, quotes stripped)
+# Read a value from ~/.config/vpn/config (vpn-utils' reader, #298)
 # Args: $1 = key, $2 = default
 connector_config_value() {
-    local key="$1" default="${2:-}" value=""
-    if [[ -f "$CONFIG_DIR/config" && ! -L "$CONFIG_DIR/config" ]]; then
-        value=$(grep -E "^${key}=" "$CONFIG_DIR/config" 2> /dev/null | tail -1 | cut -d= -f2- | tr -d "\"'")
-    fi
-    echo "${value:-$default}"
+    vpn_config_value "$1" "${2:-}" "$CONFIG_DIR"
 }
 
 # Pick the lowest-latency profiles from candidates on stdin (see best-vpn-profile)

@@ -52,13 +52,9 @@ fi
 # tunnel and a refresh after a drop still allows the reconnect.
 SERVER_RECORD="$SESSION_DIR/kill_switch.server"
 
-# Read KEY=value from ~/.config/vpn/config (quotes stripped)
+# Read KEY=value from ~/.config/vpn/config (vpn-utils' reader, #298)
 config_value() {
-    local key="$1" default="${2:-}" value=""
-    if [[ -f "$CONFIG_DIR/config" && ! -L "$CONFIG_DIR/config" ]]; then
-        value=$(grep -E "^${key}=" "$CONFIG_DIR/config" 2> /dev/null | tail -1 | cut -d= -f2- | tr -d "\"'")
-    fi
-    echo "${value:-$default}"
+    vpn_config_value "$1" "${2:-}" "$CONFIG_DIR"
 }
 
 # Chain names for iptables rules
