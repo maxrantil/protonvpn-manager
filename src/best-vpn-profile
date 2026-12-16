@@ -18,7 +18,7 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 JOBS="${VPN_LATENCY_JOBS:-16}"              # parallel measurements
 PING_COUNT="${VPN_LATENCY_PINGS:-3}"        # echo requests per server
 TCP_TIMEOUT="${VPN_LATENCY_TCP_TIMEOUT:-2}" # seconds for the TCP fallback
-FAST_MAX_AGE=7200                           # `best` reuses results newer than this
+FAST_MAX_AGE=7200                           # `best` reuses results newer than this (= PERF_CACHE_MAX_AGE in vpn-utils)
 
 # Validate tunables
 [[ $JOBS =~ ^[0-9]+$ && $JOBS -ge 1 ]] || JOBS=16

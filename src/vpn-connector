@@ -1761,7 +1761,7 @@ best_server_connect() {
     local country_filter="${2:-}"
     local profiles best max_age=0
 
-    [[ $use_cache == "fast" ]] && max_age=7200
+    [[ $use_cache == "fast" ]] && max_age=$PERF_CACHE_MAX_AGE
 
     profiles=$(find_profiles_by_country "$country_filter") || return 1
     if [[ -z $profiles ]]; then
@@ -1930,8 +1930,8 @@ if [[ ${BASH_SOURCE[0]} == "${0}" ]]; then
                         echo "  Size: $cache_size"
                         echo "  Entries: $cache_entries"
 
-                        if [[ $cache_age -gt 7200 ]]; then
-                            echo -e "  \033[1;33mStatus: Expired (>2 hours)\033[0m"
+                        if [[ $cache_age -gt $PERF_CACHE_MAX_AGE ]]; then
+                            echo -e "  \033[1;33mStatus: Expired (>$((PERF_CACHE_MAX_AGE / 3600)) hours)\033[0m"
                         else
                             echo -e "  \033[1;32mStatus: Valid\033[0m"
                         fi

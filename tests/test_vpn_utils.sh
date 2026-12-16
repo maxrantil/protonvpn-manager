@@ -182,6 +182,16 @@ test_config_value() {
     rm -rf "$dir"
 }
 
+# --- one lifetime for the fastest-server cache (#192) ---
+test_perf_cache_max_age() {
+    local src="$PROJECT_ROOT/src" best_age literals
+    best_age=$(sed -n 's/^FAST_MAX_AGE=\([0-9]*\).*/\1/p' "$src/best-vpn-profile")
+    assert_equals "$best_age" "${PERF_CACHE_MAX_AGE:-unset}" "cache age: vpn-utils and best-vpn-profile agree"
+    literals=$(grep -nE '\b7200\b' "$src/vpn-connector" | grep -v '^[0-9]*:[[:space:]]*#' || true)
+    assert_equals "" "$literals" "cache age: vpn-connector uses the constant, not 7200"
+}
+
+test_perf_cache_max_age
 test_config_value
 test_notify_event_full
 test_notify_event_two_args
