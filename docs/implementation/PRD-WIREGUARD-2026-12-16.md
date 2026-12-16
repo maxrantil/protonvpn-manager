@@ -1,9 +1,9 @@
 # PRD: WireGuard connections alongside OpenVPN
 
-**Document Version**: 0.2 (draft, revised after review)
+**Document Version**: 0.2 (revised after review)
 **Date**: 2026-12-16
 **Author**: Doctor Hubert (with Claude Code assistance)
-**Status**: Draft, awaiting Doctor Hubert's approval
+**Status**: Approved 2026-12-16 by Doctor Hubert (v0.2)
 **Related Issues**: #223 (WireGuard support), #301 (DNS guard exemption, blocked by #223); history: #265 and PR #267 (the WireGuard fence)
 
 ---
@@ -171,7 +171,7 @@ The general-purpose review of v0.1: the core design is sound, so approve with ch
 
 ## 9. Approval
 
-- [ ] Doctor Hubert approves this PRD (then the PDR, then the GitHub issues)
+- [x] Doctor Hubert approved this PRD on 2026-12-16 (next: PDR-WIREGUARD-2026-12-16.md, then the GitHub issues)
 
 ## Appendix A: places that assume OpenVPN or `tun0` (from the review)
 
