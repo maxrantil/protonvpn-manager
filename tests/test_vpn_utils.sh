@@ -192,6 +192,33 @@ test_perf_cache_max_age() {
 }
 
 test_perf_cache_max_age
+# --- vpn_lock_dir: the private lock directory, shared by vpn-manager and
+#     vpn-connector (#178) ---
+test_vpn_lock_dir() {
+    local base out rc
+    base=$(mktemp -d)
+    out=$(XDG_RUNTIME_DIR="$base/run" TMPDIR="$base/tmp" bash -c 'mkdir -p "$XDG_RUNTIME_DIR"; source "$0/src/vpn-utils"; vpn_lock_dir' "$PROJECT_ROOT" 2> /dev/null) || true
+    assert_equals "$base/run/vpn 700" "$out $(stat -c %a "$base/run/vpn" 2> /dev/null)" "lock dir: created private under XDG_RUNTIME_DIR"
+
+    mkdir -p "$base/loose/vpn" && chmod 755 "$base/loose/vpn"
+    rc=0
+    out=$(XDG_RUNTIME_DIR="$base/loose" bash -c 'source "$0/src/vpn-utils"; vpn_lock_dir' "$PROJECT_ROOT" 2>&1) || rc=$?
+    assert_equals "1 insecure" "$rc $([[ $out == *"insecure permissions"* ]] && echo insecure)" "lock dir: a group/other-readable one is refused"
+
+    mkdir -p "$base/elsewhere" "$base/linked" && chmod 700 "$base/elsewhere"
+    ln -s "$base/elsewhere" "$base/linked/vpn"
+    rc=0
+    out=$(XDG_RUNTIME_DIR="$base/linked" bash -c 'source "$0/src/vpn-utils"; vpn_lock_dir' "$PROJECT_ROOT" 2>&1) || rc=$?
+    assert_equals "1" "$rc" "lock dir: a symlink is refused"
+
+    mkdir -p "$base/ro" "$base/tmp" && chmod 500 "$base/ro"
+    out=$(XDG_RUNTIME_DIR="$base/ro" TMPDIR="$base/tmp" bash -c 'source "$0/src/vpn-utils"; vpn_lock_dir' "$PROJECT_ROOT" 2> /dev/null) || true
+    assert_equals "fallback 700" "$([[ $out == "$base/tmp/vpn."* ]] && echo fallback) $(stat -c %a "$out" 2> /dev/null)" "lock dir: falls back to a private mktemp directory"
+    chmod 700 "$base/ro"
+    rm -rf "$base"
+}
+
+test_vpn_lock_dir
 test_config_value
 test_notify_event_full
 test_notify_event_two_args

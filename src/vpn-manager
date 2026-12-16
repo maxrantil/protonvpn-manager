@@ -37,26 +37,8 @@ secure_user_dir "$LOG_DIR" || exit 1
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/vpn"
 secure_user_dir "$CACHE_DIR" || exit 1
 
-# Security: Use XDG runtime directory for lock files (prevents symlink attacks)
-LOCK_DIR="${XDG_RUNTIME_DIR:-/run/user/$UID}/vpn"
-if [[ ! -d $LOCK_DIR ]]; then
-    # Fallback uses an unpredictable private directory (never a guessable /tmp name)
-    (umask 077 && mkdir -p "$LOCK_DIR") 2> /dev/null || LOCK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/vpn.XXXXXXXXXX") || {
-        echo "ERROR: Cannot create secure lock directory" >&2
-        exit 1
-    }
-fi
-
-# Verify the lock directory is ours, not a symlink, and private
-if [[ -L $LOCK_DIR ]] || [[ "$(stat -c '%u' "$LOCK_DIR" 2> /dev/null)" != "$EUID" ]]; then
-    echo "ERROR: Lock directory is not owned by current user: $LOCK_DIR" >&2
-    exit 1
-fi
-actual_perms=$(stat -c '%a' "$LOCK_DIR" 2> /dev/null)
-if [[ $actual_perms != "700" ]]; then
-    echo "ERROR: Lock directory has insecure permissions: $actual_perms" >&2
-    exit 1
-fi
+# Lock files live in the private runtime directory (vpn-utils, #178)
+LOCK_DIR=$(vpn_lock_dir) || exit 1
 
 # PID file of the OpenVPN daemon (root-owned). Like VPN_SESSION_DIR, the
 # location can be overridden so that tests never touch the system's file

@@ -269,6 +269,31 @@ clear_stale_vpn_state() {
     remove_stale_server_routes || true
 }
 
+# Print the private directory for this user's lock files:
+# $XDG_RUNTIME_DIR/vpn (default /run/user/$UID/vpn), created mode 700, or,
+# when that can't be created, an unpredictable mktemp directory (never a
+# guessable /tmp name). Refuses one that is a symlink, not owned by this
+# user, or not mode 700 (#180, #178). Returns: 1 with a message on stderr.
+vpn_lock_dir() {
+    local dir="${XDG_RUNTIME_DIR:-/run/user/$UID}/vpn" mode
+    if [[ ! -d $dir ]]; then
+        (umask 077 && mkdir -p -- "$dir") 2> /dev/null || dir=$(mktemp -d "${TMPDIR:-/tmp}/vpn.XXXXXXXXXX") || {
+            echo "ERROR: Cannot create secure lock directory" >&2
+            return 1
+        }
+    fi
+    if [[ -L $dir ]] || [[ "$(stat -c '%u' -- "$dir" 2> /dev/null)" != "$EUID" ]]; then
+        echo "ERROR: Lock directory is not owned by current user: $dir" >&2
+        return 1
+    fi
+    mode=$(stat -c '%a' -- "$dir" 2> /dev/null)
+    if [[ $mode != "700" ]]; then
+        echo "ERROR: Lock directory has insecure permissions: $mode" >&2
+        return 1
+    fi
+    printf '%s\n' "$dir"
+}
+
 # How long the fastest-server measurements stay valid (seconds): `vpn
 # connect --fast` reuses them, and the cache status calls older ones expired.
 # best-vpn-profile keeps its own FAST_MAX_AGE (it sources no library); a test
