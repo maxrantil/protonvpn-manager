@@ -17,7 +17,7 @@
 ### **Development**
 
 - **[`DEVELOPER_GUIDE.md`](DEVELOPER_GUIDE.md)** - Development guidelines and standards
-- **[`../CLAUDE.md`](../CLAUDE.md)** - Project philosophy and development workflow
+- **`CLAUDE.md`** (in the maintainer's checkout only) - development workflow
 
 ## 🎯 **Quick Start**
 
@@ -39,13 +39,10 @@ cat docs/USER_GUIDE.md
 ### **For Developers**
 
 ```bash
-# 1. Read the philosophy
-cat CLAUDE.md
-
-# 2. Understand the architecture
+# 1. Understand the architecture
 cat docs/ARCHITECTURE_OVERVIEW.md
 
-# 3. Follow development guidelines
+# 2. Follow the development guidelines and workflow
 cat docs/DEVELOPER_GUIDE.md
 ```
 
@@ -111,7 +108,7 @@ This is a **simple, focused VPN management tool** following the Unix philosophy:
 
 ### For Developers
 
-1. Read [`../CLAUDE.md`](../CLAUDE.md) for project philosophy
+1. Read [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) for the workflow and project philosophy
 2. Review [`DEVELOPER_GUIDE.md`](DEVELOPER_GUIDE.md) for coding standards
 3. Study [`ARCHITECTURE_OVERVIEW.md`](ARCHITECTURE_OVERVIEW.md) for system design
 
