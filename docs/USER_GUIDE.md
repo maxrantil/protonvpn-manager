@@ -1,7 +1,6 @@
 # Simple VPN Manager - User Guide
 
-**Version:** vpn-simple branch
-**Last Updated:** September 28, 2025
+**Version:** the `master` branch (see CHANGELOG.md for changes)
 **System Status:** Simple, Focused VPN Tool
 
 ## Table of Contents
@@ -63,7 +62,6 @@ sudo pacman -S bc iproute2
 ```bash
 git clone https://github.com/maxrantil/protonvpn-manager.git
 cd protonvpn-manager
-git checkout vpn-simple  # Use the simplified version
 ```
 
 2. **Add your VPN credentials**:

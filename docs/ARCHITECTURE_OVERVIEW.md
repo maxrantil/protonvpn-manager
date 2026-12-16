@@ -1,7 +1,6 @@
 # Simple VPN Manager - Architecture Overview
 
-**Version:** vpn-simple branch
-**Last Updated:** September 28, 2025
+**Version:** the `master` branch (see CHANGELOG.md for changes)
 **Architecture Status:** Simplified Unix-style Tool
 
 ## Table of Contents
