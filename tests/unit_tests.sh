@@ -277,6 +277,14 @@ run_unit_tests() {
         else
             log_test "FAIL" "$suite: Some tests failed"
             echo "$suite_output" | tail -20
+            # run_tests.sh drops this suite's output unless VERBOSE: it shows
+            # this file instead (#327)
+            if [[ -n ${FOCUSED_FAILURE_LOG:-} ]]; then
+                {
+                    echo "--- $suite"
+                    tail -40 <<< "$suite_output"
+                } >> "$FOCUSED_FAILURE_LOG"
+            fi
             FAILED_TESTS+=("$suite")
             TESTS_FAILED=$((TESTS_FAILED + 1))
             failed_suites=$((failed_suites + 1))

@@ -159,14 +159,25 @@ run_test_suite() {
 
         # Source the test suite and run its function
         # This allows TESTS_PASSED/TESTS_FAILED to accumulate in parent shell
+        # Without VERBOSE the suite's output is dropped, but a failing
+        # sub-script's output is kept in this file and shown below (#327)
+        local failure_log=""
+        failure_log=$(mktemp) || failure_log=""
+        export FOCUSED_FAILURE_LOG="$failure_log"
+        local suite_exit_code=0
         if [[ $VERBOSE -eq 1 ]]; then
             # shellcheck disable=SC1090
-            source "$test_script" && "$test_function"
+            source "$test_script" && "$test_function" || suite_exit_code=$?
         else
             # shellcheck disable=SC1090
-            source "$test_script" > /dev/null 2>&1 && "$test_function" > /dev/null 2>&1
+            source "$test_script" > /dev/null 2>&1 && "$test_function" > /dev/null 2>&1 || suite_exit_code=$?
         fi
-        local suite_exit_code=$?
+        if [[ $VERBOSE -ne 1 && -s $failure_log ]]; then
+            echo "Output of the failing sub-scripts (last 40 lines each):"
+            cat -- "$failure_log"
+        fi
+        [[ -n $failure_log ]] && rm -f -- "$failure_log"
+        unset FOCUSED_FAILURE_LOG
 
         # Suites share this shell: never let one suite's isolated HOME, sudo
         # guard or mocks change the next suite's results

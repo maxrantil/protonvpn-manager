@@ -382,7 +382,7 @@ test_failed_sub_script_is_counted() {
         mkdir -p "$proj/tests/$(dirname "$rel")"
         printf '#!/bin/bash\necho %q >> "%s"\n' "$rel" "$WORK_DIR/sub_ran.log" > "$proj/tests/$rel"
     done
-    echo 'exit 1' >> "$proj/tests/unit/test_hardening.sh"
+    printf 'echo "the-failing-check-FAIL-MARKER"\nexit 1\n' >> "$proj/tests/unit/test_hardening.sh"
     rm -f "$WORK_DIR/sub_ran.log"
 
     local out
@@ -405,6 +405,10 @@ test_failed_sub_script_is_counted() {
     ran=$(sort -u "$WORK_DIR/sub_ran.log" 2> /dev/null | wc -l)
     [[ $ran -eq ${#subs[@]} ]]
     report $? "the sub-scripts after a failing one still run" "ran $ran of ${#subs[@]}"
+    # Without VERBOSE the suite's output goes nowhere: what failed must still
+    # show, or a CI failure can't be told apart from a flake (#327)
+    grep -q "the-failing-check-FAIL-MARKER" <<< "$out"
+    report $? "a failing sub-script's output is shown, also without VERBOSE" "$(tail -5 <<< "$out")"
 }
 
 # Suites that run the real scripts are only safe as long as something runs

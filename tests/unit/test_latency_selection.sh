@@ -134,16 +134,26 @@ check "cache lines have 4 tab-separated fields" "0" "$(awk -F '\t' 'NF != 4' "$c
 # 4. ICMP is preferred over TCP: a TCP-only answer must not win
 LISTEN_PORT=""
 if command -v python3 > /dev/null 2>&1; then
-	LISTEN_PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
+	# The listener picks its own port and writes it only once it listens: no
+	# port another process can take in between, and no fixed sleep that a
+	# slow CI runner outlasts (#327)
+	PORT_FILE="$WORK_DIR/listen.port"
 	python3 -c "
-import socket
-s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-s.bind(('127.0.0.1', $LISTEN_PORT)); s.listen(64)
+import os, socket, sys
+s = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen(64)
+tmp = sys.argv[1] + '.tmp'
+with open(tmp, 'w') as f: f.write(str(s.getsockname()[1]))
+os.rename(tmp, sys.argv[1])
 while True:
     c, _ = s.accept(); c.close()
-" &
+" "$PORT_FILE" &
 	LISTENER_PID=$!
-	sleep 0.5
+	for _ in $(seq 100); do
+		[[ -s $PORT_FILE ]] && break
+		sleep 0.05
+	done
+	LISTEN_PORT=$(cat "$PORT_FILE" 2> /dev/null)
+	[[ $LISTEN_PORT =~ ^[0-9]+$ ]] || LISTEN_PORT=""
 fi
 if [[ -n $LISTEN_PORT ]]; then
 	ovpn tcp-1 127.0.0.1 "$LISTEN_PORT" tcp
