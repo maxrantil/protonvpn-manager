@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- An error log entry is always one line (#170): newlines and other control
+  characters in a message become spaces, so text that reaches an error
+  message can't write a forged-looking entry of its own.
 - `vpn cleanup` and `vpn disconnect` never signal a reused PID (#181). Each
   OpenVPN process's start time is recorded when it is first listed, and the
   TERM, KILL and sudo KILL stages skip a PID whose start time has changed
