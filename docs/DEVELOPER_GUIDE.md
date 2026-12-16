@@ -128,6 +128,18 @@ Every script must start with:
 # ABOUTME: Additional context if needed
 ```
 
+**Function Headers** (#187): every function that is more than a one-line
+helper has a comment directly above it that says what it does (not how),
+then `Args:` for its parameters and `Returns:` when the exit status means
+more than success. Keep it true: change it when the function changes.
+Self-explanatory one-liners (`usage`, `err`, `is_port`) need none.
+
+```bash
+# Is <path> a regular file that really lies inside LOCATIONS_DIR (also
+# when it is a symlink)? Args: $1 = path. Returns: 0 inside, 1 not
+inside_locations() {
+```
+
 **Function Structure:**
 
 ```bash

@@ -12,6 +12,7 @@ THROUGHPUT_MAX_LINES=5000
 THROUGHPUT_WINDOW_DAYS=30
 THROUGHPUT_SAMPLES=3
 
+# The current time in epoch seconds; SPEEDTEST_NOW overrides it (tests)
 throughput_now() {
     local now=${SPEEDTEST_NOW:-}
     [[ $now =~ ^[1-9][0-9]{0,11}$ ]] || now=$(date +%s)

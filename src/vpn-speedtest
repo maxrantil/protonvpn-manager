@@ -268,6 +268,8 @@ measure_profile() {
     run_child /dev/null "$VPN_DIR/vpn-manager" stop
 }
 
+# Print the medians per profile (last 30 days) and the profiles proposed
+# for quarantine, with the command to do it; history only
 show_report() {
     local report proposals
     report=$(throughput_report)
@@ -292,6 +294,9 @@ show_report() {
 
 # --- main --------------------------------------------------------------------
 
+# Parse the arguments, then either show the report or measure the given
+# profiles (or --all, after confirming), holding the speedtest lock and
+# restoring the original connection afterwards
 main() {
     local all=0 upload=0 yes=0 report=0 arg path
     local -a profiles=()

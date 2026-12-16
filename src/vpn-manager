@@ -134,6 +134,9 @@ view_logs() {
     done
 }
 
+# Print the external IP (ipinfo.io, 5 s timeout), cached for 30 s in the
+# private cache directory (a symlinked cache file is removed, not read);
+# "Unable to determine" when the lookup fails
 get_cached_external_ip() {
     # Security: Use XDG cache directory with atomic writes (HIGH-3)
     local cache_file="$CACHE_DIR/external_ip.cache"
@@ -219,6 +222,9 @@ validate_credentials() {
     return 0
 }
 
+# Print the PID of this tool's OpenVPN: from the PID file when it names a
+# validated OpenVPN process, otherwise from a validated process search.
+# Returns: 1 when none runs
 get_vpn_pid() {
     local pid_from_file pid
 
@@ -243,6 +249,8 @@ get_vpn_pid() {
     return 1
 }
 
+# Does this tool's OpenVPN run (get_vpn_pid, checked with kill -0 or ps,
+# which also sees a root process)? Returns: 0 running
 is_vpn_running() {
     local pid
     pid=$(get_vpn_pid)
@@ -262,6 +270,8 @@ is_vpn_running() {
     return 1
 }
 
+# Warn when more than one OpenVPN process runs (they fight over routes and
+# CPU) and suggest `vpn cleanup`. Returns: 1 when there are several
 check_process_health() {
     local process_count pids
     pids=$(pgrep -f "$OPENVPN_PGREP_PATTERN" 2> /dev/null || true)
@@ -290,6 +300,7 @@ get_vpn_interface() {
     ip link show 2> /dev/null | awk -F': ' '$2 ~ /^tun[0-9]+/ { sub(/@.*/, "", $2); print $2; exit }'
 }
 
+# Print the VPN gateway: the "via" of the tunnel's 0.0.0.0/1 route
 get_vpn_gateway() {
     local interface
     interface=$(get_vpn_interface)
@@ -303,6 +314,7 @@ get_interface_ip() {
     ip addr show "$1" 2> /dev/null | awk '$1 == "inet" { split($2, a, "/"); print a[1]; exit }'
 }
 
+# Print how many tun interfaces exist
 count_tunnels() {
     ip link show 2> /dev/null | awk -F': ' '$2 ~ /^tun[0-9]+/ { n++ } END { print n + 0 }'
 }
@@ -327,6 +339,9 @@ show_dns_state() {
     done
 }
 
+# `vpn status`: connection, interface, addresses, DNS state, kill switch
+# and the external IP (last, as it may take a moment). With
+# VPN_ACCESSIBLE_MODE or SCREEN_READER set, the plain-text report is used
 show_status() {
     # Check for accessibility mode first
     if [[ -n ${VPN_ACCESSIBLE_MODE:-} ]] || [[ -n ${SCREEN_READER:-} ]]; then
@@ -436,6 +451,10 @@ stop_vpn() {
     return "$rc"
 }
 
+# Stop this tool's OpenVPN (TERM, waiting for it to exit, escalating if it
+# won't) and remove the session files; stop_vpn then releases the DNS and
+# the kill switch. A VPN that is not running only gets its session files
+# cleaned. Returns: 0 stopped or nothing to stop
 stop_vpn_process() {
     echo -e "\033[1;33mStopping VPN connection...\033[0m"
     log_message "VPN stop requested" "$VPN_LOG_FILE"
@@ -742,6 +761,9 @@ perform_emergency_process_group_cleanup() {
     fi
 }
 
+# Stop every validated OpenVPN process, escalating TERM, KILL, sudo KILL
+# within 30 s (a reused PID is never signalled, #181).
+# Args: $1 = "true" to force. Returns: 0 when none remains
 hierarchical_process_cleanup() {
     local force="${1:-false}"
     local max_cleanup_time=30
@@ -786,6 +808,8 @@ hierarchical_process_cleanup() {
     fi
 }
 
+# `vpn kill`: forced process cleanup, then the session files and tunnel
+# interfaces. Returns: 1 when processes remain
 kill_all_vpn() {
     echo -e "\033[1;33mForce killing all VPN processes...\033[0m"
     log_message "Force kill all VPN processes requested" "$VPN_LOG_FILE"
@@ -801,6 +825,8 @@ kill_all_vpn() {
     fi
 }
 
+# Remove the session copies of the profile and credentials, the PID file,
+# and lock files nobody holds (a held lock is left alone)
 cleanup_files() {
     # Remove the connector's root-owned session copies of profile/credentials
     local session_dir="${VPN_SESSION_DIR:-/run/protonvpn-manager-session}"
@@ -834,6 +860,8 @@ remove_lock_if_free() {
     return 0
 }
 
+# Take down and delete leftover tun interfaces (their routes go with them);
+# nothing else in the routing table is touched
 cleanup_routes_light() {
     # Lightweight cleanup for regular disconnect - no NetworkManager restart
 
@@ -861,6 +889,10 @@ cleanup_routes_light() {
     # release_vpn_network_state after stop_vpn
 }
 
+# `vpn cleanup`: stop every OpenVPN process, then remove the session files,
+# tunnel interfaces, caches, and what a dead VPN left behind (DNS entry,
+# guards, kill switch: clear_stale_vpn_state). Returns: 1 when processes
+# remain
 full_cleanup() {
     echo -e "\033[1;33mPerforming VPN cleanup...\033[0m"
     log_message "Full cleanup requested" "$VPN_LOG_FILE"
@@ -888,6 +920,8 @@ full_cleanup() {
     fi
 }
 
+# `vpn emergency-reset`: full cleanup, then restart NetworkManager (runit's
+# sv, systemctl, or service) to recover a broken network
 emergency_network_reset() {
     echo -e "\033[1;31m⚠️  EMERGENCY NETWORK RESET - This will disrupt internet temporarily!\033[0m"
     log_message "Emergency network reset requested" "$VPN_LOG_FILE"
@@ -914,6 +948,8 @@ emergency_network_reset() {
     notify_event "process_health" "Emergency network reset"
 }
 
+# The plain-text `vpn status` for screen readers and NO_COLOR: the same
+# facts as show_status, without boxes, colours or symbols
 show_status_accessible() {
     echo "VPN Status Report - Updated $(date '+%B %d, %Y at %I:%M %p')"
     echo

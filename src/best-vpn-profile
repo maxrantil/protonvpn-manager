@@ -263,6 +263,9 @@ skip_quarantined_profiles() {
 	fi
 }
 
+# Print the name of the fastest profile (of a country), reusing results
+# newer than <max_age>. Args: $1 = max age (s), $2 = country (optional).
+# Returns: 1 when no server answered
 best_profile_name() {
 	local max_age="$1" country="${2:-}" best
 	best=$(list_profiles "$country" | rank_profiles "$max_age" | head -1 | cut -f2) || true
