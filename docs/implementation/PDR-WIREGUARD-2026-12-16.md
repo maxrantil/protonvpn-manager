@@ -58,7 +58,8 @@ A new `src/vpn-wireguard` holds the WireGuard functions. **PR 1** adds it to `in
   - it refuses a symlink and reads the profile with one open of at most 64 KiB, stripping CRLF;
   - the allowlist is PRD FR1. Keys must match `^[A-Za-z0-9+/]{43}=$`. Key names are compared without case, so `postup` and `PostUp` are both refused. One `[Interface]` and one `[Peer]` only.
   - `Endpoint` must be an `is_unicast_ipv4` address and a port from 1 to 65535. `Address` is IPv4/32; an IPv6 part is dropped with a note (FR4). `MTU` is clamped to 1280-1420 (default 1420).
-  - **`DNS` is required**: a profile without it is refused, because DNS would otherwise go nowhere safe.
+  - **`DNS` is required**: a profile without it is refused, because DNS would otherwise go nowhere safe. Proton's current configs list two servers (`DNS = 10.2.0.1, 2a07:b944::2:1`) and two addresses (`Address = 10.2.0.2/32, 2a07:b944::2:2/128`). The parser keeps the IPv4 entries and drops the IPv6 ones with a note, rather than refusing.
+  - `PersistentKeepalive` is accepted (Proton sets 25) and carried into the `setconf` text.
   - It prints the record values on stdout and the `setconf` text on fd 3. The text holds only the private key, peer key, optional preshared key, endpoint, `AllowedIPs = 0.0.0.0/0` and `PersistentKeepalive = 25`.
 - **`wg_setup`, `wg_teardown`, `wg_rollback`** follow D3 and D4. Every `ip` and `wg` call uses fixed argument positions and `--` where supported. They run with absolute paths, as root (`sudo -n` from the connector, directly in the hooks).
 - **`wg_handshake_age <if>`** prints the seconds since the last handshake, or nothing, from `wg show wgproton0 latest-handshakes`.
