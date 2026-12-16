@@ -269,6 +269,13 @@ clear_stale_vpn_state() {
     remove_stale_server_routes || true
 }
 
+# How long the fastest-server measurements stay valid (seconds): `vpn
+# connect --fast` reuses them, and the cache status calls older ones expired.
+# best-vpn-profile keeps its own FAST_MAX_AGE (it sources no library); a test
+# keeps the two equal (#192)
+# shellcheck disable=SC2034  # used by vpn-connector, which sources this
+PERF_CACHE_MAX_AGE=7200
+
 # The one reader of the user's ~/.config/vpn/config (#298): KEY=value lines,
 # the last one wins, one pair of surrounding quotes and trailing blanks or a
 # CR removed. A key that is not a plain name, a value with control
