@@ -806,7 +806,7 @@ find_profiles_raw() {
 
     # Security: CRITICAL - Validate country code format and reject dangerous inputs
     if ! validate_country_code "$country_code"; then
-        echo -e "\033[1;31mError: Invalid country code '$country_code' - security validation failed\033[0m" >&2
+        vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_CONFIG" "Invalid country code '$country_code' - security validation failed"
         echo -e "Supported country codes: se, dk, no, nl, de, ch, us, uk, fr, ca, jp, au" >&2
         echo -e "\033[1;33mNote: Only alphanumeric 2-character codes are allowed\033[0m" >&2
         return 1
@@ -1055,7 +1055,8 @@ validate_connection_prerequisites() {
     # Security: Verify OpenVPN binary exists at trusted path (Issue #165, HIGH-severity)
     # Prevents privilege escalation via PATH manipulation
     if [[ ! -x $OPENVPN_BINARY ]]; then
-        echo "ERROR: OpenVPN not found at trusted path: $OPENVPN_BINARY" >&2
+        vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_DEPENDENCY" \
+            "OpenVPN not found at trusted path: $OPENVPN_BINARY" "" "Install it: sudo pacman -S openvpn"
         log_message "SECURITY: OpenVPN binary not found at trusted path" "$CONNECTION_LOG"
         return 1
     fi
@@ -1102,7 +1103,7 @@ start_openvpn_daemon() {
     # and then letting root read it again would be a time-of-check/time-of-use
     # race (anything running as the user could swap the file in between).
     profile_text=$(head -c 1048576 "$profile_path" 2> /dev/null) || {
-        echo "ERROR: Cannot read profile: $profile_path" >&2
+        vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_FILE_ACCESS" "Cannot read profile: $profile_path"
         return 1
     }
     if ! validate_profile_content "$profile_path" "$profile_text"; then
@@ -1110,19 +1111,19 @@ start_openvpn_daemon() {
         return 1
     fi
     credentials_text=$(head -c 4096 "$CREDENTIALS_FILE" 2> /dev/null) || {
-        echo "ERROR: Cannot read credentials: $CREDENTIALS_FILE" >&2
+        vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_FILE_ACCESS" "Cannot read credentials: $CREDENTIALS_FILE"
         return 1
     }
 
     if ! prepare_session_dir ||
         ! printf '%s\n' "$profile_text" | write_session_file profile.ovpn 600 ||
         ! printf '%s\n' "$credentials_text" | write_session_file credentials 600; then
-        echo "ERROR: Cannot prepare root-owned session files in $SESSION_DIR" >&2
+        vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_PERMISSION" "Cannot prepare root-owned session files in $SESSION_DIR"
         return 1
     fi
     keep_previous_openvpn_log
     if ! write_session_file openvpn.log 640 < /dev/null; then
-        echo "ERROR: Cannot prepare root-owned session files in $SESSION_DIR" >&2
+        vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_PERMISSION" "Cannot prepare root-owned session files in $SESSION_DIR"
         return 1
     fi
 
@@ -1155,7 +1156,8 @@ start_openvpn_daemon() {
         --writepid "$VPN_PID_FILE" \
         --log "$OPENVPN_LOG" \
         --verb 3; then
-        echo "ERROR: OpenVPN could not be started (sudo denied, or the profile/options are invalid); see $OPENVPN_LOG" >&2
+        vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_PROCESS" \
+            "OpenVPN could not be started (sudo denied, or the profile/options are invalid)" "" "See $OPENVPN_LOG"
         log_message "OpenVPN failed to start for $profile_path" "$CONNECTION_LOG"
         return 1
     fi

@@ -246,14 +246,21 @@ connect_to_server() {
 #### 5. Error Handler (`vpn-error-handler`)
 
 **Purpose**: Centralized error handling
-**Size**: ~275 lines
-**Key Functions**: Error message formatting, recovery suggestions
+**Key Functions**: `vpn_error` and its helpers (`file_not_found_error`,
+`permission_error`, `dependency_error`, ...): a severity marker, the message,
+a suggestion, and one line in `~/.local/state/vpn/vpn_errors.log`
 
-#### 6. Config Fixer (`fix-ovpn-configs`)
+**Which style where** (#179):
 
-**Purpose**: OpenVPN config validation
-**Size**: ~280 lines
-**Key Functions**: Config file validation, common issue fixing
+- **User-facing commands** (`vpn`, `vpn-connector`, `vpn-manager`) report a
+  failure the user must act on with `vpn_error` or a helper, so it is also in
+  the error log.
+- **Libraries and root code** (`vpn-utils`, `vpn-validators`, the
+  NetworkManager hooks, root paths of `vpn-kill-switch`) print plain
+  messages to stderr. They must not depend on the error handler: the hooks
+  never load it, and root must not write into the user's error log.
+- **Failures before logging works** (setting up the log files themselves)
+  stay plain `ERROR:` lines on stderr.
 
 ### Adding New Functionality
 
