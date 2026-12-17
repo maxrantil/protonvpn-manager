@@ -162,9 +162,6 @@ read_session_file() {
     { run_privileged cat -- "$SESSION_DIR/$1" 2> /dev/null || true; } | tr -d '\r'
 }
 
-is_port() {
-    [[ $1 =~ ^[0-9]{1,5}$ ]] && ((10#$1 >= 1 && 10#$1 <= 65535))
-}
 
 # A comma list of 1-15 ports (one rule each, so the list is kept short)
 is_port_list() {

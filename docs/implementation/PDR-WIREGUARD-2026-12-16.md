@@ -1,9 +1,9 @@
 # PDR: WireGuard connections alongside OpenVPN
 
-**Document Version**: 0.3 (draft, revised after the core review and the security re-score)
+**Document Version**: 0.3 (revised after the core review and the security re-score)
 **Date**: 2026-12-16
 **Author**: Doctor Hubert (with Claude Code assistance)
-**Status**: Draft, awaiting Doctor Hubert's approval
+**Status**: Approved 2026-12-17 by Doctor Hubert (v0.3); delivery issues #355-#361
 **PRD**: PRD-WIREGUARD-2026-12-16.md v0.2 (approved 2026-12-16)
 **Related Issues**: #223, #301
 
@@ -42,6 +42,7 @@ It holds `KEY=value` lines:
   - `address` must be IPv4/32 and not `127.0.0.0/8`;
   - `started` must be numeric.
 - The record never names the profile: the reconnect hook keeps using the existing reconnect state (`last_profile` with its integrity hash).
+- **A record is never trusted alone (PR 1 review):** a crash or kill leaves `state=up` behind. Readers (PR 2) count a session as running only when `vpn_is_ours` confirms it: this tool's OpenVPN process, or the `wgproton0` link. A `pending` record on a live session (the `up` rewrite failed, which warns) counts as running too when `vpn_is_ours` confirms it, apart from the 15 s setup grace for the hooks (D8).
 
 **State rules:**
 
@@ -81,7 +82,7 @@ Each step is checked, and a failure runs `wg_rollback`, which undoes the complet
 5. **Endpoint route.** Save any existing route to `<endpoint>/32` into the record as validated fields (`prev_via` passes `is_unicast_ipv4`, `prev_dev` matches the interface pattern; the command is rebuilt from them, never replayed as text), then `ip -4 route replace <endpoint>/32 via <gw> dev <uplink>`, using the lowest-metric default route (`default_routes`). With no default route, refuse.
 6. `ip -4 route replace 0.0.0.0/1 dev wgproton0`, and the same for `128.0.0.0/1`.
 7. **DNS** through the existing `vpn-dns-update`, with `script_type=up dev=wgproton0 foreign_option_1="dhcp-option DNS <dns>"`. The value is read from the record and re-checked with `is_unicast_ipv4` right before use. Then the IPv6 guard and the DNS guard, as in `apply_leak_protection`.
-8. **Handshake wait.** Ping `<dns>` (`ping -c 1 -W 1 -I wgproton0`) and poll `wg_handshake_age` every 0.2 s, for at most 10 s. On success, record `state=up`, refresh the kill switch for the new session (dropping the old server), and check DNS with `vpn_dns_state`, which warns when NetworkManager rewrote `resolv.conf` (#295).
+8. **Handshake wait.** The DNS server is first checked to route through `wgproton0` (`ip -4 route get <dns>`). The parser allows a private DNS, as Proton's 10.2.0.1 is, but one on the LAN would leak; such a profile rolls back. Ping `<dns>` (`ping -c 1 -W 1 -I wgproton0`) and poll `wg_handshake_age` every 0.2 s, for at most 10 s. On success, record `state=up`, refresh the kill switch for the new session (dropping the old server), and check DNS with `vpn_dns_state`, which warns when NetworkManager rewrote `resolv.conf` (#295).
 
 ### D4 Rollback and teardown
 
@@ -272,4 +273,4 @@ Setup is about 12 `ip`/`wg` calls plus the handshake, so a connect takes about 1
 
 ## 10. Approval
 
-- [ ] Doctor Hubert approves this PDR (then the GitHub issues per §7)
+- [x] Doctor Hubert approved this PDR on 2026-12-17. Issues: #355 (PR 1) to #361 (PR 7)

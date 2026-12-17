@@ -1151,8 +1151,16 @@ start_openvpn_daemon() {
         return 1
     fi
     keep_previous_openvpn_log
+    # The session record (#355): which VPN runs, from when; pending until
+    # the tunnel is up (handle_connection_success)
+    SESSION_STARTED=$(date +%s)
+    if ! session_record_text openvpn tun0 "$SESSION_STARTED" pending | write_session_file vpn.state 640; then
+        vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_PERMISSION" "Cannot write the session record in $SESSION_DIR"
+        return 1
+    fi
     if ! write_session_file openvpn.log 640 < /dev/null; then
         vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_PERMISSION" "Cannot prepare root-owned session files in $SESSION_DIR"
+        drop_session_record
         return 1
     fi
 
@@ -1188,6 +1196,7 @@ start_openvpn_daemon() {
         vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_PROCESS" \
             "OpenVPN could not be started (sudo denied, or the profile/options are invalid)" "" "See $OPENVPN_LOG"
         log_message "OpenVPN failed to start for $profile_path" "$CONNECTION_LOG"
+        drop_session_record
         return 1
     fi
 
@@ -1219,6 +1228,23 @@ keep_previous_openvpn_log() {
     local log="$SESSION_DIR/openvpn.log"
     [[ -f $log && ! -L $log && -s $log ]] || return 0
     tail -c 1048576 -- "$log" 2> /dev/null | write_session_file openvpn.log.1 640 2> /dev/null || true
+}
+
+# The tunnel interface OpenVPN opened, from its own log ("TUN/TAP device
+# tun0 opened", "ovpn-dco device [tun0] opened"), so another program's
+# tunnel is never taken for it; otherwise the first tunN, otherwise tun0
+session_tunnel_interface() {
+    local iface
+    iface=$(grep -oE 'device \[?tun[0-9]{1,3}\]? opened' "$OPENVPN_LOG" 2> /dev/null | tail -1 | grep -oE 'tun[0-9]+')
+    [[ -n $iface ]] || iface=$(ip -o link show 2> /dev/null | awk -F': ' '$2 ~ /^tun[0-9]+(@|$)/ { sub(/@.*/, "", $2); print $2; exit }')
+    printf '%s\n' "${iface:-tun0}"
+}
+
+# Remove the session record (#355): after a failed start or attempt, so
+# nothing reads a record for a VPN that never came up
+drop_session_record() {
+    [[ -e $SESSION_DIR/vpn.state ]] || return 0
+    sudo rm -f "$SESSION_DIR/vpn.state" 2> /dev/null || true
 }
 
 # Remove the session copies of the profile and credentials
@@ -1378,6 +1404,16 @@ handle_connection_success() {
     # The tunnel is up: an interrupt from here on must not tear it down
     CONNECTION_ESTABLISHED=1
 
+    # The session record now names the real tunnel and says it is up (#355)
+    if [[ -n ${SESSION_STARTED:-} ]]; then
+        if ! session_record_text openvpn "$(session_tunnel_interface)" "$SESSION_STARTED" up |
+            write_session_file vpn.state 640 2> /dev/null; then
+            # The record stays "pending" on a live tunnel; readers confirm
+            # liveness themselves (PDR D1), so this is a warning only
+            echo -e "\033[1;33mWarning: could not update the session record in $SESSION_DIR\033[0m" >&2
+        fi
+    fi
+
     log_message "Successfully connected to OpenVPN $profile_name on attempt $attempt" "$CONNECTION_LOG"
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] [INFO] Connected successfully: $profile_name (attempt $attempt/$max_attempts)" >> "$CONNECTION_LOG" 2> /dev/null || true
 
@@ -1409,6 +1445,8 @@ handle_connection_success() {
 # Returns: 0
 cleanup_failed_connection_processes() {
     local pids
+    # A failed attempt leaves no session record behind (#355)
+    drop_session_record
     pids=$(find_openvpn_pids)
     [[ -z $pids ]] && return 0
 

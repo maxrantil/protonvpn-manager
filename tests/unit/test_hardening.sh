@@ -379,6 +379,86 @@ test_session_files_user_group() {
 	fi
 }
 
+# The session record (#355, PDR-WIREGUARD D1): written root-owned with the
+# other session files when OpenVPN starts (state=pending), rewritten once
+# connected (state=up, the real interface), and gone after a disconnect
+test_session_record_openvpn() {
+	local loc="$HOME/.config/vpn/locations" rec="$VPN_SESSION_DIR/vpn.state"
+	mkdir -p "$loc"
+	printf 'client\ndev tun\nremote 10.0.0.1 1194\n' > "$loc/se-1.ovpn"
+	printf 'user\npass\n' > "$HOME/.config/vpn/vpn-credentials.txt"
+	chmod 600 "$HOME/.config/vpn/vpn-credentials.txt"
+	rm -f "$rec"
+	run_daemon_start "$loc/se-1.ovpn"
+	if grep -qx 'version=1' "$rec" 2> /dev/null && grep -qx 'protocol=openvpn' "$rec" &&
+		grep -qx 'interface=tun0' "$rec" && grep -qx 'state=pending' "$rec" &&
+		grep -qE '^started=[1-9][0-9]{9,}$' "$rec" && [[ $(stat -c %a "$rec") == 640 ]]; then
+		test_pass "OpenVPN start writes the session record (pending, 640)"
+	else
+		test_fail "OpenVPN start writes the session record (pending, 640)" "$(tr '\n' ' ' < "$rec" 2> /dev/null) mode=$(stat -c %a "$rec" 2> /dev/null)"
+	fi
+	local started
+	started=$(sed -n 's/^started=//p' "$rec" 2> /dev/null)
+	(
+		source_connector
+		eval "$fake_sudo_body"
+		apply_leak_protection() { :; }
+		notify_event() { :; }
+		save_reconnect_state() { :; }
+		pkill() { :; }
+		session_tunnel_interface() { echo tun3; }
+		# shellcheck disable=SC2034  # read by the sourced connector
+		SESSION_STARTED=$started
+		handle_connection_success "se-1" 1 1 "$loc/se-1.ovpn"
+	) > /dev/null 2>&1
+	if grep -qx 'state=up' "$rec" 2> /dev/null && grep -qx 'interface=tun3' "$rec" && grep -qx "started=$started" "$rec"; then
+		test_pass "once connected the record says up, with the real interface and the same session"
+	else
+		test_fail "once connected the record says up, with the real interface and the same session" "$(tr '\n' ' ' < "$rec" 2> /dev/null)"
+	fi
+	(
+		# shellcheck disable=SC1091
+		source "$SRC_DIR/vpn-manager" > /dev/null 2>&1
+		set +e
+		sudo() { "$@"; }
+		cleanup_files
+	) > /dev/null 2>&1
+	# The interface comes from OpenVPN's own log, not the first tunN on the
+	# system (another program's tunnel)
+	mkdir -p "$VPN_SESSION_DIR"
+	printf '2026-12-17 10:00:00 ovpn-dco device [tun2] opened\n' > "$VPN_SESSION_DIR/openvpn.log"
+	local from_log
+	from_log=$(
+		source_connector
+		ip() { echo "5: tun0: <POINTOPOINT,UP> mtu 1500"; }
+		session_tunnel_interface
+	) 2> /dev/null
+	if [[ $from_log == tun2 ]]; then
+		test_pass "the record's interface is the one OpenVPN logged opening"
+	else
+		test_fail "the record's interface is the one OpenVPN logged opening" "got '$from_log'"
+	fi
+	# A start that fails after the record was written leaves no record
+	rm -f "$rec"
+	(
+		source_connector
+		eval "$fake_sudo_body"
+		eval "$(declare -f sudo | sed '1s/sudo/real_fake_sudo/')"
+		sudo() { [[ $1 == "$OPENVPN_BINARY" ]] && return 1; [[ $1 == rm ]] && { shift; command rm "$@"; return; }; real_fake_sudo "$@"; }
+		start_openvpn_daemon "$loc/se-1.ovpn"
+	) > /dev/null 2>&1
+	if [[ ! -e $rec ]]; then
+		test_pass "a failed OpenVPN start leaves no session record"
+	else
+		test_fail "a failed OpenVPN start leaves no session record" "$(tr '\n' ' ' < "$rec")"
+	fi
+	if [[ ! -e $rec ]]; then
+		test_pass "a disconnect or cleanup removes the session record"
+	else
+		test_fail "a disconnect or cleanup removes the session record"
+	fi
+}
+
 # ---------------------------------------------------------------------------
 # 6b. DNS helper is only handed to root OpenVPN when it is root-owned and safe
 # ---------------------------------------------------------------------------
@@ -1306,6 +1386,7 @@ test_progress_stage_transitions
 test_profile_content_validation
 test_openvpn_invocation
 test_session_files_user_group
+test_session_record_openvpn
 test_openvpn_start_failure_detected
 test_dns_helper_trust
 test_dns_helper_script
