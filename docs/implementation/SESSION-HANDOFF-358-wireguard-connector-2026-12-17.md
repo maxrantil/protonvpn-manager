@@ -19,7 +19,7 @@
 - **The one-VPN check and `clear_stale_vpn_state`** count only `wgproton0` (D9).
 - `write_session_file` takes a group; the old `validate_wireguard_config` is removed. **Still refused for users** (`refuse_wireguard`, tested).
 - **Tests**:
-  - `test_wireguard_connect.sh` 24 (new);
+  - `test_wireguard_connect.sh` 25 (new);
   - the DNS persistence and kill-switch cleanup suites were updated to the `wgproton0` rule;
   - the legacy phase-5 check now looks for the real parser.
 
@@ -32,7 +32,7 @@
 
 - security-validator: 3.5/5 first, then **4.5/5**.
   - All six findings were fixed with tests: the cleanup order, xtrace, the link type, the interrupt window, DNS down only after up, a stale record.
-  - From the re-review: the connector's own INT/TERM/HUP handlers are restored after a WireGuard connect (tested), and the exit codes are 130/143/129.
+  - From the re-review: an interrupt before `wg_setup` takes over is handled by the connector's own `handle_connect_signal`, which now removes a pending WireGuard key file and record (tested). Its handlers are never replaced, so there is no `eval` in the connector (a hardening rule).
   - A leftover endpoint route after a crash that also removed the link is noted on #360 (PR 6).
 
 ## 🚀 Next Session Priorities

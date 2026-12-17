@@ -527,6 +527,12 @@ CONNECTION_ESTABLISHED=""
 handle_connect_signal() {
     local sig="$1"
     trap '' INT TERM HUP
+    # A WireGuard key file and pending record written, but not yet taken
+    # over by wg_setup (which has its own rollback): remove them (#358)
+    if [[ -n ${WG_CONNECT_PENDING:-} ]]; then
+        sudo rm -f "$SESSION_DIR/wg.conf" 2> /dev/null || true
+        drop_session_record
+    fi
     if [[ -n $VPN_DAEMON_STARTED && -z $CONNECTION_ESTABLISHED ]]; then
         echo "" >&2
         echo "Interrupted; undoing the unfinished connection..." >&2
@@ -1615,16 +1621,6 @@ _wg_connect_dns_down() {
     return 0
 }
 
-# Until wg_setup takes over (its own traps), an interrupt removes the key
-# file and the pending record written for it
-# Args: $1 = exit code (130 INT, 143 TERM, 129 HUP)
-_wg_connect_interrupted() {
-    trap '' INT TERM HUP
-    sudo rm -f "$SESSION_DIR/wg.conf" 2> /dev/null || true
-    drop_session_record
-    exit "$1"
-}
-
 # Connect a WireGuard profile (#223, PDR-WIREGUARD D3): parse it against the
 # allowlist (vpn-wireguard), hand the keys to root in a root-only file,
 # write the session record (pending), bring up wgproton0 with wg_setup
@@ -1678,12 +1674,9 @@ connect_wireguard_profile() {
     echo -e "\033[1;33mConnecting to WireGuard profile: $name...\033[0m"
     log_message "Attempting WireGuard connection to $name" "$CONNECTION_LOG"
     SESSION_STARTED=$(date +%s)
-    # The caller's handlers (handle_connect_signal) come back afterwards
-    local saved_traps
-    saved_traps=$(trap -p INT TERM HUP)
-    trap '_wg_connect_interrupted 130' INT
-    trap '_wg_connect_interrupted 143' TERM
-    trap '_wg_connect_interrupted 129' HUP
+    # Until wg_setup takes over, an interrupt (handle_connect_signal)
+    # removes the key file and the pending record
+    WG_CONNECT_PENDING=1
     if ! prepare_session_dir ||
         ! printf '%s\n' "$conf_text" | write_session_file wg.conf 600 root ||
         ! session_record_text wireguard wgproton0 "$SESSION_STARTED" pending \
@@ -1694,8 +1687,7 @@ connect_wireguard_profile() {
         [[ -n $xtrace_was ]] && set -x
         sudo rm -f "$SESSION_DIR/wg.conf" 2> /dev/null || true
         drop_session_record
-        trap - INT TERM HUP
-        eval "$saved_traps"
+        WG_CONNECT_PENDING=""
         return 1
     fi
     unset conf_text all
@@ -1705,8 +1697,7 @@ connect_wireguard_profile() {
     WG_CONNECT_DNS=$dns WG_CONNECT_DNS_UP=""
     if ! WG_BEFORE_ROUTES="" WG_AFTER_ROUTES=_wg_connect_dns_up WG_ON_ROLLBACK=_wg_connect_dns_down \
         wg_setup "$SESSION_DIR/wg.conf" "$endpoint" "$port" "$address" "$mtu" "$dns"; then
-        trap - INT TERM HUP
-        eval "$saved_traps"
+        WG_CONNECT_PENDING=""
         sudo rm -f "$SESSION_DIR/wg.conf" 2> /dev/null || true
         drop_session_record
         echo -e "\033[1;31m✗ Failed to connect to WireGuard $name\033[0m"
@@ -1715,10 +1706,9 @@ connect_wireguard_profile() {
         return 1
     fi
 
-    trap - INT TERM HUP
-    eval "$saved_traps"
-    # wgproton0 is up: the caller's handlers come back, and the record says
-    # up, with a previous endpoint route to restore
+    WG_CONNECT_PENDING=""
+    # wgproton0 is up: the record says so, with a previous endpoint route
+    # to restore
     local -a extra=("endpoint=$endpoint" "port=$port" "address=$address" "dns=$dns")
     [[ -n ${WG_PREV_VIA:-} ]] && extra+=("prev_via=$WG_PREV_VIA" "prev_dev=$WG_PREV_DEV")
     if ! session_record_text wireguard wgproton0 "$SESSION_STARTED" up "${extra[@]}" |

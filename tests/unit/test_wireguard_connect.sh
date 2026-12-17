@@ -68,6 +68,9 @@ exec "$@"
 EOF
 printf '#!/bin/bash\nexit 0\n' > "$FAKES/ping"
 printf '#!/bin/bash\nexit 1\n' > "$FAKES/pgrep"
+# openvpn: only for the dependency check (Ubuntu keeps it in /usr/sbin,
+# outside this test's PATH)
+printf '#!/bin/bash\nexit 0\n' > "$FAKES/openvpn"
 printf '#!/bin/bash\nexit 0\n' > "$FAKES/resolvconf"
 # ip: $STATE/link = wgproton0 exists; $STATE/foreign = another program's
 # wireguard link wg0 exists; routes in $STATE/routes
@@ -186,6 +189,15 @@ traps=$(in_env "source '$SRC/vpn-connector' > /dev/null 2>&1; set +e
     connect_wireguard_profile '$LOC/wg-SE-67.conf' 1 > /dev/null 2>&1; trap -p INT TERM")
 check "the caller's INT/TERM handlers are back after a WireGuard connect" "$traps" \
     bash -c '[[ $0 == *caller-int* && $0 == *caller-term* ]]' "$traps"
+
+reset
+mkdir -p "$SESSION"
+printf 'key\n' > "$SESSION/wg.conf"
+printf 'version=1\n' > "$SESSION/vpn.state"
+in_env "source '$SRC/vpn-connector' > /dev/null 2>&1; set +e; cleanup_on_exit() { :; }
+    WG_CONNECT_PENDING=1; handle_connect_signal TERM" > /dev/null 2>&1
+check "an interrupt while a WireGuard setup is pending removes its key file and record" "" \
+    bash -c '[[ ! -e $0/wg.conf && ! -e $0/vpn.state ]]' "$SESSION"
 
 echo -e "${T_BLUE}Refusals and failures${T_NC}"
 reset
