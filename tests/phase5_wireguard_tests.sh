@@ -54,8 +54,10 @@ test_wg_quick_integration() {
 test_wireguard_config_parsing() {
     start_test "WireGuard config parsing and validation"
 
-    # Check if there's logic to parse/validate WireGuard configs
-    if grep -q "wireguard.*config\|config.*wireguard\|wg.*config" "$VPN_CONNECTOR_PATH"; then
+    # The connector parses WireGuard profiles with the allowlist parser of
+    # src/vpn-wireguard (#355, #358)
+    if grep -q "wg_profile_parse" "$VPN_CONNECTOR_PATH" &&
+        grep -q "^wg_profile_parse()" "$(dirname "$VPN_CONNECTOR_PATH")/vpn-wireguard"; then
         log_test "PASS" "$CURRENT_TEST"
         ((TESTS_PASSED++))
     else

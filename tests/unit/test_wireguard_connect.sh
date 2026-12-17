@@ -1,0 +1,295 @@
+#!/bin/bash
+# ABOUTME: Tests for the WireGuard connect, disconnect and cleanup paths (#358, PDR-WIREGUARD D4/D9) against fakes
+# ABOUTME: The real connector and vpn-manager with fake ip, wg, sudo, stat and DNS helper; nothing touches a real interface
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+SRC="$PROJECT_ROOT/src"
+
+TESTS_RUN=0
+TESTS_PASSED=0
+TESTS_FAILED=0
+declare -a FAILED_TESTS=()
+T_GREEN='\033[1;32m'
+T_RED='\033[1;31m'
+T_BLUE='\033[1;34m'
+T_NC='\033[0m'
+
+check() {
+    local name=$1 detail=$2
+    shift 2
+    TESTS_RUN=$((TESTS_RUN + 1))
+    if "$@"; then
+        TESTS_PASSED=$((TESTS_PASSED + 1))
+        echo -e "  ${T_GREEN}✓${T_NC} $name"
+    else
+        TESTS_FAILED=$((TESTS_FAILED + 1))
+        FAILED_TESTS+=("$name")
+        echo -e "  ${T_RED}✗${T_NC} $name"
+        [[ -n $detail ]] && echo -e "    $detail"
+    fi
+}
+
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+FAKES="$WORK/fakes"
+STATE="$WORK/state"
+LOG="$STATE/calls"
+SESSION="$WORK/session"
+LOC="$WORK/home/.config/vpn/locations"
+mkdir -p "$FAKES"
+PRIV="cHJpdmF0ZS1rZXktZm9yLXRlc3RzLW9ubHktMDAwMDA="
+PUB="cHVibGljLWtleS1mb3ItdGVzdHMtb25seS0wMDAwMDA="
+
+# sudo: drops -n; "install ... /dev/stdin <dst>" writes the file (the
+# owner and group options are logged, not applied); anything else runs
+cat > "$FAKES/sudo" << 'EOF'
+#!/bin/bash
+[[ $1 == -n ]] && shift
+if [[ $1 == install ]]; then
+    echo "sudo $*" >> "$LOG"
+    shift
+    mode="" dir=0 args=()
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -d) dir=1 ;;
+            -m) mode=$2; shift ;;
+            -o | -g) shift ;;
+            *) args+=("$1") ;;
+        esac
+        shift
+    done
+    if [[ $dir == 1 ]]; then mkdir -p "${args[0]}"; chmod "$mode" "${args[0]}"; exit; fi
+    rm -f -- "${args[1]}"
+    cat "${args[0]}" > "${args[1]}" && chmod "$mode" "${args[1]}"
+    exit
+fi
+exec "$@"
+EOF
+printf '#!/bin/bash\nexit 0\n' > "$FAKES/ping"
+printf '#!/bin/bash\nexit 1\n' > "$FAKES/pgrep"
+# openvpn: only for the dependency check (Ubuntu keeps it in /usr/sbin,
+# outside this test's PATH)
+printf '#!/bin/bash\nexit 0\n' > "$FAKES/openvpn"
+printf '#!/bin/bash\nexit 0\n' > "$FAKES/resolvconf"
+# ip: $STATE/link = wgproton0 exists; $STATE/foreign = another program's
+# wireguard link wg0 exists; routes in $STATE/routes
+cat > "$FAKES/ip" << 'EOF'
+#!/bin/bash
+args="$*"
+echo "ip $args" >> "$LOG"
+case "$args" in
+    "link add wgproton0 type wireguard") [[ -e $STATE/link ]] && exit 2; touch "$STATE/link" ;;
+    "link show wgproton0" | "link show dev wgproton0") [[ -e $STATE/link ]]; exit ;;
+    "-d link show wgproton0")
+        [[ -e $STATE/link ]] || exit 1
+        if [[ -e $STATE/not_wg ]]; then echo "9: wgproton0: <UP> mtu 1500 dummy"; else echo "9: wgproton0: <UP> mtu 1420
+    wireguard addrgenmode none"; fi
+        exit 0
+        ;;
+    "link show tun0") exit 1 ;;
+    "-o link show type wireguard")
+        [[ -e $STATE/link ]] && echo "9: wgproton0: <POINTOPOINT,NOARP,UP> mtu 1420"
+        [[ -e $STATE/foreign ]] && echo "8: wg0: <POINTOPOINT,NOARP,UP> mtu 1420"
+        exit 0
+        ;;
+    "link del wgproton0") [[ -e $STATE/link ]] || exit 1; rm -f "$STATE/link" ;;
+    "link del wg0") rm -f "$STATE/foreign" ;;
+    "-4 route show default" | "-4 -o route show default") echo "default via 192.0.2.1 dev wlan0 metric 600" ;;
+    "-4 route replace "*) echo "${args#-4 route replace }" >> "$STATE/routes" ;;
+    "-4 route del "*)
+        r=${args#-4 route del }
+        grep -vF -- "${r%% *}" "$STATE/routes" > "$STATE/routes.new" 2> /dev/null
+        mv -f "$STATE/routes.new" "$STATE/routes"
+        ;;
+    "-4 -o route get "*) echo "${args##* } dev wgproton0 src 10.2.0.2" ;;
+esac
+exit 0
+EOF
+cat > "$FAKES/wg" << 'EOF'
+#!/bin/bash
+echo "wg $*" >> "$LOG"
+[[ -e $STATE/fail_wg ]] && exit 2
+case "$1" in
+    setconf) [[ -s $3 ]] && cp "$3" "$STATE/seen_conf" ;;
+    show) [[ -e $STATE/handshake ]] && printf 'PUBKEY\t%s\n' "$(date +%s)" || printf 'PUBKEY\t0\n' ;;
+esac
+exit 0
+EOF
+ln -s "$PROJECT_ROOT/tests/fakes/fake-stat-root" "$FAKES/stat"
+chmod +x "$FAKES"/*
+# The DNS helper: logs how it was called
+cat > "$WORK/dns-helper" << 'EOF'
+#!/bin/bash
+echo "dns ${script_type:-} ${dev:-} ${foreign_option_1:-}" >> "$LOG"
+EOF
+chmod 755 "$WORK/dns-helper"
+
+reset() {
+    rm -rf "${STATE:?}" "${SESSION:?}" "${WORK:?}/home"
+    mkdir -p "$STATE" "$LOC" "$WORK/home/.local/state/vpn" "$WORK/run"
+    chmod 700 "$WORK/run"
+    : > "$LOG"
+    : > "$STATE/routes"
+    touch "$STATE/handshake"
+    printf '[Interface]\nPrivateKey = %s\nAddress = 10.2.0.2/32\nDNS = 10.2.0.1\n\n[Peer]\nPublicKey = %s\nAllowedIPs = 0.0.0.0/0\nEndpoint = 149.50.216.205:51820\nPersistentKeepalive = 25\n' \
+        "$PRIV" "$PUB" > "$LOC/wg-SE-67.conf"
+    printf 'user\npass\n' > "$WORK/home/.config/vpn/vpn-credentials.txt"
+    chmod 600 "$WORK/home/.config/vpn/vpn-credentials.txt"
+}
+
+# in_env <shell code>: run with the connector or vpn-manager environment
+in_env() {
+    env -i PATH="$FAKES:/usr/bin:/bin" HOME="$WORK/home" XDG_RUNTIME_DIR="$WORK/run" \
+        XDG_STATE_HOME="$WORK/home/.local/state" XDG_CACHE_HOME="$WORK/home/.cache" \
+        XDG_CONFIG_HOME="$WORK/home/.config" VPN_SESSION_DIR="$SESSION" LOCATIONS_DIR="$LOC" \
+        VPN_DNS_HELPER="$WORK/dns-helper" VPN_LOG_DIR="$WORK/home/.local/state/vpn" \
+        VPN_PID_FILE="$WORK/openvpn.pid" STATE="$STATE" LOG="$LOG" WG_HANDSHAKE_TIMEOUT=2 \
+        "$BASH" -c "$1" 2>&1
+}
+
+# connect [extra code]: connect_wireguard_profile on the test profile
+connect() {
+    in_env "source '$SRC/vpn-connector' > /dev/null 2>&1; set +e
+        notify_event() { :; }; pkill() { :; }; apply_leak_protection() { echo leak-protection >> \"\$LOG\"; }
+        save_reconnect_state() { echo \"reconnect-state \$1\" >> \"\$LOG\"; }
+        kill_switch_is_on() { [[ -e \$STATE/kill_switch ]]; }
+        dns_helper_usable() { return 0; }
+        ${1:-}
+        rc=0; connect_wireguard_profile '$LOC/wg-SE-67.conf' 1 || rc=\$?; echo rc=\$rc"
+}
+
+rec() { grep -E "^$1=" "$SESSION/vpn.state" 2> /dev/null | cut -d= -f2-; }
+
+echo -e "${T_BLUE}Still refused for users (until PR 7)${T_NC}"
+reset
+out=$(in_env "bash '$SRC/vpn-connector' custom '$LOC/wg-SE-67.conf'; echo rc=\$?")
+check "vpn-connector custom <a .conf> is still refused" "$out" \
+    bash -c '[[ $0 == *"not supported yet"* && $0 != *rc=0* ]] && ! grep -q "link add" "$1"' "$out" "$LOG"
+
+echo -e "${T_BLUE}A WireGuard connect${T_NC}"
+reset
+out=$(connect)
+check "connect succeeds" "$out" grep -q '^rc=0' <<< "$out"
+got="$(rec protocol) $(rec state) $(rec interface) $(rec endpoint) $(rec dns)"
+check "the record says wireguard, up, wgproton0, with the endpoint and DNS" "$got" \
+    test "$got" = "wireguard up wgproton0 149.50.216.205 10.2.0.1"
+check "the key file went to wg setconf and is gone" "" bash -c 'grep -qF "$0" "$1" && [[ ! -e $2/wg.conf ]]' "$PRIV" "$STATE/seen_conf" "$SESSION"
+check "the key file was written root-only, group root" "$(grep 'sudo install' "$LOG")" grep -q -- "-m 600 -o root -g root /dev/stdin $SESSION/wg.conf" "$LOG"
+check "DNS goes through the DNS helper for wgproton0" "$(grep '^dns' "$LOG")" grep -q '^dns up wgproton0 dhcp-option DNS 10.2.0.1$' "$LOG"
+check "leak protection and the reconnect state follow, as for OpenVPN" "" \
+    bash -c 'grep -q leak-protection "$0" && grep -q "reconnect-state $1" "$0"' "$LOG" "$LOC/wg-SE-67.conf"
+check "the private key is in no log or record" "" bash -c '! grep -rqF "$0" "$1" "$2" "$3/home/.local/state"' "$PRIV" "$LOG" "$SESSION/vpn.state" "$WORK"
+
+reset
+traps=$(in_env "source '$SRC/vpn-connector' > /dev/null 2>&1; set +e
+    notify_event() { :; }; pkill() { :; }; apply_leak_protection() { :; }; save_reconnect_state() { :; }
+    kill_switch_is_on() { return 1; }; dns_helper_usable() { return 0; }
+    trap 'echo caller-int' INT; trap 'echo caller-term' TERM
+    connect_wireguard_profile '$LOC/wg-SE-67.conf' 1 > /dev/null 2>&1; trap -p INT TERM")
+check "the caller's INT/TERM handlers are back after a WireGuard connect" "$traps" \
+    bash -c '[[ $0 == *caller-int* && $0 == *caller-term* ]]' "$traps"
+
+reset
+mkdir -p "$SESSION"
+printf 'key\n' > "$SESSION/wg.conf"
+printf 'version=1\n' > "$SESSION/vpn.state"
+in_env "source '$SRC/vpn-connector' > /dev/null 2>&1; set +e; cleanup_on_exit() { :; }
+    WG_CONNECT_PENDING=1; handle_connect_signal TERM" > /dev/null 2>&1
+check "an interrupt while a WireGuard setup is pending removes its key file and record" "" \
+    bash -c '[[ ! -e $0/wg.conf && ! -e $0/vpn.state ]]' "$SESSION"
+
+echo -e "${T_BLUE}Refusals and failures${T_NC}"
+reset
+touch "$STATE/kill_switch"
+out=$(connect)
+check "with the kill switch on, refused for now (its WireGuard branch is PR 5): nothing changes" "$out" \
+    bash -c '[[ $0 != *rc=0* ]] && ! grep -q "link add" "$1" && [[ ! -e $2/vpn.state ]]' "$out" "$LOG" "$SESSION"
+reset
+sed -i 's/:51820$/:518200/' "$LOC/wg-SE-67.conf"
+out=$(connect)
+check "an invalid profile is refused before anything changes" "$out" \
+    bash -c '[[ $0 != *rc=0* ]] && ! grep -q "link add" "$1" && [[ ! -e $2/vpn.state ]]' "$out" "$LOG" "$SESSION"
+reset
+rm -f "$STATE/handshake"
+out=$(connect)
+check "no handshake: rolled back, DNS put back, no record, no link" "$out | $(grep -E '^(dns|ip link)' "$LOG" | tr '\n' ' ')" \
+    bash -c '[[ $0 != *rc=0* ]] && grep -q "^dns down wgproton0" "$1" && [[ ! -e $2/vpn.state && ! -e $3/link ]]' "$out" "$LOG" "$SESSION" "$STATE"
+
+echo -e "${T_BLUE}One VPN at a time${T_NC}"
+reset
+touch "$STATE/foreign"
+out=$(in_env "source '$SRC/vpn-connector' > /dev/null 2>&1; set +e; check_vpn_processes; echo rc=\$?")
+check "another program's WireGuard link does not block a connect" "$out" grep -q '^rc=0' <<< "$out"
+reset
+touch "$STATE/link"
+out=$(in_env "source '$SRC/vpn-connector' > /dev/null 2>&1; set +e; check_vpn_processes; echo rc=\$?")
+check "this tool's wgproton0 blocks a second connect" "$out" grep -q '^rc=1' <<< "$out"
+
+echo -e "${T_BLUE}Disconnect and cleanup${T_NC}"
+reset
+connect > /dev/null
+: > "$LOG"
+out=$(in_env "source '$SRC/vpn-manager' > /dev/null 2>&1; set +e; release_vpn_network_state() { echo released >> \"\$LOG\"; }; stop_vpn; echo rc=\$?")
+check "vpn disconnect tears WireGuard down: DNS, routes, link, record" "$out | $(tr '\n' ' ' < "$LOG")" \
+    bash -c '[[ $0 == *rc=0* ]] && grep -q "^dns down wgproton0" "$1" && grep -q "ip link del wgproton0" "$1" && [[ ! -e $2/link && ! -s $2/routes && ! -e $3/vpn.state ]]' "$out" "$LOG" "$STATE" "$SESSION"
+reset
+connect > /dev/null
+touch "$STATE/foreign"
+: > "$LOG"
+out=$(in_env "source '$SRC/vpn-manager' > /dev/null 2>&1; set +e; hierarchical_process_cleanup() { return 0; }; full_cleanup; echo rc=\$?")
+check "vpn cleanup removes wgproton0 and leaves another program's wg0 alone" "$out | $(grep '^ip link' "$LOG" | tr '\n' ' ')" \
+    bash -c '[[ ! -e $0/link && -e $0/foreign ]] && ! grep -q "link del wg0" "$1"' "$STATE" "$LOG"
+reset
+mkdir -p "$SESSION"
+printf 'stale key\n' > "$SESSION/wg.conf"
+out=$(in_env "source '$SRC/vpn-manager' > /dev/null 2>&1; set +e; hierarchical_process_cleanup() { return 0; }; full_cleanup")
+check "vpn cleanup deletes a leftover key file" "$out" test ! -e "$SESSION/wg.conf"
+
+reset
+connect > /dev/null
+: > "$LOG"
+out=$(in_env "source '$SRC/vpn-manager' > /dev/null 2>&1; set +e; hierarchical_process_cleanup() { return 0; }; full_cleanup")
+check "vpn cleanup after a crash also removes the endpoint route the record names" "$(cat "$STATE/routes") | $(grep 'route' "$LOG" | tr '\n' ' ')" \
+    bash -c '[[ ! -s $0/routes && ! -e $0/link && ! -e $1/vpn.state ]]' "$STATE" "$SESSION"
+reset
+touch "$STATE/link" "$STATE/not_wg"
+: > "$LOG"
+out=$(in_env "source '$SRC/vpn-manager' > /dev/null 2>&1; set +e; hierarchical_process_cleanup() { return 0; }; full_cleanup")
+check "a link named wgproton0 that is not WireGuard is left alone" "$(grep 'link del' "$LOG")" \
+    bash -c '[[ -e $0/link ]] && ! grep -q "link del wgproton0" "$1"' "$STATE" "$LOG"
+reset
+touch "$STATE/fail_wg"
+out=$(connect)
+check "a rollback before the DNS step does not run DNS down" "$(grep '^dns' "$LOG")" \
+    bash -c '[[ $0 != *rc=0* ]] && ! grep -q "^dns" "$1"' "$out" "$LOG"
+reset
+connect > /dev/null
+rm -f "$STATE/link"
+: > "$LOG"
+out=$(in_env "source '$SRC/vpn-manager' > /dev/null 2>&1; set +e; release_vpn_network_state() { :; }; stop_vpn")
+check "a disconnect with a stale record (link gone) touches no route" "$(grep route "$LOG")" \
+    bash -c '! grep -q " route " "$0" && [[ ! -e $1/vpn.state ]]' "$LOG" "$SESSION"
+reset
+out=$(in_env "source '$SRC/vpn-connector' > /dev/null 2>&1; set +e
+    notify_event() { :; }; kill_switch_is_on() { return 1; }; dns_helper_usable() { return 0; }
+    set -x; connect_wireguard_profile '$LOC/wg-SE-67.conf' 1")
+check "under bash -x the private key never reaches the trace" "" bash -c '! grep -qF "$0" <<< "$1"' "$PRIV" "$out"
+
+echo -e "${T_BLUE}Stale state${T_NC}"
+reset
+touch "$STATE/foreign"
+out=$(in_env "source '$SRC/vpn-utils'; VPN_DIR=/nonexistent; release_vpn_network_state() { echo released >> \"\$LOG\"; }; remove_stale_server_routes() { :; }; clear_stale_vpn_state; cat \"\$LOG\"")
+check "another program's WireGuard link no longer counts as this tool's VPN" "$out" grep -q released <<< "$out"
+reset
+touch "$STATE/link"
+out=$(in_env "source '$SRC/vpn-utils'; VPN_DIR=/nonexistent; release_vpn_network_state() { echo released >> \"\$LOG\"; }; remove_stale_server_routes() { :; }; clear_stale_vpn_state; cat \"\$LOG\"")
+check "wgproton0 counts as running: the protection stays" "$out" bash -c '! grep -q released <<< "$0"' "$out"
+
+echo ""
+echo "Results: $TESTS_PASSED/$TESTS_RUN passed"
+if [[ $TESTS_FAILED -gt 0 ]]; then
+    for t in "${FAILED_TESTS[@]}"; do echo "  ✗ $t"; done
+    exit 1
+fi
+exit 0

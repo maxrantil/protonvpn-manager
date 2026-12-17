@@ -501,3 +501,66 @@ wg_teardown() {
     fi
     return 0
 }
+
+# --- the session (PDR D1/D7/D9) ----------------------------------------------
+
+# Is wgproton0 there and really a WireGuard link (not another program's
+# device that happens to have the name)?
+_wg_link_is_wireguard() {
+    ip -d link show "$WG_IFACE" 2> /dev/null | grep -qw wireguard
+}
+
+# Is the running VPN this tool's WireGuard? A loaded WireGuard session record
+# and the wgproton0 link (vpn_is_ours in vpn-utils calls this)
+wg_is_ours() {
+    [[ ${SESSION_RECORD[protocol]:-} == wireguard ]] && ip link show "$WG_IFACE" > /dev/null 2>&1
+}
+
+# Apply or remove the VPN's DNS through the root-owned DNS helper, as
+# OpenVPN would call it: script_type=up|down, dev=wgproton0 and the server
+# as a pushed option. The DNS value is checked again right before use.
+# Args: $1 = up|down, $2 = DNS server, $3 = helper path
+wg_dns() {
+    local action=$1 dns=$2 helper=$3
+    [[ $action == up || $action == down ]] || return 1
+    ipv4_plain "$dns" || return 1
+    [[ -x $helper ]] || return 1
+    _wg_run env script_type="$action" dev="$WG_IFACE" foreign_option_1="dhcp-option DNS $dns" "$helper" > /dev/null 2>&1
+}
+
+# Stop this tool's WireGuard session from its trusted record: DNS back,
+# the tunnel down (wg_teardown, the endpoint route restored or removed),
+# then the record and any key file gone. Args: $1 = session dir,
+# $2 = DNS helper. Returns: 1 when the link could not be removed
+wg_stop_session() {
+    local dir=$1 helper=$2 rc=0
+    [[ ${SESSION_RECORD[protocol]:-} == wireguard ]] || return 1
+    wg_dns down "${SESSION_RECORD[dns]:-}" "$helper" || true
+    # With the link gone (or not a WireGuard link) there is nothing of ours
+    # to take down: only the record and any key file go
+    if _wg_link_is_wireguard; then
+        wg_teardown "${SESSION_RECORD[endpoint]}" "${SESSION_RECORD[prev_via]:-}" "${SESSION_RECORD[prev_dev]:-}" || rc=1
+    fi
+    _wg_run rm -f -- "$dir/vpn.state" "$dir/wg.conf" 2> /dev/null || true
+    return "$rc"
+}
+
+# Remove whatever is left of this tool's WireGuard (vpn cleanup): wgproton0
+# with its routes (the endpoint route too, when a trusted record names it)
+# and a leftover key file. Another program's WireGuard links are never
+# touched. Args: $1 = session dir
+wg_cleanup() {
+    local dir=$1
+    if [[ -e $dir/wg.conf ]]; then
+        _wg_run rm -f -- "$dir/wg.conf" 2> /dev/null || true
+    fi
+    # Only a real WireGuard link named wgproton0 is ours to remove
+    _wg_link_is_wireguard || return 0
+    if [[ ${SESSION_RECORD[protocol]:-} == wireguard ]]; then
+        wg_teardown "${SESSION_RECORD[endpoint]}" "${SESSION_RECORD[prev_via]:-}" "${SESSION_RECORD[prev_dev]:-}"
+    else
+        _wg_run ip -4 route del 0.0.0.0/1 dev "$WG_IFACE" 2> /dev/null || true
+        _wg_run ip -4 route del 128.0.0.0/1 dev "$WG_IFACE" 2> /dev/null || true
+        _wg_run ip link del "$WG_IFACE" 2> /dev/null || true
+    fi
+}

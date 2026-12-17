@@ -83,6 +83,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Only this tool's WireGuard interface (`wgproton0`) counts as its VPN
+  (#358): another program's WireGuard links no longer block a connect,
+  keep stale protection on, or get removed by `vpn cleanup`. The WireGuard
+  connect, disconnect and cleanup paths are in place, but WireGuard is still
+  refused for users (#223).
 - The kill switch, the NetworkManager hooks and `vpn status` take the
   tunnel from the session record (#356, PR 2 of #223) instead of assuming
   `tun0`. They fall back to `tun0` for sessions from before the record or an
