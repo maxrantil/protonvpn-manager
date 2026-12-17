@@ -63,8 +63,13 @@ CHAIN_NAME_V6="VPN_KILL_SWITCH_V6"
 IPV6_GUARD_CHAIN="VPN_IPV6_GUARD"
 DNS_GUARD_CHAIN="VPN_DNS_GUARD"
 
-# VPN interface (OpenVPN typically uses tun0)
-VPN_INTERFACE="${VPN_INTERFACE:-tun0}"
+# VPN interface: tun0 until resolve_vpn_interface reads the session record
+# (PDR-WIREGUARD D5). An explicit VPN_INTERFACE counts only for non-root
+# callers (tests); root never takes it from the environment.
+VPN_INTERFACE_FROM_ENV=""
+VPN_INTERFACE_RAW=${VPN_INTERFACE:-}
+[[ $EUID -ne 0 ]] && VPN_INTERFACE_FROM_ENV=$VPN_INTERFACE_RAW
+VPN_INTERFACE="${VPN_INTERFACE_FROM_ENV:-tun0}"
 # Security: the name ends up in firewall rules; accept only valid ifnames
 if [[ ! $VPN_INTERFACE =~ ^[a-zA-Z0-9_.-]{1,15}$ ]]; then
     echo -e "${RED}Error: Invalid VPN interface name: $VPN_INTERFACE${NC}" >&2
@@ -339,7 +344,8 @@ get_vpn_server_allow() {
         fi
     fi
 
-    # 3. What root recorded when the kill switch was last enabled
+    # 3. What root recorded when the kill switch was last enabled (a fourth
+    #    field, the interface, is read by resolve_vpn_interface)
     if session_file_trusted "${SERVER_RECORD##*/}"; then
         local proto ports
         while read -r ip proto ports _; do
@@ -349,6 +355,41 @@ get_vpn_server_allow() {
             fi
         done < <(read_session_file "${SERVER_RECORD##*/}")
     fi
+    return 0
+}
+
+# The tunnel the kill switch lets through: the session record's interface;
+# with no record (between a hook's disconnect and its reconnect), the one
+# recorded with the server; otherwise tun0. An explicit VPN_INTERFACE from a
+# non-root caller (tests) wins.
+resolve_vpn_interface() {
+    if [[ $EUID -eq 0 && -n $VPN_INTERFACE_RAW ]]; then
+        echo "Note: VPN_INTERFACE is ignored when run as root; the session decides the tunnel" >&2
+    fi
+    [[ -n $VPN_INTERFACE_FROM_ENV ]] && return 0
+    local -a candidates=()
+    local iface
+    if declare -F session_record_load session_interface > /dev/null && session_record_load "$SESSION_DIR"; then
+        candidates+=("$(session_interface)")
+    fi
+    if session_file_trusted "${SERVER_RECORD##*/}"; then
+        candidates+=("$(read_session_file "${SERVER_RECORD##*/}" | awk 'NR == 1 { print $4 }')")
+    fi
+    # The first whose link exists (a stale record must not block the real
+    # tunnel); with none up (a reconnect in progress), the first named
+    for iface in "${candidates[@]}"; do
+        [[ $iface =~ ^(wgproton0|tun[0-9]{1,3})$ ]] || continue
+        if ip link show "$iface" > /dev/null 2>&1; then
+            VPN_INTERFACE=$iface
+            return 0
+        fi
+    done
+    for iface in "${candidates[@]}"; do
+        if [[ $iface =~ ^(wgproton0|tun[0-9]{1,3})$ ]]; then
+            VPN_INTERFACE=$iface
+            return 0
+        fi
+    done
     return 0
 }
 
@@ -362,7 +403,7 @@ save_server_record() {
         return 0
     fi
     if tmp=$(run_privileged mktemp "$SESSION_DIR/.kill_switch.server.XXXXXX" 2> /dev/null) &&
-        printf '%s\n' "$allow" | run_privileged tee -- "$tmp" > /dev/null 2>&1 &&
+        sed "s/\$/ $VPN_INTERFACE/" <<< "$allow" | run_privileged tee -- "$tmp" > /dev/null 2>&1 &&
         run_privileged mv -f -- "$tmp" "$SERVER_RECORD" 2> /dev/null; then
         return 0
     fi
@@ -984,6 +1025,9 @@ show_help() {
     echo ""
     echo "This prevents data leaks when VPN disconnects unexpectedly."
 }
+
+# The tunnel to let through, from the session (PDR-WIREGUARD D5)
+resolve_vpn_interface
 
 # Main command handler
 case "${1:-}" in

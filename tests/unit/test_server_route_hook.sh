@@ -290,6 +290,19 @@ test_restore_record() {
     out=$(run_hook_fn)
     check "a restore writes \"<epoch> <OpenVPN PID>\" to server-route.restored, mode 600" "$(cat "$rec" 2> /dev/null)" \
         bash -c '[[ $(cat "$0") =~ ^[0-9]+\ 4242$ && $(stat -c %a "$0") == 600 ]]' "$rec"
+    # With a session record (#356), the record names the session's start,
+    # which 50 compares the same way, whatever the protocol
+    reset_state
+    out=$(run_hook_fn 'session_record_load() { SESSION_RECORD=([version]=1 [protocol]=openvpn [interface]=tun0 [started]=1797400000 [state]=up); }')
+    check "with a session record, the restore names the session's start, not the PID" "$(cat "$rec" 2> /dev/null)" \
+        bash -c '[[ $(cat "$0") =~ ^[0-9]+\ 1797400000$ ]]' "$rec"
+    # ...and the hook watches the record's tunnel: routes through tun0 do not
+    # count for a session on tun3
+    reset_state
+    out=$(run_hook_fn 'session_record_load() { SESSION_RECORD=([version]=1 [protocol]=openvpn [interface]=tun3 [started]=1797400000 [state]=up); }')
+    check "the tunnel watched is the record's (tun3), not a fixed tun0" "$out $(restores)" test "$(restores)" = 0
+    reset_state
+    out=$(run_hook_fn)
     local first
     first=$(cat "$rec")
     rm -f "$WORK/run/server-route.times"

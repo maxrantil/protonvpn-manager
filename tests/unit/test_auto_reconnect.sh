@@ -876,6 +876,14 @@ test_reconnect_after_check_order() {
     assert_flow "#308 flow: lock, grace check, cooldown, validate, reconnect - in that order" \
         "$([[ $out == "lock|grace-check $W/run/server-route.restored 90 4242|cooldown|validate|reconnect /p.ovpn|" ]] && echo yes)" "$out"
 
+    # With a session record (#356) the grace is keyed on the session's
+    # start, as 41 writes it, for either protocol
+    : > "$W/trace"
+    run_flow "$W" 'source <(sed -n "/^vpn_is_ours() {/,/^}/p; /^session_token() {/,/^}/p" "${HOOK%/etc/*}/src/vpn-utils"); declare -gA SESSION_RECORD=([version]=1 [protocol]=openvpn [interface]=tun0 [started]=1797400000 [state]=up); reconnect_after_check down' > /dev/null
+    out=$(tr '\n' '|' < "$W/trace")
+    assert_flow "#356 flow: with a session record the grace check uses the session's start" \
+        "$([[ $out == *"grace-check $W/run/server-route.restored 90 1797400000|"* ]] && echo yes)" "$out"
+
     : > "$W/trace"
     touch "$W/grace"
     run_flow "$W" 'reconnect_after_check down' > /dev/null

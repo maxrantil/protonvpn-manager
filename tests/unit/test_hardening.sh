@@ -1131,10 +1131,10 @@ test_kill_switch_trusted_server_sources() {
 		"no rule needs the multiport match module" "$(grep -h multiport "$KS_RULES/v4" "$KS_RULES/v6" 2> /dev/null)"
 
 	local recorded=1
-	[[ $(cat "$KS_SESSION/kill_switch.server" 2> /dev/null) == "203.0.113.5 udp 4569,1194,80" ]] &&
+	[[ $(cat "$KS_SESSION/kill_switch.server" 2> /dev/null) == "203.0.113.5 udp 4569,1194,80 tun0" ]] &&
 		[[ $(stat -c %a "$KS_SESSION/kill_switch.server") == 600 ]] && recorded=0
-	report "$recorded" "the server, protocol and ports are recorded next to the session (mode 600)" \
-		"the server, protocol and ports are recorded next to the session (mode 600)" \
+	report "$recorded" "the server, protocol, ports and interface are recorded next to the session (mode 600)" \
+		"the server, protocol, ports and interface are recorded next to the session (mode 600)" \
 		"record: '$(cat "$KS_SESSION/kill_switch.server" 2> /dev/null)' output: $(cat "$KS_RULES/out")"
 
 	# ...and after a disconnect (profile removed, log kept) the record applies
@@ -1175,6 +1175,39 @@ test_kill_switch_trusted_server_sources() {
 	[[ $n_rules -eq 16 ]] && capped=0
 	report "$capped" "at most 16 remote addresses are allowed" "at most 16 remote addresses are allowed" "$n_rules rules"
 	rm -f "$KS_SESSION/kill_switch.server"
+
+	# The tunnel interface comes from the session record (#356, PDR D5)...
+	ks_session udp 203.0.113.5 4569 "203.0.113.5 4569"
+	printf 'version=1\nprotocol=openvpn\ninterface=tun5\nstarted=1797400000\nstate=up\n' > "$KS_SESSION/vpn.state"
+	chmod 640 "$KS_SESSION/vpn.state"
+	ks_refresh
+	local iface_ok=1
+	grep -q -- "-A VPN_KILL_SWITCH -o tun5 -j ACCEPT" "$KS_RULES/v4" 2> /dev/null && ! grep -q -- "-o tun0 " "$KS_RULES/v4" && iface_ok=0
+	report "$iface_ok" "the kill switch lets the record's tunnel through (tun5)" \
+		"the kill switch lets the record's tunnel through (tun5)" "$(grep -- '-o tun' "$KS_RULES/v4" 2> /dev/null)"
+	# ...and with no record (a reconnect between disconnect and connect),
+	# from what was recorded with the server, not a fixed tun0
+	rm -f "$KS_SESSION/vpn.state" "$KS_SESSION/profile.ovpn" "$KS_SESSION/openvpn.log"
+	printf '203.0.113.5 udp 4569 tun5\n' > "$KS_SESSION/kill_switch.server"
+	chmod 600 "$KS_SESSION/kill_switch.server"
+	ks_refresh
+	iface_ok=1
+	grep -q -- "-A VPN_KILL_SWITCH -o tun5 -j ACCEPT" "$KS_RULES/v4" 2> /dev/null && iface_ok=0
+	report "$iface_ok" "with no record, the interface recorded with the server is kept" \
+		"with no record, the interface recorded with the server is kept" "$(grep -- '-o tun' "$KS_RULES/v4" 2> /dev/null)"
+	# A stale record (its tunnel is gone) loses to a candidate whose link
+	# exists: the kill switch must not block the real tunnel
+	printf 'version=1\nprotocol=openvpn\ninterface=tun5\nstarted=1797400000\nstate=up\n' > "$KS_SESSION/vpn.state"
+	chmod 640 "$KS_SESSION/vpn.state"
+	printf '203.0.113.5 udp 4569 tun0\n' > "$KS_SESSION/kill_switch.server"
+	chmod 600 "$KS_SESSION/kill_switch.server"
+	touch "$KS_RULES/tun0"
+	ks_refresh
+	iface_ok=1
+	grep -q -- "-A VPN_KILL_SWITCH -o tun0 -j ACCEPT" "$KS_RULES/v4" 2> /dev/null && iface_ok=0
+	report "$iface_ok" "a stale record's tunnel loses to one that exists" \
+		"a stale record's tunnel loses to one that exists" "$(grep -- '-o tun' "$KS_RULES/v4" 2> /dev/null)"
+	rm -f "$KS_SESSION/kill_switch.server" "$KS_SESSION/vpn.state" "$KS_RULES/tun0"
 
 	# A log IP the profile does not list is not trusted
 	rm -f "$KS_STATE"

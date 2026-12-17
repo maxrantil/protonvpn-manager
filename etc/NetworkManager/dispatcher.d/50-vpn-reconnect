@@ -342,11 +342,31 @@ wait_for_server_route() {
     (flock -w 1 8) 8< "$SERVER_ROUTE_LOCK" 2> /dev/null
 }
 
-# Did 41 restore the server route for this OpenVPN within the grace period?
+# The session record names the tunnel and the session (PDR-WIREGUARD D1),
+# from the directory of the session profile. With no trusted record, or an
+# older vpn-utils without the readers, it is OpenVPN on tun0 as before.
+load_session() {
+    VPN_TUNNEL_INTERFACE=tun0
+    if [[ -n ${VPN_SESSION_PROFILE:-} ]] && declare -F session_record_load session_interface > /dev/null &&
+        session_record_load "${VPN_SESSION_PROFILE%/*}"; then
+        VPN_TUNNEL_INTERFACE=$(session_interface)
+    elif [[ -n ${VPN_SESSION_PROFILE:-} && -e ${VPN_SESSION_PROFILE%/*}/vpn.state ]]; then
+        log_event "WARN" "The session record in ${VPN_SESSION_PROFILE%/*} is not trusted or not valid; assuming OpenVPN on tun0"
+    fi
+}
+
+# Did 41 restore the server route for this session within the grace
+# period? The session is named by its token (start time; the OpenVPN PID
+# with an older vpn-utils), as 41 recorded it.
 in_restore_grace() {
     declare -F restore_grace_active openvpn_is_ours openvpn_pid_read > /dev/null || return 1
-    openvpn_is_ours || return 1
-    restore_grace_active "$RESTORED_FILE" "$GRACE" "$(openvpn_pid_read "$VPN_PID_FILE")"
+    if declare -F vpn_is_ours session_token > /dev/null; then
+        vpn_is_ours || return 1
+        restore_grace_active "$RESTORED_FILE" "$GRACE" "$(session_token)"
+    else
+        openvpn_is_ours || return 1
+        restore_grace_active "$RESTORED_FILE" "$GRACE" "$(openvpn_pid_read "$VPN_PID_FILE")"
+    fi
 }
 
 # The tunnel is not healthy (wedged or down): reconnect, unless 41 is still
@@ -410,8 +430,9 @@ main() {
     # Step 1: Validate inputs
     validate_inputs
 
-    # Step 2: Load configuration
+    # Step 2: Load configuration, and which VPN session this is
     load_config
+    load_session
 
     # Step 3: Check if enabled
     if [[ "$AUTO_RECONNECT" != "true" ]]; then

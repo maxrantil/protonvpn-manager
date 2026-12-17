@@ -194,11 +194,44 @@ log_result() {
     done <<< "$1"
 }
 
+# The session record names the tunnel and the session (PDR-WIREGUARD D1).
+# With no trusted record, or an older vpn-utils without the readers, it is
+# OpenVPN on tun0 as before.
+load_session() {
+    VPN_TUNNEL_INTERFACE=tun0
+    if declare -F session_record_load session_interface > /dev/null && session_record_load "$SESSION_DIR"; then
+        VPN_TUNNEL_INTERFACE=$(session_interface)
+    elif [[ -e $SESSION_DIR/vpn.state ]]; then
+        hook_log WARN "The session record in $SESSION_DIR is not trusted or not valid; assuming OpenVPN on tun0"
+    fi
+}
+
+# Is the running VPN this tool's (vpn_is_ours, or openvpn_is_ours from an
+# older vpn-utils)?
+hook_vpn_is_ours() {
+    if declare -F vpn_is_ours > /dev/null; then
+        vpn_is_ours
+    else
+        openvpn_is_ours
+    fi
+}
+
+# The token 50-vpn-reconnect's grace compares: the session's start time,
+# or the OpenVPN PID from an older vpn-utils
+hook_session_token() {
+    if declare -F session_token > /dev/null; then
+        session_token
+    else
+        openvpn_pid_read "$VPN_PID_FILE"
+    fi
+}
+
 # Cheapest checks first. Always returns 0: a failed restore never fails
 # NetworkManager's dispatcher run.
 run_hook() {
+    load_session
     session_trusted || return 0
-    openvpn_is_ours || return 0
+    hook_vpn_is_ours || return 0
 
     if ! run_dir_private "$RUN_DIR"; then
         hook_log WARN "Refusing to use $RUN_DIR (not a private directory owned by root)"
@@ -240,7 +273,7 @@ run_hook() {
         2) rate_record "$TIMES_FILE" "$RATE_MAX" || true ;;
         10)
             rate_record "$TIMES_FILE" "$RATE_MAX" || true
-            restore_record_update "$RESTORED_FILE" "$(openvpn_pid_read "$VPN_PID_FILE")" "$RESTORE_REARM" || true
+            restore_record_update "$RESTORED_FILE" "$(hook_session_token)" "$RESTORE_REARM" || true
             ;;
         *) hook_log ERROR "vpn_restore_server_route returned $rc for $uplink; nothing restored. Fix: vpn reconnect" ;;
     esac
