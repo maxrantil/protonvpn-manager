@@ -235,6 +235,7 @@ run_unit_tests() {
         unit/test_wireguard.sh
         unit/test_session_record.sh
         unit/test_wireguard_setup.sh
+        unit/test_wireguard_connect.sh
         unit/test_throughput.sh
         unit/test_speedtest.sh
         unit/test_install_nm_dns.sh

@@ -263,8 +263,10 @@ release_vpn_network_state() {
 # away with its process (or `vpn cleanup`, which removes it first).
 # Uses $VPN_DIR of the calling script.
 clear_stale_vpn_state() {
+    # This tool's WireGuard is wgproton0 only: another program's WireGuard
+    # link is not ours (PDR-WIREGUARD D9)
     if pgrep -x openvpn > /dev/null 2>&1 || ip link show tun0 > /dev/null 2>&1 ||
-        ip -o link show type wireguard 2> /dev/null | grep -q .; then
+        ip link show wgproton0 > /dev/null 2>&1; then
         return 0
     fi
     local kill_switch="$VPN_DIR/vpn-kill-switch"

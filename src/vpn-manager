@@ -71,6 +71,13 @@ source "$VPN_DIR/vpn-colors"
 source "$VPN_DIR/vpn-error-handler"
 source "$VPN_DIR/vpn-utils"
 source "$VPN_DIR/vpn-validators"
+# WireGuard support (#223); an older install without it keeps OpenVPN only
+if [[ -f "$VPN_DIR/vpn-wireguard" ]]; then
+    # shellcheck source=src/vpn-wireguard
+    source "$VPN_DIR/vpn-wireguard"
+fi
+# The root-owned DNS helper (as vpn-connector), for a WireGuard disconnect
+DNS_HELPER="${VPN_DNS_HELPER:-/usr/local/lib/protonvpn-manager/vpn-dns-update}"
 
 # Enhanced logging function for VPN events
 # Usage: log_vpn_event "LEVEL" "message"
@@ -470,6 +477,21 @@ stop_vpn_process() {
     echo -e "\033[1;33mStopping VPN connection...\033[0m"
     log_message "VPN stop requested" "$VPN_LOG_FILE"
     log_vpn_event "INFO" "VPN disconnect requested by user"
+
+    # A WireGuard session (its trusted record and wgproton0): no process to
+    # stop, the tunnel is taken down instead
+    if declare -F wg_stop_session > /dev/null &&
+        session_record_load "${VPN_SESSION_DIR:-/run/protonvpn-manager-session}" &&
+        [[ ${SESSION_RECORD[protocol]:-} == wireguard ]]; then
+        if wg_stop_session "${VPN_SESSION_DIR:-/run/protonvpn-manager-session}" "$DNS_HELPER"; then
+            echo -e "\033[1;32m✓ WireGuard disconnected\033[0m"
+            log_vpn_event "INFO" "WireGuard disconnected"
+            cleanup_files
+            return 0
+        fi
+        echo -e "\033[1;31mWireGuard could not be taken down completely (run: vpn cleanup)\033[0m"
+        return 1
+    fi
 
     if ! is_vpn_running; then
         echo -e "\033[1;33mVPN is not currently running\033[0m"
@@ -915,6 +937,13 @@ full_cleanup() {
         # Clean secure cache directory (XDG cache)
         rm -f "$CACHE_DIR"/*.cache 2> /dev/null || true
 
+        # This tool's WireGuard (wgproton0, its routes, the endpoint route the
+        # record names, a leftover key file), before cleanup_files removes the
+        # record; another program's WireGuard links are never touched
+        if declare -F wg_cleanup > /dev/null; then
+            session_record_load "${VPN_SESSION_DIR:-/run/protonvpn-manager-session}" || true
+            wg_cleanup "${VPN_SESSION_DIR:-/run/protonvpn-manager-session}"
+        fi
         cleanup_files
         cleanup_routes_light
         # No OpenVPN is left: what it could not undo itself goes too

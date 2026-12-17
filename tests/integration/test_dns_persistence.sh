@@ -395,14 +395,23 @@ test_cleanup_stops_hung_openvpn() {
         "$(ls "$RC_DIR"; fw_rules v4)"
 }
 
-# A WireGuard tunnel is a VPN that is still up: its state is not stale
+# This tool's WireGuard (wgproton0) is a VPN that is still up: its state is
+# not stale. Another program's WireGuard link (wg0) is not this tool's VPN
+# (PDR-WIREGUARD D9), so it keeps nothing.
 test_cleanup_keeps_state_of_running_wireguard() {
     kill_9_state with-nm-entry no-kill-switch
-    touch "$LINKS/wg0"
-    run_src vpn cleanup > /dev/null 2>&1
+    touch "$LINKS/wgproton0"
+    run_src "$STALE_DRIVER" "$SRC_DIR" > /dev/null 2>&1
     [[ -e $RC_DIR/tun0.protonvpn ]] && dns_guard_present
-    report $? "cleanup leaves DNS and the guard alone while a WireGuard tunnel is up" \
+    report $? "the stale check leaves DNS and the guard alone while this tool's WireGuard (wgproton0) is up" \
         "$(ls "$RC_DIR"; fw_rules v4)"
+    rm -f "$LINKS/wgproton0"
+    touch "$LINKS/wg0"
+    run_src "$STALE_DRIVER" "$SRC_DIR" > /dev/null 2>&1
+    [[ ! -e $RC_DIR/tun0.protonvpn ]] && ! dns_guard_present
+    report $? "another program's WireGuard link (wg0) does not keep this tool's stale state" \
+        "$(ls "$RC_DIR"; fw_rules v4)"
+    rm -f "$LINKS/wg0"
 }
 
 # The stale-state check on connect: a tun0 that still exists means a VPN may
