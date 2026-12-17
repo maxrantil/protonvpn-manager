@@ -825,13 +825,14 @@ kill_all_vpn() {
     fi
 }
 
-# Remove the session copies of the profile and credentials, the PID file,
+# Remove the session copies of the profile and credentials, the session
+# record (vpn.state), the PID file,
 # and lock files nobody holds (a held lock is left alone)
 cleanup_files() {
     # Remove the connector's root-owned session copies of profile/credentials
     local session_dir="${VPN_SESSION_DIR:-/run/protonvpn-manager-session}"
-    if [[ -e "$session_dir/profile.ovpn" || -e "$session_dir/credentials" ]]; then
-        sudo rm -f "$session_dir/profile.ovpn" "$session_dir/credentials" 2> /dev/null || true
+    if [[ -e "$session_dir/profile.ovpn" || -e "$session_dir/credentials" || -e "$session_dir/vpn.state" ]]; then
+        sudo rm -f "$session_dir/profile.ovpn" "$session_dir/credentials" "$session_dir/vpn.state" 2> /dev/null || true
     fi
 
     # Clean up PID file (may need sudo since OpenVPN creates it as root)

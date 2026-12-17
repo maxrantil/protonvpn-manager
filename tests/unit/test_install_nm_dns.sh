@@ -714,9 +714,25 @@ test_install_write_failures
 test_uninstall
 test_uninstall_disconnected
 test_uninstall_tunnel_unconfirmed
+
+# Every script in src/ is installed and uninstalled (a new library that is
+# missing from the lists breaks the installed tool), except vpn-dns-update,
+# which is installed root-owned elsewhere (#355)
+test_every_script_installed() {
+    local f name missing=""
+    for f in "$PROJECT_ROOT"/src/*; do
+        name=${f##*/}
+        [[ $name == vpn-dns-update ]] && continue
+        grep -qE "^[[:space:]]*\"$name\"$" "$INSTALLER" || missing+=" install:$name"
+        grep -qE "(^|[[:space:]])$name([[:space:]]|$)" <(sed -n '/local components=(/,/)/p' "$PROJECT_ROOT/uninstall.sh") || missing+=" uninstall:$name"
+    done
+    check "every script in src/ is installed and uninstalled" "missing:$missing" test -z "$missing"
+}
+
 test_uninstall_edge_cases
 test_server_route_hook
 test_main_options
+test_every_script_installed
 
 echo ""
 echo -e "${T_BLUE}Results: $TESTS_PASSED/$TESTS_RUN passed${T_NC}"
