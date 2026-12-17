@@ -1035,6 +1035,7 @@ ks_setup() {
 #!/bin/bash
 case "\$*" in
 	"link show tun0") [[ -e "$KS_RULES/tun0" ]] ;;
+	"link show wgproton0") [[ -e "$KS_RULES/wgproton0" ]] ;;
 	"link show"*) exit 1 ;;
 	"route show default") echo "default via 192.168.1.1 dev wlan0" ;;
 	"route show") [[ -e "$KS_RULES/route" ]] && echo "192.0.2.44 via 192.168.1.1 dev wlan0" ;;
@@ -1185,6 +1186,20 @@ test_kill_switch_trusted_server_sources() {
 	grep -q -- "-A VPN_KILL_SWITCH -o tun5 -j ACCEPT" "$KS_RULES/v4" 2> /dev/null && ! grep -q -- "-o tun0 " "$KS_RULES/v4" && iface_ok=0
 	report "$iface_ok" "the kill switch lets the record's tunnel through (tun5)" \
 		"the kill switch lets the record's tunnel through (tun5)" "$(grep -- '-o tun' "$KS_RULES/v4" 2> /dev/null)"
+	# A WireGuard session (#359, PDR D5): the record's endpoint on UDP and
+	# its port, and wgproton0 let through; nothing from the OpenVPN log
+	ks_session udp 203.0.113.5 4569 "203.0.113.5 4569"
+	printf 'version=1\nprotocol=wireguard\ninterface=wgproton0\nstarted=1797400000\nstate=up\nendpoint=149.50.216.205\nport=51820\naddress=10.2.0.2/32\ndns=10.2.0.1\n' > "$KS_SESSION/vpn.state"
+	chmod 640 "$KS_SESSION/vpn.state"
+	touch "$KS_RULES/wgproton0"
+	ks_refresh
+	local wg_ok=1
+	[[ $(ks_server_rules) == "-A VPN_KILL_SWITCH -d 149.50.216.205 -p udp -m udp --dport 51820 -j ACCEPT" ]] &&
+		grep -q -- "-A VPN_KILL_SWITCH -o wgproton0 -j ACCEPT" "$KS_RULES/v4" && wg_ok=0
+	report "$wg_ok" "a WireGuard session allows exactly its endpoint (UDP, its port) and wgproton0" \
+		"a WireGuard session allows exactly its endpoint (UDP, its port) and wgproton0" "$(ks_server_rules); $(grep -- '-o ' "$KS_RULES/v4" 2> /dev/null)"
+	rm -f "$KS_SESSION/vpn.state" "$KS_RULES/wgproton0" "$KS_SESSION/kill_switch.server"
+
 	# ...and with no record (a reconnect between disconnect and connect),
 	# from what was recorded with the server, not a fixed tun0
 	rm -f "$KS_SESSION/vpn.state" "$KS_SESSION/profile.ovpn" "$KS_SESSION/openvpn.log"
