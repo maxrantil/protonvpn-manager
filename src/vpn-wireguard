@@ -201,3 +201,303 @@ _wg_profile_parse() {
     fi
     return 0
 }
+
+# --- setup and teardown (PDR D3/D4) ------------------------------------------
+
+# The interface this tool brings up; the name is reserved for it
+WG_IFACE=wgproton0
+# Background handshake pings of a running setup (killed on any exit path)
+WG_PINGS=()
+# How long to wait for the first handshake before rolling back (seconds)
+WG_HANDSHAKE_TIMEOUT=${WG_HANDSHAKE_TIMEOUT:-10}
+[[ $WG_HANDSHAKE_TIMEOUT =~ ^[1-9][0-9]?$ ]] || WG_HANDSHAKE_TIMEOUT=10
+
+# Run a network command as root: directly when root (the hooks, a namespace
+# lab), through `sudo -n` otherwise (the connector)
+_wg_run() {
+    if [[ $EUID -eq 0 ]]; then
+        "$@"
+    else
+        sudo -n "$@"
+    fi
+}
+
+# The previous route to the endpoint, as validated fields: sets WG_PREV_VIA
+# and WG_PREV_DEV (both empty when there is none or it is not a plain
+# "<addr> via <gw> dev <if>" route). Args: $1 = endpoint
+_wg_save_endpoint_route() {
+    local line
+    WG_PREV_VIA="" WG_PREV_DEV=""
+    line=$(ip -4 route show "$1/32" 2> /dev/null | head -1)
+    if [[ $line =~ ^[0-9.]+(/32)?\ via\ ([0-9.]+)\ dev\ ([a-zA-Z0-9][a-zA-Z0-9_.-]{0,14})(\ |$) ]]; then
+        local via=${BASH_REMATCH[2]} dev=${BASH_REMATCH[3]}
+        if ipv4_plain "$via" && [[ $dev != "$WG_IFACE" ]]; then
+            WG_PREV_VIA=$via
+            WG_PREV_DEV=$dev
+        fi
+    fi
+}
+
+# Put the endpoint's route back as it was: the saved one, or none.
+# Args: $1 = endpoint, $2 = previous gateway (optional), $3 = its device
+_wg_restore_endpoint_route() {
+    if [[ -n ${2:-} && -n ${3:-} ]] && ipv4_plain "$2" && [[ $3 =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ ]]; then
+        _wg_run ip -4 route replace "$1/32" via "$2" dev "$3" 2> /dev/null || true
+    else
+        _wg_run ip -4 route del "$1/32" 2> /dev/null || true
+    fi
+}
+
+# Seconds since the last handshake on wgproton0, or nothing (none yet, or
+# wg could not be asked)
+wg_handshake_age() {
+    local epoch now
+    epoch=$(_wg_run wg show "$WG_IFACE" latest-handshakes 2> /dev/null | awk 'NR == 1 { print $2 }')
+    [[ $epoch =~ ^[1-9][0-9]{0,11}$ ]] || return 0
+    now=$(date +%s)
+    printf '%s\n' "$((now - epoch < 0 ? 0 : now - epoch))"
+}
+
+# Report a failed setup step and roll back what wg_setup did so far (reads
+# wg_setup's step, endpoint and conf). Args: $1 = what failed
+_wg_fail() {
+    # A second signal must not interrupt the rollback
+    trap '' INT TERM HUP
+    echo "WireGuard setup failed: $1; rolling back" >&2
+    # Handshake pings still running (an interrupt during the wait)
+    if ((${#WG_PINGS[@]} > 0)); then
+        kill "${WG_PINGS[@]}" 2> /dev/null
+        wait "${WG_PINGS[@]}" 2> /dev/null
+        WG_PINGS=()
+    fi
+    _wg_rollback "$step" "$endpoint" "$conf"
+    return 1
+}
+
+# Refuse wg_setup after the key file check: the key must not stay on disk.
+# Args: $1 = reason, $2 = conf file
+_wg_refuse_setup() {
+    echo "WireGuard setup refused: $1" >&2
+    _wg_drop_conf "$2" || echo "Warning: could not delete the key file $2" >&2
+    return 1
+}
+
+# Remove the key file (root's: through sudo when not root). Returns 1 when
+# it is still there afterwards.
+_wg_drop_conf() {
+    [[ -e $1 ]] || return 0
+    _wg_run rm -f -- "$1" 2> /dev/null || rm -f -- "$1" 2> /dev/null
+    [[ ! -e $1 ]]
+}
+
+# A callback name: empty, or a function defined in this shell (never a path
+# or a command from the environment)
+_wg_callback_ok() {
+    [[ -z $1 ]] || declare -F -- "$1" > /dev/null
+}
+
+# Bring up wgproton0 with OpenVPN's routing model (PDR D3), or change
+# nothing: any failure (or Ctrl-C, TERM, HUP) undoes the steps already
+# done, in reverse order.
+#   1. the link  2. its keys and peer from <conf> (a file root alone can
+#   read and write, in a directory nobody else may write; deleted right
+#   after `wg setconf`, and a failed delete rolls back)  3. the address,
+#   MTU, up  [WG_BEFORE_ROUTES: the caller's kill switch step]  5. the
+#   endpoint /32 through the uplink's gateway (a previous plain route is
+#   saved in WG_PREV_VIA/WG_PREV_DEV; any other route there is refused, as
+#   it could not be put back exactly)  6. 0/1 and 128/1 through the tunnel
+#   [WG_AFTER_ROUTES: the caller's DNS step]  7. DNS must route through the
+#   tunnel  8. the first handshake within WG_HANDSHAKE_TIMEOUT seconds.
+# WG_BEFORE_ROUTES, WG_AFTER_ROUTES and WG_ON_ROLLBACK name optional
+# functions of the caller (never commands); a failing callback rolls back
+# too. WG_ON_ROLLBACK runs last and must keep the kill switch on.
+# Args: $1 = conf file, $2 = endpoint, $3 = port, $4 = address (/32),
+#       $5 = MTU, $6 = DNS. Returns: 0 up, 1 refused or rolled back.
+wg_setup() {
+    local conf=$1 endpoint=$2 port=$3 address=$4 mtu=$5 dns=$6
+    local step=0 gw="" uplink="" metric dev via best="" line i rc=0
+    local saved_traps
+    WG_PREV_VIA="" WG_PREV_DEV=""
+
+    # The key file first: one that is not root's alone is not ours to
+    # touch, so it is refused and left as it is
+    if [[ -z $conf || $conf == -* ]] || ! path_private "$conf" 077 ||
+        ! path_private "$(dirname -- "$conf")" 022 || [[ ! -f $conf ]]; then
+        echo "WireGuard setup refused: the key file is not a root-only file in a root-owned directory" >&2
+        return 1
+    fi
+    # From here every refusal removes it (_wg_refuse_setup)
+    if ! _wg_callback_ok "${WG_BEFORE_ROUTES:-}" || ! _wg_callback_ok "${WG_AFTER_ROUTES:-}" ||
+        ! _wg_callback_ok "${WG_ON_ROLLBACK:-}"; then
+        _wg_refuse_setup "a callback is not a function" "$conf"
+        return 1
+    fi
+    ipv4_plain "$endpoint" || {
+        _wg_refuse_setup "invalid endpoint" "$conf"
+        return 1
+    }
+    if ! { [[ $port =~ ^[1-9][0-9]*$ ]] && is_port "$port"; }; then
+        _wg_refuse_setup "invalid port" "$conf"
+        return 1
+    fi
+    if ! { [[ $address =~ ^([0-9.]+)/32$ ]] && ipv4_plain "${address%/32}"; }; then
+        _wg_refuse_setup "invalid address" "$conf"
+        return 1
+    fi
+    if ! { [[ $mtu =~ ^[0-9]{4}$ ]] && ((mtu >= WG_MTU_MIN && mtu <= WG_MTU_DEFAULT)); }; then
+        _wg_refuse_setup "invalid MTU" "$conf"
+        return 1
+    fi
+    ipv4_plain "$dns" || {
+        _wg_refuse_setup "invalid DNS" "$conf"
+        return 1
+    }
+    if ip link show "$WG_IFACE" > /dev/null 2>&1; then
+        _wg_refuse_setup "$WG_IFACE already exists (run: vpn cleanup)" "$conf"
+        return 1
+    fi
+    # The uplink: the lowest-metric usable default route, never the tunnel
+    while IFS=$'\t' read -r metric dev via; do
+        [[ $dev != "$WG_IFACE" && $dev =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ ]] || continue
+        ipv4_plain "$via" || continue
+        if [[ -z $best ]] || ((metric < best)); then
+            best=$metric gw=$via uplink=$dev
+        fi
+    done < <(default_routes)
+    [[ -n $gw ]] || {
+        _wg_refuse_setup "no default route (not connected to a network?)" "$conf"
+        return 1
+    }
+    # A route to the endpoint already there must be one we can put back
+    _wg_save_endpoint_route "$endpoint"
+    if [[ -z $WG_PREV_VIA && -n $(ip -4 route show "$endpoint/32" 2> /dev/null) ]]; then
+        _wg_refuse_setup "a route to $endpoint exists that could not be restored exactly afterwards" "$conf"
+        return 1
+    fi
+
+    # An interrupt rolls back before the shell goes
+    saved_traps=$(trap -p INT TERM HUP)
+    trap '_wg_fail "interrupted"; exit 130' INT
+    trap '_wg_fail "interrupted"; exit 143' TERM
+    trap '_wg_fail "interrupted"; exit 129' HUP
+
+    _wg_setup_steps || rc=$?
+
+    trap - INT TERM HUP
+    eval "$saved_traps"
+    return "$rc"
+}
+
+# The steps of wg_setup (its locals are visible here). Returns: 0 up
+_wg_setup_steps() {
+    WG_PINGS=()
+    # Each step is marked before its command: a signal in between rolls back
+    # a part that may not exist yet, which rollback tolerates
+    step=1
+    _wg_run ip link add "$WG_IFACE" type wireguard || {
+        _wg_fail "cannot create $WG_IFACE"
+        return 1
+    }
+    if ! _wg_run wg setconf "$WG_IFACE" "$conf"; then
+        _wg_fail "wg setconf failed"
+        return 1
+    fi
+    # The key is in the kernel now; the file goes at once, or nothing stays
+    if ! _wg_drop_conf "$conf"; then
+        _wg_fail "cannot delete the key file $conf"
+        return 1
+    fi
+    step=2
+    _wg_run ip -4 address add "$address" dev "$WG_IFACE" || {
+        _wg_fail "cannot set the address"
+        return 1
+    }
+    _wg_run ip link set "$WG_IFACE" mtu "$mtu" up || {
+        _wg_fail "cannot bring $WG_IFACE up"
+        return 1
+    }
+    step=3
+    if [[ -n ${WG_BEFORE_ROUTES:-} ]] && ! "$WG_BEFORE_ROUTES"; then
+        _wg_fail "the kill switch step failed"
+        return 1
+    fi
+    step=5
+    _wg_run ip -4 route replace "$endpoint/32" via "$gw" dev "$uplink" || {
+        _wg_fail "cannot route the endpoint"
+        return 1
+    }
+    for line in 0.0.0.0/1 128.0.0.0/1; do
+        _wg_run ip -4 route replace "$line" dev "$WG_IFACE" || {
+            _wg_fail "cannot route $line into the tunnel"
+            return 1
+        }
+    done
+    step=6
+    if [[ -n ${WG_AFTER_ROUTES:-} ]] && ! "$WG_AFTER_ROUTES"; then
+        _wg_fail "the DNS step failed"
+        return 1
+    fi
+    # DNS must go through the tunnel (a resolver on the LAN would leak)
+    if [[ " $(ip -4 -o route get "$dns" 2> /dev/null | head -1) " != *" dev $WG_IFACE "* ]]; then
+        _wg_fail "DNS $dns does not route through $WG_IFACE"
+        return 1
+    fi
+    # The first handshake: traffic starts it
+    for ((i = 0; i < WG_HANDSHAKE_TIMEOUT * 5; i++)); do
+        if ((i % 5 == 0)); then
+            ping -c 1 -W 1 -I "$WG_IFACE" "$dns" > /dev/null 2>&1 &
+            WG_PINGS+=($!)
+        fi
+        if [[ -n $(wg_handshake_age) ]]; then
+            kill "${WG_PINGS[@]}" 2> /dev/null
+            wait "${WG_PINGS[@]}" 2> /dev/null
+            WG_PINGS=()
+            return 0
+        fi
+        sleep 0.2
+    done
+    _wg_fail "no handshake within ${WG_HANDSHAKE_TIMEOUT}s (the key may be expired or revoked, the endpoint wrong, or UDP $port blocked)"
+    return 1
+}
+
+# Undo a partial setup, in reverse. Args: $1 = last completed step,
+# $2 = endpoint, $3 = conf file (removed if still there)
+_wg_rollback() {
+    local step=$1 endpoint=$2 conf=$3
+    if ((step >= 5)); then
+        _wg_run ip -4 route del 0.0.0.0/1 dev "$WG_IFACE" 2> /dev/null || true
+        _wg_run ip -4 route del 128.0.0.0/1 dev "$WG_IFACE" 2> /dev/null || true
+    fi
+    if ((step >= 1)); then
+        _wg_run ip link del "$WG_IFACE" 2> /dev/null || true
+    fi
+    if ((step >= 5)); then
+        _wg_restore_endpoint_route "$endpoint" "$WG_PREV_VIA" "$WG_PREV_DEV"
+    fi
+    _wg_drop_conf "$conf" || echo "Warning: could not delete the key file $conf" >&2
+    # The caller's undo runs last (it must keep the kill switch on)
+    if [[ -n ${WG_ON_ROLLBACK:-} ]] && _wg_callback_ok "$WG_ON_ROLLBACK"; then
+        "$WG_ON_ROLLBACK" 2> /dev/null || true
+    fi
+    return 0
+}
+
+# Take wgproton0 down (PDR D4): the tunnel routes, the link, then the
+# endpoint route (restored when one was saved, otherwise removed). Every
+# step tolerates a part that is already gone; running it twice is harmless.
+# Returns: 1 when the link is still there afterwards
+# Args: $1 = endpoint, $2/$3 = the previous endpoint route (optional)
+wg_teardown() {
+    local endpoint=$1
+    ipv4_plain "$endpoint" || return 1
+    _wg_run ip -4 route del 0.0.0.0/1 dev "$WG_IFACE" 2> /dev/null || true
+    _wg_run ip -4 route del 128.0.0.0/1 dev "$WG_IFACE" 2> /dev/null || true
+    _wg_run ip link del "$WG_IFACE" 2> /dev/null || true
+    _wg_restore_endpoint_route "$endpoint" "${2:-}" "${3:-}"
+    # The link must really be gone
+    if ip link show "$WG_IFACE" > /dev/null 2>&1; then
+        echo "Warning: $WG_IFACE could not be removed (run: vpn cleanup)" >&2
+        return 1
+    fi
+    return 0
+}

@@ -234,6 +234,7 @@ run_unit_tests() {
         unit/test_quarantine.sh
         unit/test_wireguard.sh
         unit/test_session_record.sh
+        unit/test_wireguard_setup.sh
         unit/test_throughput.sh
         unit/test_speedtest.sh
         unit/test_install_nm_dns.sh
@@ -249,6 +250,7 @@ run_unit_tests() {
         integration/test_dns_persistence.sh
         integration/test_server_route_hook_chain.sh
         integration/test_server_route_lab.sh
+        integration/test_wireguard_lab.sh
         security/test_credentials_security.sh
         security/test_openvpn_path_hardcoding.sh
         test_log_security.sh

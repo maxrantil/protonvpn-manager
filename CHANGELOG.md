@@ -125,6 +125,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- WireGuard setup and teardown (#357, PR 3 of #223), not yet reachable by
+  users: `wg_setup` brings up `wgproton0` with OpenVPN's routing model (no
+  `wg-quick`, no policy rules, so Tailscale keeps working) and rolls back
+  completely on any failure or interrupt. A namespace lab with a real
+  WireGuard server proves it.
 - WireGuard groundwork (#355, PR 1 of #223), with no change for users yet:
   - `src/vpn-wireguard`, a strict parser for Proton WireGuard profiles;
   - a root-owned session record (`vpn.state`) written for OpenVPN
