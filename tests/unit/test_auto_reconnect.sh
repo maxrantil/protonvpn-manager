@@ -332,7 +332,8 @@ test_save_reconnect_state_saves_hash() {
 test_handle_connection_success_calls_save_state() {
     start_test "handle_connection_success calls save_reconnect_state"
 
-    if grep -q 'save_reconnect_state' < <(grep -A 20 'handle_connection_success()' "$VPN_CONNECTOR"); then
+    # The whole function body, not a fixed number of lines after its name
+    if grep -q 'save_reconnect_state' < <(sed -n '/^handle_connection_success() {/,/^}/p' "$VPN_CONNECTOR"); then
         log_test "PASS" "$CURRENT_TEST: State saving called on success"
         TESTS_PASSED=$((TESTS_PASSED + 1))
     else
