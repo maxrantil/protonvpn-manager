@@ -154,6 +154,13 @@ connect() {
         notify_event() { :; }; pkill() { :; }; apply_leak_protection() { echo leak-protection >> \"\$LOG\"; }
         save_reconnect_state() { echo \"reconnect-state \$1\" >> \"\$LOG\"; }
         kill_switch_is_on() { [[ -e \$STATE/kill_switch ]]; }
+        kill_switch_run() {
+            echo \"kill-switch \$*\" >> \"\$LOG\"
+            [[ -e \$STATE/ks_fails ]] && return 1
+            [[ \$1 == refresh && ! -e \$STATE/ks_wrong_server ]] && echo '  Allowing VPN server: 149.50.216.205 udp 51820'
+            [[ \$1 == refresh ]] && echo '  Allowing VPN server: 185.159.156.180 udp 1194'
+            return 0
+        }
         dns_helper_usable() { return 0; }
         ${1:-}
         rc=0; connect_wireguard_profile '$LOC/wg-SE-67.conf' 1 || rc=\$?; echo rc=\$rc"
@@ -203,8 +210,9 @@ echo -e "${T_BLUE}Refusals and failures${T_NC}"
 reset
 touch "$STATE/kill_switch"
 out=$(connect)
-check "with the kill switch on, refused for now (its WireGuard branch is PR 5): nothing changes" "$out" \
-    bash -c '[[ $0 != *rc=0* ]] && ! grep -q "link add" "$1" && [[ ! -e $2/vpn.state ]]' "$out" "$LOG" "$SESSION"
+order=$(grep -E '^(ip link set|kill-switch|ip -4 route replace 149)' "$LOG" | tr '\n' '|')
+check "with the kill switch on: it is refreshed for wgproton0 before the routes move (#359)" "$out | $order" \
+    bash -c '[[ $0 == *rc=0* && $1 == "ip link set wgproton0 mtu 1420 up|kill-switch refresh|ip -4 route replace 149.50.216.205/32 via 192.0.2.1 dev wlan0|" ]]' "$out" "$order"
 reset
 sed -i 's/:51820$/:518200/' "$LOC/wg-SE-67.conf"
 out=$(connect)
@@ -215,6 +223,22 @@ rm -f "$STATE/handshake"
 out=$(connect)
 check "no handshake: rolled back, DNS put back, no record, no link" "$out | $(grep -E '^(dns|ip link)' "$LOG" | tr '\n' ' ')" \
     bash -c '[[ $0 != *rc=0* ]] && grep -q "^dns down wgproton0" "$1" && [[ ! -e $2/vpn.state && ! -e $3/link ]]' "$out" "$LOG" "$SESSION" "$STATE"
+
+reset
+out=$(connect 'VPN_KILL_SWITCH=1')
+check "--kill-switch: enabled once WireGuard is up" "$(grep kill-switch "$LOG")" \
+    bash -c '[[ $0 == *rc=0* ]] && [[ $(grep kill-switch "$1" | tail -1) == "kill-switch enable" ]]' "$out" "$LOG"
+
+reset
+touch "$STATE/kill_switch" "$STATE/ks_wrong_server"
+out=$(connect)
+check "with the kill switch on, a refresh that does not allow the WireGuard endpoint rolls back" "$out" \
+    bash -c '[[ $0 != *rc=0* && $0 == *"kill switch"* ]] && [[ ! -e $1/link && ! -e $2/vpn.state ]]' "$out" "$STATE" "$SESSION"
+reset
+touch "$STATE/ks_fails"
+out=$(connect 'VPN_KILL_SWITCH=1')
+check "--kill-switch: a failed enable is said, in the output and the log" "$out" \
+    bash -c '[[ $0 == *"kill switch could not be enabled"* ]] && grep -q "kill switch could not be enabled" "$1"/home/.local/state/vpn/vpn_connect.log' "$out" "$WORK"
 
 echo -e "${T_BLUE}One VPN at a time${T_NC}"
 reset

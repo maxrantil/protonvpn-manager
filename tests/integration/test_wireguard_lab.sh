@@ -53,7 +53,9 @@ trap cleanup EXIT
 umask 077
 
 # The server in its own namespace behind the "router" 10.0.0.1; its public
-# address 198.51.100.1 sits on its loopback
+# address 185.159.156.200 (nothing leaves this namespace; the session record
+# refuses documentation addresses as an endpoint) sits on its loopback, with
+# a second address .201 to test what the kill switch lets out
 ip link set lo up
 unshare -n sleep 300 &
 server_ns=$!
@@ -68,7 +70,8 @@ ip link add wl0 type veth peer name gw0 netns "$server_ns"
 S ip link set lo up
 S ip addr add 10.0.0.1/24 dev gw0
 S ip link set gw0 up
-S ip addr add 198.51.100.1/32 dev lo
+S ip addr add 185.159.156.200/32 dev lo
+S ip addr add 185.159.156.201/32 dev lo
 ip addr add 10.0.0.2/24 dev wl0
 ip link set wl0 up
 ip route add default via 10.0.0.1 dev wl0
@@ -91,7 +94,7 @@ rules_before=$(ip rule list)
 
 # client_conf <server public key>: the root-only key file wg_setup consumes
 client_conf() {
-    printf '[Interface]\nPrivateKey = %s\n\n[Peer]\nPublicKey = %s\nEndpoint = 198.51.100.1:51820\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 1\n' \
+    printf '[Interface]\nPrivateKey = %s\n\n[Peer]\nPublicKey = %s\nEndpoint = 185.159.156.200:51820\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 1\n' \
         "$(cat "$LAB/client.key")" "$1" > "$LAB/wg.conf"
     chmod 600 "$LAB/wg.conf"
 }
@@ -102,7 +105,7 @@ WG_HANDSHAKE_TIMEOUT=10
 dev_of() { ip -4 -o route get "$1" 2> /dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p'; }
 
 client_conf "$(cat "$LAB/server.pub")"
-if wg_setup "$LAB/wg.conf" 198.51.100.1 51820 10.2.0.2/32 1420 10.2.0.1 2> "$LAB/setup.err"; then
+if wg_setup "$LAB/wg.conf" 185.159.156.200 51820 10.2.0.2/32 1420 10.2.0.1 2> "$LAB/setup.err"; then
     result "ok wg_setup brings the tunnel up (handshake within the timeout)"
 else
     result "fail wg_setup brings the tunnel up: $(cat "$LAB/setup.err")"
@@ -113,8 +116,8 @@ ping -c 2 -W 2 10.2.0.1 > /dev/null 2>&1 &&
     result "fail traffic passes through the tunnel (ping 10.2.0.1)"
 [[ $(dev_of 8.8.8.8) == wgproton0 ]] && result "ok the internet routes into wgproton0" ||
     result "fail the internet routes into wgproton0: dev=$(dev_of 8.8.8.8)"
-[[ $(dev_of 198.51.100.1) == wl0 ]] && result "ok the endpoint routes through the uplink, not the tunnel" ||
-    result "fail the endpoint routes through the uplink: dev=$(dev_of 198.51.100.1)"
+[[ $(dev_of 185.159.156.200) == wl0 ]] && result "ok the endpoint routes through the uplink, not the tunnel" ||
+    result "fail the endpoint routes through the uplink: dev=$(dev_of 185.159.156.200)"
 [[ $(dev_of 100.100.100.100) == lo ]] && result "ok Tailscale's rule 5270 still comes first (100.100.100.100 via table 52)" ||
     result "fail Tailscale's rule 5270 still comes first: dev=$(dev_of 100.100.100.100)"
 [[ $(ip rule list) == "$rules_before" ]] && result "ok setup adds no policy rules" ||
@@ -125,9 +128,43 @@ ping -c 1 -W 2 -M do -s 1372 10.2.0.1 > /dev/null 2>&1 &&
 [[ -n $(wg_handshake_age) ]] && result "ok wg_handshake_age reports the handshake" ||
     result "fail wg_handshake_age reports the handshake"
 
+# The kill switch with WireGuard (#359): the real vpn-kill-switch, as this
+# namespace's root, on its own /run and firewall. Skipped where iptables
+# does not work in a namespace.
+if mount -t tmpfs -o mode=755 tmpfs /run 2> /dev/null && iptables -S > /dev/null 2>&1; then
+    mkdir -m 750 /run/protonvpn-manager-session
+    session_record_text wireguard wgproton0 "$(date +%s)" up endpoint=185.159.156.200 port=51820 \
+        address=10.2.0.2/32 dns=10.2.0.1 > /run/protonvpn-manager-session/vpn.state
+    chmod 640 /run/protonvpn-manager-session/vpn.state
+    mkdir -p "$LAB/home"
+    # A leak path: a specific route to .201 through the uplink, outside the
+    # tunnel (as a stray route or a misbehaving program would make)
+    ip route add 185.159.156.201/32 via 10.0.0.1 dev wl0
+    if ping -c 1 -W 2 185.159.156.201 > /dev/null 2>&1; then
+        result "ok control: without the kill switch, traffic out of the uplink reaches the server side"
+    else
+        result "fail control: without the kill switch, traffic out of the uplink reaches the server side"
+    fi
+    if HOME="$LAB/home" bash "$SRC/vpn-kill-switch" enable > "$LAB/ks.out" 2>&1; then
+        ping -c 1 -W 2 185.159.156.201 > /dev/null 2>&1 &&
+            result "fail the kill switch blocks traffic outside the tunnel" ||
+            result "ok the kill switch blocks traffic outside the tunnel"
+        ping -c 2 -W 2 10.2.0.1 > /dev/null 2>&1 &&
+            result "ok with the kill switch on, traffic through the tunnel passes" ||
+            result "fail with the kill switch on, traffic through the tunnel passes: $(iptables -S | tr '\n' ' ')"
+        HOME="$LAB/home" bash "$SRC/vpn-kill-switch" disable > /dev/null 2>&1
+    else
+        result "fail the kill switch enables for a WireGuard session: $(tail -3 "$LAB/ks.out" | tr '\n' ' ')"
+    fi
+    ip route del 185.159.156.201/32 via 10.0.0.1 dev wl0 2> /dev/null
+    rm -rf /run/protonvpn-manager-session
+else
+    result "ok the kill switch checks (skipped: no iptables in a namespace here)"
+fi
+
 # A second setup while wgproton0 exists is refused, and leaves it up
 client_conf "$(cat "$LAB/server.pub")"
-if ! wg_setup "$LAB/wg.conf" 198.51.100.1 51820 10.2.0.2/32 1420 10.2.0.1 2> /dev/null &&
+if ! wg_setup "$LAB/wg.conf" 185.159.156.200 51820 10.2.0.2/32 1420 10.2.0.1 2> /dev/null &&
     ip link show wgproton0 > /dev/null 2>&1 && ping -c 1 -W 2 10.2.0.1 > /dev/null 2>&1; then
     result "ok a second setup is refused and the tunnel stays up"
 else
@@ -135,21 +172,21 @@ else
 fi
 rm -f "$LAB/wg.conf"
 
-wg_teardown 198.51.100.1
-if ! ip link show wgproton0 > /dev/null 2>&1 && [[ -z $(ip -4 route show 0.0.0.0/1) && -z $(ip -4 route show 198.51.100.1/32) ]]; then
+wg_teardown 185.159.156.200
+if ! ip link show wgproton0 > /dev/null 2>&1 && [[ -z $(ip -4 route show 0.0.0.0/1) && -z $(ip -4 route show 185.159.156.200/32) ]]; then
     result "ok teardown leaves no interface and no routes"
 else
     result "fail teardown leaves no interface and no routes: $(ip -4 route | tr '\n' ' ')"
 fi
-[[ $(dev_of 198.51.100.1) == wl0 && $(dev_of 8.8.8.8) == wl0 ]] && result "ok after teardown traffic takes the uplink again" ||
+[[ $(dev_of 185.159.156.200) == wl0 && $(dev_of 8.8.8.8) == wl0 ]] && result "ok after teardown traffic takes the uplink again" ||
     result "fail after teardown traffic takes the uplink again"
-wg_teardown 198.51.100.1 && result "ok a second teardown is harmless" || result "fail a second teardown is harmless"
+wg_teardown 185.159.156.200 && result "ok a second teardown is harmless" || result "fail a second teardown is harmless"
 
 # A wrong server key never completes a handshake: rolled back, nothing left
 client_conf "$(cat "$LAB/wrong.pub")"
 WG_HANDSHAKE_TIMEOUT=3
-if ! wg_setup "$LAB/wg.conf" 198.51.100.1 51820 10.2.0.2/32 1420 10.2.0.1 2> "$LAB/bad.err" &&
-    ! ip link show wgproton0 > /dev/null 2>&1 && [[ -z $(ip -4 route show 0.0.0.0/1) && -z $(ip -4 route show 198.51.100.1/32) ]] &&
+if ! wg_setup "$LAB/wg.conf" 185.159.156.200 51820 10.2.0.2/32 1420 10.2.0.1 2> "$LAB/bad.err" &&
+    ! ip link show wgproton0 > /dev/null 2>&1 && [[ -z $(ip -4 route show 0.0.0.0/1) && -z $(ip -4 route show 185.159.156.200/32) ]] &&
     grep -qi handshake "$LAB/bad.err" && [[ ! -e $LAB/wg.conf ]]; then
     result "ok a wrong server key times out and rolls back completely"
 else

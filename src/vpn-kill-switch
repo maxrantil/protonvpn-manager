@@ -314,6 +314,14 @@ get_vpn_server_allow() {
         return 0
     fi
 
+    # 0. A WireGuard session (PDR-WIREGUARD D5): the record's endpoint, on
+    #    UDP and its port, exactly (the record is root's and validated)
+    if declare -F session_record_load > /dev/null && session_record_load "$SESSION_DIR" &&
+        [[ ${SESSION_RECORD[protocol]:-} == wireguard ]]; then
+        echo "${SESSION_RECORD[endpoint]} udp ${SESSION_RECORD[port]}"
+        return 0
+    fi
+
     # 1. OpenVPN's own log of the session, checked against its profile
     ip=$(session_log_ip)
     if [[ -n $ip ]] && session_file_trusted profile.ovpn; then
@@ -778,8 +786,9 @@ ipv6_guard_off() {
 # rewrites resolv.conf (NetworkManager, #295), lookups then fail instead of
 # leaking to the router or the ISP. It only denies: RETURN hands the rest to
 # the kill switch and the IPv6 guard unchanged. First in OUTPUT (see
-# pin_output_order). One rule per protocol, no multiport (#291). WireGuard
-# interfaces are deliberately not exempt: #223 has to decide that. REJECT so
+# pin_output_order). One rule per protocol, no multiport (#291). Of the
+# WireGuard links only this tool's wgproton0 is exempt (#301); any other
+# stays blocked. REJECT so
 # resolvers fail over at once; DROP when REJECT cannot load, which stalls each
 # lookup by the resolver's timeout.
 dns_guard_on() {
@@ -799,6 +808,7 @@ dns_guard_on() {
         fi
         if guard_chain_on "$family" "$DNS_GUARD_CHAIN" "-o lo -j RETURN
 -o tun+ -j RETURN
+-o wgproton0 -j RETURN
 -o tailscale0 -j RETURN
 -p udp -m udp --dport 53 -j REJECT --reject-with $unreach
 -p tcp -m tcp --dport 53 -j REJECT --reject-with tcp-reset"; then

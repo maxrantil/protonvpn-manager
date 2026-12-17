@@ -1603,6 +1603,32 @@ kill_switch_is_on() {
     [[ -x $VPN_DIR/vpn-kill-switch ]] && "$VPN_DIR/vpn-kill-switch" is-enabled 2> /dev/null
 }
 
+# Run the kill switch with a command (refresh, enable)
+kill_switch_run() {
+    [[ -x $VPN_DIR/vpn-kill-switch ]] || return 1
+    "$VPN_DIR/vpn-kill-switch" "$@"
+}
+
+# wg_setup callback before the routes move (PDR D3 step 4): with the kill
+# switch on, its rules follow the session record to wgproton0 and the
+# endpoint (UDP, its port) first, so the handshake can pass and nothing
+# leaves outside the tunnel meanwhile
+_wg_connect_kill_switch() {
+    kill_switch_is_on || return 0
+    local out
+    out=$(kill_switch_run refresh 2>&1) || {
+        echo "The kill switch could not be refreshed for WireGuard" >&2
+        return 1
+    }
+    # It must allow exactly this session's endpoint, read from the record:
+    # anything else (an unreadable record, an older server) blocks the
+    # handshake, so stop here with the reason rather than time out
+    if ! grep -qF "Allowing VPN server: $WG_CONNECT_ENDPOINT udp $WG_CONNECT_PORT" <<< "$out"; then
+        echo "The kill switch did not allow the WireGuard server $WG_CONNECT_ENDPOINT (UDP $WG_CONNECT_PORT)" >&2
+        return 1
+    fi
+}
+
 # wg_setup callbacks (PDR D3): the VPN's DNS through the DNS helper once the
 # routes point into the tunnel, and back on a rollback
 _wg_connect_dns_up() {
@@ -1641,13 +1667,6 @@ connect_wireguard_profile() {
     fi
     if ! validate_profile_path "$profile_path" "$LOCATIONS_DIR"; then
         log_message "SECURITY: Profile path validation failed: $profile_path" "$CONNECTION_LOG"
-        return 1
-    fi
-    # The kill switch's WireGuard rules come with #359: until then a
-    # WireGuard connect with the kill switch is refused (fail closed)
-    if kill_switch_is_on || [[ ${VPN_KILL_SWITCH:-} == 1 || ${VPN_KILL_SWITCH:-} == true ]]; then
-        vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_CONFIG" \
-            "WireGuard with the kill switch is not supported yet" "" "Use an OpenVPN profile, or turn the kill switch off"
         return 1
     fi
     check_vpn_processes || return 1
@@ -1694,8 +1713,8 @@ connect_wireguard_profile() {
     [[ -n $xtrace_was ]] && set -x
 
     VPN_DAEMON_STARTED=1
-    WG_CONNECT_DNS=$dns WG_CONNECT_DNS_UP=""
-    if ! WG_BEFORE_ROUTES="" WG_AFTER_ROUTES=_wg_connect_dns_up WG_ON_ROLLBACK=_wg_connect_dns_down \
+    WG_CONNECT_DNS=$dns WG_CONNECT_DNS_UP="" WG_CONNECT_ENDPOINT=$endpoint WG_CONNECT_PORT=$port
+    if ! WG_BEFORE_ROUTES=_wg_connect_kill_switch WG_AFTER_ROUTES=_wg_connect_dns_up WG_ON_ROLLBACK=_wg_connect_dns_down \
         wg_setup "$SESSION_DIR/wg.conf" "$endpoint" "$port" "$address" "$mtu" "$dns"; then
         WG_CONNECT_PENDING=""
         sudo rm -f "$SESSION_DIR/wg.conf" 2> /dev/null || true
@@ -1720,6 +1739,14 @@ connect_wireguard_profile() {
     log_message "Successfully connected to WireGuard $name" "$CONNECTION_LOG"
     save_reconnect_state "$profile_path"
     apply_leak_protection
+    # --kill-switch: on now that wgproton0 is up (as for OpenVPN)
+    if [[ ${VPN_KILL_SWITCH:-} == 1 || ${VPN_KILL_SWITCH:-} == true ]]; then
+        echo "Enabling kill switch..."
+        if ! kill_switch_run enable; then
+            echo -e "\033[1;31mWarning: the kill switch could not be enabled; WireGuard is up without it (vpn kill-switch on)\033[0m" >&2
+            log_message "WARNING: the kill switch could not be enabled after connecting to WireGuard $name" "$CONNECTION_LOG"
+        fi
+    fi
     notify_event "connection_established" "$name"
     pkill -RTMIN+4 dwmblocks 2> /dev/null || true
     return 0

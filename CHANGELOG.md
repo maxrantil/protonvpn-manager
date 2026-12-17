@@ -83,6 +83,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The kill switch knows WireGuard sessions (#359): it allows exactly the
+  endpoint (UDP, its port) and `wgproton0`. The DNS guard lets DNS out
+  through `wgproton0` (#301); IPv6 stays blocked outside the tunnel. A
+  WireGuard connect with the kill switch on refreshes it for the new
+  tunnel before the routes move (still not reachable by users, #223).
 - Only this tool's WireGuard interface (`wgproton0`) counts as its VPN
   (#358): another program's WireGuard links no longer block a connect,
   keep stale protection on, or get removed by `vpn cleanup`. The WireGuard

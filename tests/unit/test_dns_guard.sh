@@ -237,7 +237,8 @@ test_kill_switch_enable_disable() {
 }
 
 # ---------------------------------------------------------------------------
-# DNS guard (FR6): no port 53 outside lo, the tunnel and Tailscale
+# DNS guard (FR6): no port 53 outside lo, the tunnel (tun+, or this tool's
+# WireGuard wgproton0, #301) and Tailscale
 # ---------------------------------------------------------------------------
 dns_rules_expected() { # $1 = icmp-port-unreachable | icmp6-port-unreachable | drop
     local udp_end="REJECT --reject-with $1" tcp_end="REJECT --reject-with tcp-reset"
@@ -248,6 +249,7 @@ dns_rules_expected() { # $1 = icmp-port-unreachable | icmp6-port-unreachable | d
     printf '%s\n' "-N VPN_DNS_GUARD" \
         "-A VPN_DNS_GUARD -o lo -j RETURN" \
         "-A VPN_DNS_GUARD -o tun+ -j RETURN" \
+        "-A VPN_DNS_GUARD -o wgproton0 -j RETURN" \
         "-A VPN_DNS_GUARD -o tailscale0 -j RETURN" \
         "-A VPN_DNS_GUARD -p udp -m udp --dport 53 -j $udp_end" \
         "-A VPN_DNS_GUARD -p tcp -m tcp --dport 53 -j $tcp_end"
@@ -258,13 +260,14 @@ test_dns_guard_rules() {
     ks dns-guard on > /dev/null 2>&1
     report $? "dns-guard on succeeds"
     [[ $(fw_rules v4 VPN_DNS_GUARD) == "$(dns_rules_expected icmp-port-unreachable)" ]]
-    report $? "IPv4: RETURN for lo, tun+, tailscale0; udp and tcp 53 rejected" "$(fw_rules v4 VPN_DNS_GUARD)"
+    report $? "IPv4: RETURN for lo, tun+, wgproton0, tailscale0; udp and tcp 53 rejected" "$(fw_rules v4 VPN_DNS_GUARD)"
     [[ $(fw_rules v6 VPN_DNS_GUARD) == "$(dns_rules_expected icmp6-port-unreachable)" ]]
     report $? "IPv6: the same rules, with icmp6-port-unreachable" "$(fw_rules v6 VPN_DNS_GUARD)"
     ! fw_rules v4 | grep -q -- multiport && ! fw_rules v6 | grep -q -- multiport
     report $? "the DNS guard uses no multiport match (#291)"
-    ! fw_rules v4 VPN_DNS_GUARD | grep -q -- "wg" && ! fw_rules v6 VPN_DNS_GUARD | grep -q -- "wg"
-    report $? "WireGuard interfaces are not exempt (left to #223)"
+    ! fw_rules v4 VPN_DNS_GUARD | grep -- "-o wg" | grep -qv -- "-o wgproton0 -j RETURN" &&
+        ! fw_rules v6 VPN_DNS_GUARD | grep -- "-o wg" | grep -qv -- "-o wgproton0 -j RETURN"
+    report $? "only this tool's WireGuard (wgproton0) is exempt, no other WireGuard link (#301)"
     ks dns-guard on > /dev/null 2>&1
     [[ $(jumps v4 VPN_DNS_GUARD) -eq 1 && $(jumps v6 VPN_DNS_GUARD) -eq 1 ]]
     report $? "dns-guard on twice keeps a single jump per family" "$(fw_rules v4 OUTPUT; fw_rules v6 OUTPUT)"
