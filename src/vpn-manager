@@ -293,10 +293,21 @@ check_process_health() {
     fi
 }
 
-# Lookups for the status report. Each is a single awk, so an empty result
-# (no tunnel yet, no address or route yet) still exits 0 under
+# Lookups for the status report. Each ends in a single awk, so an empty
+# result (no tunnel yet, no address or route yet) still exits 0 under
 # `set -euo pipefail`.
 get_vpn_interface() {
+    # The session record names it (PDR-WIREGUARD D1), when that link exists;
+    # otherwise the first tunN, as for sessions from before the record
+    if declare -F session_record_load session_interface > /dev/null &&
+        session_record_load "${VPN_SESSION_DIR:-/run/protonvpn-manager-session}"; then
+        local iface
+        iface=$(session_interface)
+        if ip link show "$iface" > /dev/null 2>&1; then
+            printf '%s\n' "$iface"
+            return 0
+        fi
+    fi
     ip link show 2> /dev/null | awk -F': ' '$2 ~ /^tun[0-9]+/ { sub(/@.*/, "", $2); print $2; exit }'
 }
 

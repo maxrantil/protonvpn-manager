@@ -83,6 +83,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The kill switch, the NetworkManager hooks and `vpn status` take the
+  tunnel from the session record (#356, PR 2 of #223) instead of assuming
+  `tun0`. They fall back to `tun0` for sessions from before the record or an
+  older installed `vpn-utils`. A leftover WireGuard record whose interface is
+  gone, or a record naming a tunnel that no longer exists, never steers them
+  away from the running VPN. Run as root, `vpn-kill-switch` now ignores
+  `VPN_INTERFACE` (it says so).
 - One reader for `~/.config/vpn/config` (#298): `vpn_config_value` in
   `vpn-utils` replaces the copies in `vpn-kill-switch`, `vpn-connector` and
   `vpn-manager`. The last value wins everywhere; `vpn-manager` used to return

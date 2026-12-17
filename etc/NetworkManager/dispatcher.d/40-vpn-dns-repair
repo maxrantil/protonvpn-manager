@@ -169,6 +169,15 @@ dns_guard_present() {
 # Cheapest checks first. Always returns 0: a failed repair never fails
 # NetworkManager's dispatcher run.
 repair_vpn_dns() {
+    # The session record names the tunnel (PDR-WIREGUARD D1); with no trusted
+    # record, or an older vpn-utils, it is OpenVPN on tun0 as before
+    VPN_TUNNEL_INTERFACE=tun0
+    if [[ -n ${VPN_SESSION_PROFILE:-} ]] && declare -F session_record_load session_interface > /dev/null &&
+        session_record_load "${VPN_SESSION_PROFILE%/*}"; then
+        VPN_TUNNEL_INTERFACE=$(session_interface)
+    elif [[ -n ${VPN_SESSION_PROFILE:-} && -e ${VPN_SESSION_PROFILE%/*}/vpn.state ]]; then
+        dns_log WARN "The session record in ${VPN_SESSION_PROFILE%/*} is not trusted or not valid; assuming OpenVPN on tun0"
+    fi
     if [[ -L $RESOLV_CONF ]]; then
         dns_log WARN "resolv.conf is a symlink; not touching it"
         return 0
@@ -178,7 +187,7 @@ repair_vpn_dns() {
     # resolvconf reads as "no entry": that only leads to the leftover-guard
     # checks, which keep the guard unless everything says no VPN is up.
     local entry
-    entry=$(resolvconf -l tun0.protonvpn 2> /dev/null) || true
+    entry=$(resolvconf -l "$VPN_TUNNEL_INTERFACE.protonvpn" 2> /dev/null) || true
     if [[ -z $entry ]]; then
         remove_leftover_dns_guard
         return 0

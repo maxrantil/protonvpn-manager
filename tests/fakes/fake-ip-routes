@@ -9,7 +9,8 @@
 # $STATE/no_vpn_routes makes those /1 routes missing (tun0 lost them).
 # - "route show default [dev X]": the default lines (without "dev X" when
 #   filtered by it, as the real ip prints them)
-# - "route show 0.0.0.0/1 dev tun0" (and 128.0.0.0/1): the VPN's redirect
+# - "route show 0.0.0.0/1 dev tun0" (and 128.0.0.0/1; empty for any other
+#   device): the VPN's redirect
 #   route, "via 10.96.0.1" without the dev part, unless $STATE/no_vpn_routes
 # - "route get <addr>": its own route if present (via or on-link), else tun0
 #   when $STATE/tunnel exists, else the lowest-metric default route
@@ -65,7 +66,11 @@ elif [[ $args == *" get "* ]]; then
         fi
     fi
 elif [[ $args =~ \ show\ (0\.0\.0\.0|128\.0\.0\.0)/1\  ]]; then
-    [[ -e $STATE/no_vpn_routes ]] || echo "${BASH_REMATCH[1]}/1 via 10.96.0.1 "
+    # The redirect routes are on tun0 only: a query for another device is empty
+    net=${BASH_REMATCH[1]}
+    if [[ ! -e $STATE/no_vpn_routes && ($args != *" dev "* || $args == *" dev tun0 "*) ]]; then
+        echo "$net/1 via 10.96.0.1 "
+    fi
 elif [[ $args =~ \ default\ dev\ ([^ ]+)\ $ ]]; then
     dev=${BASH_REMATCH[1]}
     grep "^default .* dev $dev " "$routes" | sed "s/ dev $dev / /"
