@@ -1647,6 +1647,7 @@ connect_wireguard_profile() {
     # as that user, never as root
     # shellcheck disable=SC2034  # read by _wg_profile_parse (dynamic scope)
     local WG_READ_AS_USER=""
+    # shellcheck disable=SC2034  # read by _wg_profile_parse (dynamic scope)
     if [[ $EUID -eq 0 && -n ${REAL_USER:-} && $REAL_USER != root ]]; then
         WG_READ_AS_USER=$REAL_USER
     elif [[ $EUID -eq 0 && $(stat -c %u -- "$profile_path" 2> /dev/null) != 0 ]]; then
