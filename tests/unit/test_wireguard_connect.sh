@@ -81,6 +81,14 @@ echo "ip $args" >> "$LOG"
 case "$args" in
     "link add wgproton0 type wireguard") [[ -e $STATE/link ]] && exit 2; touch "$STATE/link" ;;
     "link show wgproton0" | "link show dev wgproton0") [[ -e $STATE/link ]]; exit ;;
+    "-o link show dev wgproton0 type wireguard")
+        [[ -e $STATE/link && ! -e $STATE/not_wg ]] && echo "9: wgproton0: <UP>"
+        exit 0
+        ;;
+    "-4 route show 149.50.216.205/32")
+        grep '^149.50.216.205' "$STATE/routes" | head -1
+        exit 0
+        ;;
     "-d link show wgproton0")
         [[ -e $STATE/link ]] || exit 1
         if [[ -e $STATE/not_wg ]]; then echo "9: wgproton0: <UP> mtu 1500 dummy"; else echo "9: wgproton0: <UP> mtu 1420
@@ -299,6 +307,50 @@ out=$(in_env "source '$SRC/vpn-connector' > /dev/null 2>&1; set +e
     notify_event() { :; }; kill_switch_is_on() { return 1; }; dns_helper_usable() { return 0; }
     set -x; connect_wireguard_profile '$LOC/wg-SE-67.conf' 1")
 check "under bash -x the private key never reaches the trace" "" bash -c '! grep -qF "$0" <<< "$1"' "$PRIV" "$out"
+
+reset
+connect > /dev/null
+rm -f "$STATE/link"
+sed -i '/0.0.0.0\/1\|128.0.0.0\/1/d' "$STATE/routes"
+out=$(in_env "source '$SRC/vpn-manager' > /dev/null 2>&1; set +e; hierarchical_process_cleanup() { return 0; }; full_cleanup")
+check "after a crash that also removed the link, vpn cleanup removes the endpoint route the record names (#360)" "$(cat "$STATE/routes")" \
+    bash -c '! grep -q "149.50.216.205" "$0/routes" && [[ ! -e $1/vpn.state ]]' "$STATE" "$SESSION"
+
+reset
+connect > /dev/null
+rm -f "$STATE/link"
+sed -i -e '/0.0.0.0\/1\|128.0.0.0\/1/d' -e 's|^149.50.216.205/32 via 192.0.2.1 dev wlan0|149.50.216.205/32 via 192.0.2.77 dev eth9|' "$STATE/routes"
+out=$(in_env "source '$SRC/vpn-manager' > /dev/null 2>&1; set +e; hierarchical_process_cleanup() { return 0; }; full_cleanup")
+check "a /32 to the endpoint that is not this tool's shape (another gateway) is left alone" "$(cat "$STATE/routes")" \
+    grep -q '149.50.216.205/32 via 192.0.2.77 dev eth9' "$STATE/routes"
+
+echo -e "${T_BLUE}vpn status (#360)${T_NC}"
+reset
+connect > /dev/null
+status_of() {
+    in_env "source '$SRC/vpn-manager' > /dev/null 2>&1; set +e
+        get_cached_external_ip() { echo 203.0.113.99; }; show_dns_state() { :; }; count_tunnels() { echo 1; }
+        check_process_health() { return 0; }; notify_event() { :; }
+        $1"
+}
+out=$(status_of show_status)
+check "vpn status reports the WireGuard session: connected, server, last handshake" "$out" \
+    bash -c '[[ $0 == *"CONNECTED (WireGuard)"* && $0 == *"Server: 149.50.216.205 (UDP 51820)"* && $0 == *"Last handshake: "*"s ago"* ]]' "$out"
+out=$(status_of 'VPN_ACCESSIBLE_MODE=1 show_status')
+check "the accessible status says the same in plain words" "$out" \
+    bash -c '[[ $0 == *"Status: Connected (WireGuard)"* && $0 == *"Server: 149.50.216.205, UDP port 51820"* ]]' "$out"
+rm -f "$STATE/handshake"
+out=$(status_of show_status)
+check "no handshake is said, with the likely causes" "$out" grep -q 'Last handshake: none' <<< "$out"
+
+echo -e "${T_BLUE}vpn doctor (#360)${T_NC}"
+reset
+connect > /dev/null
+out=$(in_env "bash '$SRC/vpn-doctor' --check=process --verbose" | sed 's/\x1b\[[0-9;]*m//g')
+check "vpn doctor reports the WireGuard session and its handshake" "$out" grep -q 'WireGuard session up (wgproton0), last handshake' <<< "$out"
+rm -f "$STATE/handshake"
+out=$(in_env "bash '$SRC/vpn-doctor' --check=process" | sed 's/\x1b\[[0-9;]*m//g')
+check "vpn doctor warns of no handshake, with the likely causes" "$out" grep -q 'no handshake: the key may be expired' <<< "$out"
 
 echo -e "${T_BLUE}Stale state${T_NC}"
 reset

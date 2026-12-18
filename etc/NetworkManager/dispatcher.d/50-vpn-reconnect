@@ -433,6 +433,16 @@ main() {
     # Step 2: Load configuration, and which VPN session this is
     load_config
     load_session
+    # A WireGuard setup still running is not a dropped tunnel (PDR D8)
+    if declare -F session_setup_in_progress > /dev/null && session_setup_in_progress; then
+        exit 0
+    fi
+    # Reconnecting WireGuard arrives with #361: until then this hook never
+    # acts on a WireGuard session (its cleanup would take the tunnel down)
+    if [[ ${SESSION_RECORD[protocol]:-} == wireguard ]]; then
+        log_event "INFO" "WireGuard session: auto-reconnect is not available for WireGuard yet"
+        exit 0
+    fi
 
     # Step 3: Check if enabled
     if [[ "$AUTO_RECONNECT" != "true" ]]; then
