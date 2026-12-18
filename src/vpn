@@ -57,7 +57,7 @@ show_help() {
     echo "  best [country]      - Re-measure latency, connect to the fastest server"
     echo "  fast [country]      - Fastest server using latency results up to 2h old"
     echo "  secure              - Connect to secure core server"
-    echo "  custom <profile>    - Connect using custom profile path"
+    echo "  custom <profile>    - Connect using a profile path (.ovpn, or a WireGuard .conf)"
     echo "  list                - List available VPN profiles"
     echo "  profiles <cmd>      - Quarantine slow profiles: quarantined | quarantine <name>... | restore <name>...|--all"
     echo "  speedtest <profile>... | --all [--upload] | --report"
@@ -190,7 +190,7 @@ case "${1:-}" in
     "list" | "l")
         if [[ -d "$LOCATIONS_DIR" ]]; then
             echo -e "\033[1;33mAvailable VPN Profiles:\033[0m"
-            # WireGuard (.conf) profiles are not offered until #223
+            # WireGuard (.conf) profiles are chosen explicitly (vpn custom), not listed
             # shellcheck source=src/vpn-quarantine
             source "$VPN_DIR/vpn-quarantine"
             quarantine_load

@@ -266,12 +266,28 @@ You're ready to use ProtonVPN Manager. Try these commands:
   (`conf.d/protonvpn-manager-dns.conf`) and the `40-vpn-dns-repair` and
   `41-vpn-server-route` dispatcher hooks, installed by `install.sh`
 
-**WireGuard is not supported yet.** WireGuard profiles (`.conf`) in
-`locations/` are not listed or ranked, and `vpn custom <file>.conf` is
-refused: on a host that uses Tailscale DNS, connecting one breaks name
-resolution, and `vpn status`/`vpn disconnect` only know OpenVPN. Use OpenVPN
-(`.ovpn`) profiles. WireGuard support is tracked in
-[#223](https://github.com/maxrantil/protonvpn-manager/issues/223).
+**WireGuard** (#223): connect a Proton WireGuard profile by its path:
+
+```bash
+vpn custom ~/.config/vpn/locations/wg-SE-67.conf
+```
+
+- It needs `wireguard-tools` (`wg`) and the kernel's `wireguard` module, not
+  `wg-quick`. The tool sets up `wgproton0` itself, adds no policy rules
+  (Tailscale's stay first), and sends DNS through the same helper as OpenVPN.
+- A WireGuard profile is chosen explicitly: `vpn connect <country>`, `vpn list`,
+  latency ranking and the speedtest use OpenVPN profiles only.
+- The profile is checked first. It needs one `[Peer]` with an IPv4 `Endpoint`
+  (no host name) and a `DNS` line; script hooks (`PostUp` and the like),
+  `Table`, `FwMark` and unknown keys are refused. IPv4 only goes through the
+  tunnel; IPv6 stays blocked.
+- The private key never appears on a command line or in a log: a root-only
+  copy is handed to `wg setconf` and deleted at once. Keep the profiles
+  themselves private (`chmod 600`).
+- `vpn status`, `vpn doctor`, `vpn disconnect`, `vpn cleanup`, the kill switch
+  and the sleep and network hooks all handle the WireGuard session. No
+  handshake within 10 s means a rollback, with the likely causes (an expired
+  or revoked key, a wrong server, blocked UDP).
 
 ## Available Commands
 
@@ -283,6 +299,7 @@ resolution, and `vpn status`/`vpn disconnect` only know OpenVPN. Use OpenVPN
 ./src/vpn reconnect          # Reconnect to current server
 ./src/vpn status             # Show connection status
 ./src/vpn status --accessible  # Screen reader friendly output
+./src/vpn custom <path>      # Connect one profile: .ovpn, or a WireGuard .conf
 ```
 
 ### Server Selection
@@ -1225,7 +1242,7 @@ chmod 644 locations/*.ovpn
 **Common causes**:
 
 - Empty `locations/` directory
-- Incorrect file extensions (must be `.ovpn`; WireGuard `.conf` profiles are not supported yet)
+- Incorrect file extensions (`.ovpn`; WireGuard `.conf` profiles are not listed, connect one with `vpn custom <path>`)
 - File permission issues
 
 **Solution**: Download OpenVPN configs from ProtonVPN and place in `locations/` directory.

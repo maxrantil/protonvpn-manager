@@ -176,11 +176,17 @@ connect() {
 
 rec() { grep -E "^$1=" "$SESSION/vpn.state" 2> /dev/null | cut -d= -f2-; }
 
-echo -e "${T_BLUE}Still refused for users (until PR 7)${T_NC}"
+echo -e "${T_BLUE}Chosen explicitly (#361)${T_NC}"
 reset
-out=$(in_env "bash '$SRC/vpn-connector' custom '$LOC/wg-SE-67.conf'; echo rc=\$?")
-check "vpn-connector custom <a .conf> is still refused" "$out" \
-    bash -c '[[ $0 == *"not supported yet"* && $0 != *rc=0* ]] && ! grep -q "link add" "$1"' "$out" "$LOG"
+out=$(
+    connect_custom_profile_out() { :; }
+    in_env "source '$SRC/vpn-connector' > /dev/null 2>&1; set +e
+        notify_event() { :; }; pkill() { :; }; apply_leak_protection() { :; }; save_reconnect_state() { :; }
+        kill_switch_is_on() { return 1; }; dns_helper_usable() { return 0; }
+        rc=0; connect_custom_profile '$LOC/wg-SE-67.conf' || rc=\$?; echo rc=\$rc"
+)
+check "vpn custom <a .conf> connects WireGuard" "$out" \
+    bash -c '[[ $0 == *rc=0* && $0 == *"Connected to WireGuard wg-SE-67"* ]] && grep -q "^protocol=wireguard" "$1/vpn.state"' "$out" "$SESSION"
 
 echo -e "${T_BLUE}A WireGuard connect${T_NC}"
 reset
@@ -323,6 +329,18 @@ sed -i -e '/0.0.0.0\/1\|128.0.0.0\/1/d' -e 's|^149.50.216.205/32 via 192.0.2.1 d
 out=$(in_env "source '$SRC/vpn-manager' > /dev/null 2>&1; set +e; hierarchical_process_cleanup() { return 0; }; full_cleanup")
 check "a /32 to the endpoint that is not this tool's shape (another gateway) is left alone" "$(cat "$STATE/routes")" \
     grep -q '149.50.216.205/32 via 192.0.2.77 dev eth9' "$STATE/routes"
+
+echo -e "${T_BLUE}The live gate and the reconnect hook (#361)${T_NC}"
+GATE="$SRC/../tests/live/wireguard-gate.sh"
+watch_line=$(grep -n 'setsid' "$GATE" | head -1 | cut -d: -f1)
+connect_line=$(grep -n '"$VPN" custom' "$GATE" | head -1 | cut -d: -f1)
+check "the live gate arms its root watchdog before it connects" "watchdog $watch_line, connect $connect_line" \
+    test "${watch_line:-999}" -lt "${connect_line:-0}"
+check "the live gate never reads the profile (no key, no server address printed)" "" \
+    bash -c '! grep -qE "(cat|grep|sed|awk|read)[^|]*\\\$PROFILE" "$0"' "$GATE"
+check "the live gate reads ~/vpn-wg-keep once and deletes it" "" grep -q 'rm -f "$KEEP_FILE"' "$GATE"
+check "the reconnect hook (50) acts on WireGuard sessions too" "" \
+    bash -c '! grep -q "not available for WireGuard" "$0" && grep -q "/\*\.conf)" "$0"' "$SRC/../etc/NetworkManager/dispatcher.d/50-vpn-reconnect"
 
 echo -e "${T_BLUE}vpn status (#360)${T_NC}"
 reset

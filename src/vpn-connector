@@ -337,8 +337,8 @@ rebuild_cache() {
 }
 
 # Profiles the tool offers: every listing and selection reads this. WireGuard
-# profiles (.conf) are left out until WireGuard support is complete (#223);
-# see refuse_wireguard.
+# profiles (.conf) are left out: they are chosen explicitly (vpn custom
+# <path>), never by country or latency (PRD-WIREGUARD FR8).
 # Returns: Newline-separated list of profile paths
 get_cached_profiles() {
     cached_profile_paths | awk '!/\.conf$/'
@@ -986,29 +986,13 @@ connect_to_profile() {
             connect_openvpn_profile "$profile_path" "$max_attempts"
             ;;
         "wireguard")
-            refuse_wireguard "$profile_path"
+            connect_wireguard_profile "$profile_path"
             ;;
         *)
             echo -e "\033[1;31mError: Unsupported protocol for $profile_path\033[0m"
             return 1
             ;;
     esac
-}
-
-# WireGuard connections are not supported yet (#265): on a host whose DNS is
-# Tailscale's (100.100.100.100), wg-quick's catch-all routing sends DNS into
-# the tunnel and nothing resolves, and `vpn status`/`vpn disconnect` only
-# know OpenVPN. connect_wireguard_profile stays for WireGuard support (#223).
-# Args: $1 = profile path
-# Returns: 1 (not 2: failover must not treat it as a server that did not answer)
-refuse_wireguard() {
-    # The path is user-controlled: no terminal escapes or forged log lines
-    local path="${1//[[:cntrl:]]/?}"
-    printf '\033[1;31mError: WireGuard profiles are not supported yet: %s\033[0m\n' "${path##*/}" >&2
-    echo "  Connecting one breaks DNS on hosts using Tailscale, and vpn status/disconnect" >&2
-    echo "  cannot see it. Use an OpenVPN (.ovpn) profile. WireGuard support: issue #223." >&2
-    log_message "Refused WireGuard profile (not supported yet): $path" "$CONNECTION_LOG" 2> /dev/null || true
-    return 1
 }
 
 # Refuse a second VPN: fails when an OpenVPN process or a WireGuard
@@ -1655,7 +1639,23 @@ _wg_connect_dns_down() {
 # Args: $1 = profile path. Returns: 0 connected, 1 refused or failed
 connect_wireguard_profile() {
     local profile_path="$1" all values conf_text endpoint port address mtu dns name
+    # The file name is the user's: no terminal escapes or forged log lines
     name=$(basename "$profile_path" .conf)
+    name=${name//[[:cntrl:]]/?}
+    local safe_path=${profile_path//[[:cntrl:]]/?}
+    # As root on a user's behalf (sudo, the reconnect hook): read the profile
+    # as that user, never as root
+    # shellcheck disable=SC2034  # read by _wg_profile_parse (dynamic scope)
+    local WG_READ_AS_USER=""
+    # shellcheck disable=SC2034  # read by _wg_profile_parse (dynamic scope)
+    if [[ $EUID -eq 0 && -n ${REAL_USER:-} && $REAL_USER != root ]]; then
+        WG_READ_AS_USER=$REAL_USER
+    elif [[ $EUID -eq 0 && $(stat -c %u -- "$profile_path" 2> /dev/null) != 0 ]]; then
+        # Root with no user to read it as: only root's own profiles
+        echo -e "\033[1;31mWireGuard profile refused: root reads only root-owned profiles when no user is known\033[0m" >&2
+        log_message "WireGuard profile refused (root, no user, not root-owned): $safe_path" "$CONNECTION_LOG"
+        return 1
+    fi
 
     if ! declare -F wg_setup wg_profile_parse session_record_text > /dev/null; then
         dependency_error "$COMP_VPN_CONNECTOR" "vpn-wireguard" "Run ./install.sh"
@@ -1666,11 +1666,9 @@ connect_wireguard_profile() {
         return 1
     fi
     if ! validate_profile_path "$profile_path" "$LOCATIONS_DIR"; then
-        log_message "SECURITY: Profile path validation failed: $profile_path" "$CONNECTION_LOG"
+        log_message "SECURITY: Profile path validation failed: $safe_path" "$CONNECTION_LOG"
         return 1
     fi
-    check_vpn_processes || return 1
-
     # The key is in shell variables from here until it is written to root:
     # xtrace stays off (bash -x must not print it)
     local xtrace_was=""
@@ -1679,7 +1677,13 @@ connect_wireguard_profile() {
     # One parse: the record values first, then the setconf text (fd 3)
     if ! all=$(wg_profile_parse "$profile_path" 3>&1); then
         [[ -n $xtrace_was ]] && set -x
-        log_message "WireGuard profile refused: $profile_path" "$CONNECTION_LOG"
+        log_message "WireGuard profile refused: $safe_path" "$CONNECTION_LOG"
+        return 1
+    fi
+    # A profile that parses, then the state: one VPN at a time
+    if ! check_vpn_processes; then
+        unset all
+        [[ -n $xtrace_was ]] && set -x
         return 1
     fi
     values=${all%%\[Interface\]*}
@@ -1968,11 +1972,10 @@ connect_custom_profile() {
             fi
             ;;
         "wireguard")
-            refuse_wireguard "$profile_path"
-            return
+            # Checked by the allowlist parser in connect_wireguard_profile
             ;;
         *)
-            echo -e "\033[1;31mError: Invalid profile format. Only .ovpn files are supported\033[0m"
+            echo -e "\033[1;31mError: Invalid profile format. Use a .ovpn (OpenVPN) or .conf (WireGuard) profile\033[0m"
             return 1
             ;;
     esac

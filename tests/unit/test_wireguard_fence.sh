@@ -1,6 +1,6 @@
 #!/bin/bash
-# ABOUTME: WireGuard profiles are refused until WireGuard support is complete (#265, #223)
-# ABOUTME: Stub sudo/wg-quick record any call; no tunnel is ever brought up
+# ABOUTME: WireGuard profiles are chosen explicitly only (#223 FR8), and an unusable one never reaches root
+# ABOUTME: Stub sudo/wg-quick/wg/ip record any call; no tunnel is ever brought up
 # shellcheck disable=SC2319  # `report $?` deliberately reports the [[ ]] check above it
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -56,6 +56,9 @@ chmod 700 "$XDG_RUNTIME_DIR"
 
 # Any call to these is recorded and fails: nothing may reach the real system
 CALLS="$WORK_DIR/calls"
+# pgrep: no VPN runs (never the host's own processes)
+printf '#!/bin/bash\nexit 1\n' > "$WORK_DIR/bin/pgrep"
+chmod +x "$WORK_DIR/bin/pgrep"
 for cmd in sudo wg-quick wg; do
     printf '#!/bin/bash\necho "%s $*" >> "%s"\nexit 1\n' "$cmd" "$CALLS" > "$WORK_DIR/bin/$cmd"
     chmod +x "$WORK_DIR/bin/$cmd"
@@ -92,17 +95,18 @@ test_refused_connect() {
     out=$(connector "$fn '$WG'")
     rc=$?
 
+    # The test profile has no DNS: the allowlist parser refuses it (#355)
     [[ $rc -ne 0 ]]
-    report $? "$fn refuses a WireGuard profile" "exit $rc; output: $out"
+    report $? "$fn refuses an unusable WireGuard profile (no DNS)" "exit $rc; output: $out"
     # 2 means "server did not answer", which would make failover try the next one
     [[ $rc -ne 2 ]]
     report $? "$fn: the refusal is not a 'server did not answer' failure (exit $rc)"
-    [[ $out == *WireGuard* && $out == *"#223"* ]]
-    report $? "$fn: tells why and points to #223" "output: $out"
+    [[ $out == *"WireGuard profile refused"*DNS* ]]
+    report $? "$fn: tells why (the parser's reason)" "output: $out"
     [[ ! -s $CALLS ]]
-    report $? "$fn: never runs sudo, wg-quick or wg" "calls: $(tr '\n' ';' < "$CALLS")"
-    [[ ! -e "$VPN_SESSION_DIR/wg-SE-374.conf" ]]
-    report $? "$fn: writes no root config for wg-quick"
+    report $? "$fn: never runs sudo, wg or ip for it" "calls: $(tr '\n' ';' < "$CALLS")"
+    [[ ! -e "$VPN_SESSION_DIR/wg.conf" && ! -e "$VPN_SESSION_DIR/vpn.state" ]]
+    report $? "$fn: writes no key file and no session record"
 }
 
 test_not_selected() {
@@ -164,11 +168,11 @@ test_refusal_sanitized() {
     local evil out
     evil="$LOCATIONS_DIR/$(printf 'x\033[2Jy\nz.conf')"
     cp "$WG" "$evil"
-    out=$(bash -c "source '$SRC_DIR/vpn-connector' > /dev/null 2>&1; set +e; refuse_wireguard \"\$1\"" _ "$evil" 2>&1)
+    out=$(bash -c "source '$SRC_DIR/vpn-connector' > /dev/null 2>&1; set +e; connect_wireguard_profile \"\$1\"" _ "$evil" 2>&1)
     [[ $out != *$'\033[2J'* && $out != *$'y\nz'* ]]
-    report $? "the refusal strips control characters from the file name" "output: $(printf '%q' "$out")"
+    report $? "a WireGuard connect never prints control characters from the file name" "output: $(printf '%q' "$out")"
     ! grep -q $'\033\[2J' "$VPN_LOG_DIR"/*.log 2> /dev/null && ! grep -qx 'z.conf' "$VPN_LOG_DIR"/*.log 2> /dev/null
-    report $? "the refusal log line has no control characters"
+    report $? "its log lines have no control characters"
     rm -f "$evil"
 }
 
