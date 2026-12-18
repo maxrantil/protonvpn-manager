@@ -641,6 +641,12 @@ no server address. To keep the session for the checks below, `touch
 - [ ] A revoked or expired key: the connect rolls back after about 10 s and
       names the likely causes; `ip link show wgproton0` finds nothing.
 
+> **2026-12-18:** the gate passed on this machine (wg-SE-174, phone
+> hotspot, Tailscale running), after two fixes to the gate itself (it read
+> DISCONNECTED as connected, and checked IPv6 routes instead of the guard).
+> The kept session, status and the kill switch worked. Not yet run: suspend
+> and resume, and an expired key.
+
 ## Running the test suite on this machine
 
 `cd tests && ./run_tests.sh` is safe while you work, also next to a running VPN:

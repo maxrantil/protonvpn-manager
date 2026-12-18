@@ -26,6 +26,12 @@
 
 - security-validator: 3.5 at first. Fixed: root reads as the user (findings 1 and 2), the hash comment, the gate's root binary check, the per-run flag, and the kill switch note. Re-score in the PR comments.
 
+## Live gate (2026-12-18)
+
+Passed with Doctor Hubert (wg-SE-174), after two fixes to the gate script: a DISCONNECTED status read as connected, and an IPv6 route check that should test the IPv6 guard and a real ping. Status and the kill switch with a kept session worked. Not yet run: suspend/resume (§11 for WireGuard) and an expired key.
+
+Outside the repo: Doctor Hubert's statusbar script (~/.local/bin/statusbar/sb-internet2) now shows WireGuard and takes the country from last_profile.
+
 ## 🚀 Next Session Priorities
 
 1. **Live gate with Doctor Hubert** (PDR §6), before the PR is marked ready:
