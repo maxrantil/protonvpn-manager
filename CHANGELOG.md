@@ -142,6 +142,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **WireGuard** (#223, #361): `vpn custom <profile>.conf` connects a Proton
+  WireGuard profile. The tool sets up `wgproton0` itself (no `wg-quick`, no
+  policy rules, so Tailscale DNS keeps working), and status, doctor,
+  disconnect, cleanup, the kill switch, the DNS guard, the resume hook and
+  auto-reconnect all handle it. Profiles are chosen explicitly; country
+  selection stays OpenVPN only. A live check by hand:
+  `tests/live/wireguard-gate.sh` (MACHINE-VALIDATION §13).
 - WireGuard setup and teardown (#357, PR 3 of #223), not yet reachable by
   users: `wg_setup` brings up `wgproton0` with OpenVPN's routing model (no
   `wg-quick`, no policy rules, so Tailscale keeps working) and rolls back

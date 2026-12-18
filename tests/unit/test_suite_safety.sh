@@ -431,8 +431,10 @@ test_isolated_suites_are_registered() {
 test_no_test_script_is_run_by_nothing() {
     # Library sourced by the suites; benchmark that prints timings (#272);
     # workflow check that runs the unit suite and pre-commit itself; Docker
-    # runs (tests/smoke/README.md)
+    # runs (tests/smoke/README.md); the live WireGuard gate (#361, it brings
+    # up a real tunnel)
     local -a by_hand=(
+        live/wireguard-gate.sh
         test_framework.sh
         benchmark_profile_cache.sh
         test_github_workflows.sh

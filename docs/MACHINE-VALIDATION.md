@@ -616,6 +616,31 @@ the clock keeps running while the machine sleeps.
 > restore before the report, and explained an empty Up column. Not yet run:
 > the proposal on a second day, and quarantine.
 
+## 13. WireGuard (#223, #361)
+
+Needs `wireguard-tools` and a fresh Proton WireGuard config (`.conf`, with
+NetShield off or on, IPv4 endpoint), saved as mode 600. Disconnect first.
+
+```bash
+./install.sh
+tests/live/wireguard-gate.sh ~/.config/vpn/locations/<profile>.conf
+```
+
+The script arms a root watchdog first: whatever happens, `vpn cleanup` runs
+45 s later, so a broken DNS or route cannot lock you out. It prints no key and
+no server address. To keep the session for the checks below, `touch
+~/vpn-wg-keep` before running it (used once, then deleted).
+
+- [ ] The gate passes: connect, DNS, traffic through `wgproton0`, a handshake,
+      no policy rules added, no IPv6 route, `vpn doctor`, then teardown with
+      the routes, record and link gone and DNS (Tailscale's too) back.
+- [ ] With `~/vpn-wg-keep`: `vpn status` shows WireGuard and the handshake;
+      `vpn kill-switch on`, then `vpn status` again; suspend and resume
+      (§11): the tunnel comes back; `vpn disconnect` leaves the kill switch
+      and DNS as for OpenVPN.
+- [ ] A revoked or expired key: the connect rolls back after about 10 s and
+      names the likely causes; `ip link show wgproton0` finds nothing.
+
 ## Running the test suite on this machine
 
 `cd tests && ./run_tests.sh` is safe while you work, also next to a running VPN:

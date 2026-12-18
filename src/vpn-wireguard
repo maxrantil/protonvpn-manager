@@ -45,6 +45,18 @@ _wg_refuse() {
     return 1
 }
 
+# Run a command as another user (root only): runuser, or setpriv
+# Args: $1 = user, the rest = the command
+_wg_as_user() {
+    local user=$1
+    shift
+    if command -v runuser > /dev/null 2>&1; then
+        runuser -u "$user" -- "$@"
+    else
+        setpriv --reuid="$user" --regid="$(id -g "$user")" --init-groups -- "$@"
+    fi
+}
+
 _wg_profile_parse() {
     local path=$1 text line section="" key value entry
     local priv="" pub="" psk="" endpoint="" address="" dns="" mtu="" keepalive=""
@@ -56,8 +68,18 @@ _wg_profile_parse() {
     # (validated values and keys), so a NUL byte dropped by $(...) or a file
     # swapped after the check can't put anything unchecked in front of root
     [[ -f $path && ! -L $path ]] || _wg_refuse "not a regular file (symlinks are not followed): ${path##*/}" || return 1
-    # One open, capped: a larger file is refused rather than cut
-    text=$(head -c $((WG_PROFILE_MAX_BYTES + 1)) -- "$path" 2> /dev/null) || _wg_refuse "cannot read ${path##*/}" || return 1
+    # One open, capped: a larger file is refused rather than cut. Root on a
+    # user's behalf (WG_READ_AS_USER, the reconnect hook) reads it as that
+    # user, so a swapped file or a symlinked directory shows root nothing
+    # the user could not read anyway
+    if [[ -n ${WG_READ_AS_USER:-} ]]; then
+        [[ $WG_READ_AS_USER =~ ^[a-z_][a-z0-9_-]{0,31}$ && $WG_READ_AS_USER != root ]] ||
+            _wg_refuse "cannot read ${path##*/} as the user" || return 1
+        text=$(_wg_as_user "$WG_READ_AS_USER" head -c $((WG_PROFILE_MAX_BYTES + 1)) -- "$path" 2> /dev/null) ||
+            _wg_refuse "cannot read ${path##*/}" || return 1
+    else
+        text=$(head -c $((WG_PROFILE_MAX_BYTES + 1)) -- "$path" 2> /dev/null) || _wg_refuse "cannot read ${path##*/}" || return 1
+    fi
     ((${#text} <= WG_PROFILE_MAX_BYTES)) || _wg_refuse "larger than $WG_PROFILE_MAX_BYTES bytes" || return 1
 
     while IFS= read -r line || [[ -n $line ]]; do

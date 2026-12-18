@@ -51,6 +51,9 @@ CONFIG_DIR="$REAL_HOME/.config/vpn"
 CONFIG_FILE="$CONFIG_DIR/config"
 LOG_FILE="$STATE_DIR/reconnect.log"
 LAST_PROFILE="$STATE_DIR/last_profile"
+# The hash only catches a profile edited by accident: the user can rewrite
+# it too. The path checks in validate_profile, and reading the profile as
+# the user, are what keep root to the user's own files
 LAST_PROFILE_HASH="$STATE_DIR/last_profile.sha256"
 
 # Root-private runtime state for locking and rate limiting
@@ -435,12 +438,6 @@ main() {
     load_session
     # A WireGuard setup still running is not a dropped tunnel (PDR D8)
     if declare -F session_setup_in_progress > /dev/null && session_setup_in_progress; then
-        exit 0
-    fi
-    # Reconnecting WireGuard arrives with #361: until then this hook never
-    # acts on a WireGuard session (its cleanup would take the tunnel down)
-    if [[ ${SESSION_RECORD[protocol]:-} == wireguard ]]; then
-        log_event "INFO" "WireGuard session: auto-reconnect is not available for WireGuard yet"
         exit 0
     fi
 

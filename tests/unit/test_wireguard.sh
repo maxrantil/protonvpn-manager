@@ -195,6 +195,19 @@ bad "an unknown state is refused" openvpn tun0 1797400000 maybe
 bad "an extra value with a newline is refused" openvpn tun0 1797400000 up $'dns=1.1.1.1\nstate=up'
 bad "an extra value with spaces or shell characters is refused" openvpn tun0 1797400000 up 'dns=$(id)'
 
+echo -e "${T_BLUE}Read as the user when root acts for one (#361)${T_NC}"
+mkdir -p "$WORK/asbin"
+printf '#!/bin/bash\necho "$*" >> "%s/runuser.log"\n[[ $1 == -u ]] || exit 9\nshift 3\nexec "$@"\n' "$WORK" > "$WORK/asbin/runuser"
+chmod +x "$WORK/asbin/runuser"
+rm -f "$WORK/runuser.log"
+rc=$(PATH="$WORK/asbin:$PATH" WG_READ_AS_USER=alice parse "$WORK/good.conf")
+check "with WG_READ_AS_USER the profile is read as that user (runuser), and parses" "rc $rc; $(cat "$WORK/runuser.log" 2> /dev/null)" \
+    bash -c '[[ $0 == 0 ]] && grep -q "^-u alice -- head -c" "$1/runuser.log"' "$rc" "$WORK"
+rc=$(PATH="$WORK/asbin:$PATH" WG_READ_AS_USER='root' parse "$WORK/good.conf")
+check "reading 'as root' is refused" "rc $rc" test "$rc" -ne 0
+rc=$(PATH="$WORK/asbin:$PATH" WG_READ_AS_USER='a;id' parse "$WORK/good.conf")
+check "a user name with shell characters is refused" "rc $rc" test "$rc" -ne 0
+
 echo ""
 echo "Results: $TESTS_PASSED/$TESTS_RUN passed"
 if [[ $TESTS_FAILED -gt 0 ]]; then
