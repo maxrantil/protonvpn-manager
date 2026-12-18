@@ -125,10 +125,19 @@ if [[ $(ip rule show) == "$rules_before" ]]; then
 else
     fail "the policy rules changed"
 fi
-if ip -6 route get 2606:4700:4700::1111 > /dev/null 2>&1; then
-    fail "IPv6 has a route while connected (leak)"
+# IPv6 is blocked by the IPv6 guard (ip6tables), not by routes: the uplink
+# keeps its IPv6 default route, the guard rejects what would use it
+if sudo /usr/local/bin/vpn-kill-switch ipv6-guard status > /dev/null 2>&1; then
+    pass "the IPv6 guard is on"
 else
-    pass "no IPv6 route while connected"
+    fail "the IPv6 guard is off while connected"
+fi
+if [[ -z $(ip -6 route show default 2> /dev/null) ]]; then
+    pass "no IPv6 out: no IPv6 default route"
+elif timeout 5 ping -6 -c 1 -W 3 2606:4700:4700::1111 > /dev/null 2>&1; then
+    fail "IPv6 traffic leaves outside the tunnel"
+else
+    pass "IPv6 traffic is blocked outside the tunnel"
 fi
 if "$VPN" doctor --check=process > /dev/null 2>&1; then
     pass "vpn doctor --check=process"

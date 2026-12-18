@@ -13,7 +13,7 @@
 - **`tests/live/wireguard-gate.sh`** (run by hand, listed as by_hand in the safety contract):
   - a root watchdog is armed before connecting, with a per-run flag and only the root-owned `/usr/local/bin/vpn-manager`;
   - DNS is checked first, with teardown at once on failure;
-  - it checks status, traffic through wgproton0, the handshake, no added policy rules, no IPv6 route and doctor;
+  - it checks status, traffic through wgproton0, the handshake, no added policy rules, IPv6 blocked and doctor;
   - after teardown it checks the link, record and routes are gone and DNS (Tailscale's too) is back;
   - `~/vpn-wg-keep` is read once and deleted.
 - **Docs**: README (WireGuard section, commands, troubleshooting), CHANGELOG, MACHINE-VALIDATION §13.

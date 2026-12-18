@@ -632,7 +632,7 @@ no server address. To keep the session for the checks below, `touch
 ~/vpn-wg-keep` before running it (used once, then deleted).
 
 - [ ] The gate passes: connect, DNS, traffic through `wgproton0`, a handshake,
-      no policy rules added, no IPv6 route, `vpn doctor`, then teardown with
+      no policy rules added, IPv6 blocked (the guard on, a ping fails), `vpn doctor`, then teardown with
       the routes, record and link gone and DNS (Tailscale's too) back.
 - [ ] With `~/vpn-wg-keep`: `vpn status` shows WireGuard and the handshake;
       `vpn kill-switch on`, then `vpn status` again; suspend and resume
