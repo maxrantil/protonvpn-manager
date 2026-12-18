@@ -47,13 +47,32 @@ done
 printf '%s\n' "\$out"
 EOF
 chmod +x "$FAKES/stat"
-# ip: "link show wgproton0" succeeds only while $WORK/wglink exists
+# ip: wgproton0 exists while $WORK/wglink exists (a WireGuard link unless
+# $WORK/not_wg); its tunnel route has no gateway
 cat > "$FAKES/ip" << EOF
 #!/bin/bash
-[[ "\$*" == *"link show wgproton0"* ]] && { [[ -e "$WORK/wglink" ]]; exit; }
+case "\$*" in
+    *"-o link show dev wgproton0 type wireguard"*)
+        [[ -e "$WORK/wglink" && ! -e "$WORK/not_wg" ]] && echo "9: wgproton0: <UP>"
+        exit 0
+        ;;
+    *"-d link show wgproton0"*)
+        [[ -e "$WORK/wglink" ]] || exit 1
+        [[ -e "$WORK/not_wg" ]] && echo "9: wgproton0: <UP> dummy" || echo "9: wgproton0: <UP> wireguard"
+        exit 0
+        ;;
+    *"link show dev wgproton0 up"* | *"link show wgproton0"*) [[ -e "$WORK/wglink" ]] && echo "9: wgproton0: <UP>"; [[ -e "$WORK/wglink" ]]; exit ;;
+    *"route show 0.0.0.0/1 dev wgproton0"*) echo "0.0.0.0/1 dev wgproton0 scope link"; exit 0 ;;
+esac
 exit 1
 EOF
-chmod +x "$FAKES/ip"
+# ping: logs its target; answers unless $WORK/ping_fails
+cat > "$FAKES/ping" << EOF
+#!/bin/bash
+echo "ping \${*: -1}" >> "$WORK/pings"
+[[ ! -e "$WORK/ping_fails" ]]
+EOF
+chmod +x "$FAKES/ip" "$FAKES/ping"
 
 # fresh <record lines...>: a session dir (700) with vpn.state (640)
 fresh() {
@@ -142,8 +161,12 @@ check "OpenVPN record: vpn_is_ours is openvpn_is_ours" "" \
     test "$(get 'openvpn_is_ours() { return 0; }; vpn_is_ours && echo yes; openvpn_is_ours() { return 1; }; vpn_is_ours || echo no')" = $'yes\nno'
 fresh "${WIREGUARD[@]}"
 touch "$WORK/wglink"
-check "WireGuard record without the WireGuard checks loaded: not ours (fails closed)" "" \
-    test "$(get 'openvpn_is_ours() { return 0; }; vpn_is_ours && echo yes || echo no')" = no
+check "a WireGuard record never borrows OpenVPN's answer: link not a WireGuard link, not ours" "" \
+    test "$(
+        touch "$WORK/not_wg"
+        get 'openvpn_is_ours() { return 0; }; vpn_is_ours && echo yes || echo no'
+        rm -f "$WORK/not_wg"
+    )" = no
 rm -rf "$SESSION"
 check "no record: the token is the OpenVPN PID (old sessions keep their grace)" "" \
     test "$(get 'openvpn_pid_read() { echo 4242; }; session_token')" = 4242
@@ -163,6 +186,45 @@ check "with a record naming a link that is gone, the first tun as before" "" \
     test "$(iface_of 'session_record_load() { SESSION_RECORD=([interface]=tun9); }')" = tun0
 check "with no record, the first tun as before" "" \
     test "$(iface_of 'session_record_load() { return 1; }')" = tun0
+
+echo -e "${T_BLUE}WireGuard health and the hooks' view (#360)${T_NC}"
+fresh "${WIREGUARD[@]}"
+touch "$WORK/wglink"
+check "a WireGuard session is this tool's (record and a real wireguard wgproton0)" "" \
+    test "$(get 'vpn_is_ours && echo yes || echo no')" = yes
+touch "$WORK/not_wg"
+check "a wgproton0 that is not a WireGuard link is not ours" "" test "$(get 'vpn_is_ours && echo yes || echo no')" = no
+rm -f "$WORK/not_wg"
+check "vpn_is_healthy: the WireGuard session is up" "" \
+    test "$(get 'VPN_TUNNEL_INTERFACE=$(session_interface); vpn_is_healthy && echo up || echo down')" = up
+rm -f "$WORK/pings"
+out=$(get 'tunnel_gateway_probe wgproton0; echo "rc=$?"')
+check "the probe pings the record's DNS (WireGuard routes have no gateway)" "$out $(cat "$WORK/pings" 2> /dev/null)" \
+    bash -c '[[ $0 == *rc=0* ]] && grep -qx "ping 10.2.0.1" "$1"' "$out" "$WORK/pings"
+touch "$WORK/ping_fails"
+out=$(get 'tunnel_gateway_probe wgproton0; echo "rc=$?"')
+check "a probe that gets no answer says wedged (rc 1)" "$out" grep -q 'rc=1' <<< "$out"
+rm -f "$WORK/ping_fails"
+check "the server addresses of a WireGuard session: its endpoint" "" test "$(get 'session_server_addresses')" = 149.50.216.205
+fresh "${OPENVPN[@]}"
+printf 'client\nremote 185.159.156.180 1194\nremote 185.159.156.181 80\n' > "$SESSION/profile.ovpn"
+check "the server addresses of an OpenVPN session: the profile's remotes" "" \
+    test "$(get 'VPN_SESSION_PROFILE=$1/profile.ovpn; session_server_addresses' | tr '\n' ' ')" = "185.159.156.180 185.159.156.181 "
+now=$(date +%s)
+fresh version=1 protocol=wireguard interface=wgproton0 "started=$now" state=pending endpoint=149.50.216.205 port=51820 address=10.2.0.2/32 dns=10.2.0.1
+check "a WireGuard setup under 15 s old is in progress (the hooks wait)" "" \
+    test "$(get 'session_setup_in_progress && echo yes || echo no')" = yes
+fresh version=1 protocol=wireguard interface=wgproton0 "started=$((now - 60))" state=pending endpoint=149.50.216.205 port=51820 address=10.2.0.2/32 dns=10.2.0.1
+check "an older pending setup is not in progress (half-built)" "" test "$(get 'session_setup_in_progress && echo yes || echo no')" = no
+fresh version=1 protocol=wireguard interface=wgproton0 "started=$((now + 3600))" state=pending endpoint=149.50.216.205 port=51820 address=10.2.0.2/32 dns=10.2.0.1
+check "a pending record dated in the future is stale, never a setup in progress (clock steps)" "" \
+    test "$(get 'session_setup_in_progress && echo yes || echo no')" = no
+fresh version=1 protocol=openvpn interface=tun0 "started=$now" state=pending
+check "an OpenVPN connect in progress is not held back (unchanged)" "" test "$(get 'session_setup_in_progress && echo yes || echo no')" = no
+fresh "${WIREGUARD[@]}"
+rm -f "$WORK/wglink"
+check "for cleanup, a WireGuard record whose link is gone can be read on purpose" "" \
+    test "$(PATH="$FAKES:$PATH" bash -c 'source "$0/vpn-utils"; session_record_load "$1" any && echo "${SESSION_RECORD[endpoint]}"' "$SRC" "$SESSION" 2> /dev/null)" = 149.50.216.205
 
 echo ""
 echo "Results: $TESTS_PASSED/$TESTS_RUN passed"

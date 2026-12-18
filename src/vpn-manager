@@ -383,8 +383,11 @@ show_status() {
     fi
 
     local running=no
-    is_vpn_running && running=yes
-    if [[ $running == yes ]]; then
+    if wireguard_session_up; then
+        running=yes
+        show_wireguard_status
+    elif is_vpn_running; then
+        running=yes
         local pid interface external_ip
         pid=$(get_vpn_pid)
         interface=$(get_vpn_interface)
@@ -449,6 +452,30 @@ show_status() {
         notify_event "connection_established" "VPN" "$external_ip"
     else
         notify_event "status_check" "DISCONNECTED" "$external_ip"
+    fi
+}
+
+# Is this tool's WireGuard up (a trusted WireGuard record and a real
+# wgproton0)? Loads the session record (PDR-WIREGUARD D7)
+wireguard_session_up() {
+    declare -F wg_is_ours > /dev/null || return 1
+    session_record_load "${VPN_SESSION_DIR:-/run/protonvpn-manager-session}" && wg_is_ours
+}
+
+# The WireGuard lines of `vpn status`: interface, address, server and the
+# last handshake (read as root; none yet means no traffic got through)
+show_wireguard_status() {
+    local ip age
+    echo -e "${GREEN}${BOLD}[OK]${NC} ${GREEN}✓ VPN Status: CONNECTED (WireGuard)${NC}"
+    echo -e "  Interface: wgproton0"
+    ip=$(get_interface_ip wgproton0)
+    [[ -n $ip ]] && echo -e "  VPN IP: $ip"
+    echo -e "  Server: ${SESSION_RECORD[endpoint]} (UDP ${SESSION_RECORD[port]})"
+    age=$(wg_handshake_age 2> /dev/null || true)
+    if [[ -n $age ]]; then
+        echo -e "  Last handshake: ${age}s ago"
+    else
+        echo -e "${YELLOW}  Last handshake: none (no traffic got through: the key may be expired, or UDP blocked)${NC}"
     fi
 }
 
@@ -941,8 +968,13 @@ full_cleanup() {
         # record names, a leftover key file), before cleanup_files removes the
         # record; another program's WireGuard links are never touched
         if declare -F wg_cleanup > /dev/null; then
-            session_record_load "${VPN_SESSION_DIR:-/run/protonvpn-manager-session}" || true
+            # Also a record whose link a crash took with it: its endpoint
+            # route is still to remove (#360)
+            session_record_load "${VPN_SESSION_DIR:-/run/protonvpn-manager-session}" ||
+                session_record_load "${VPN_SESSION_DIR:-/run/protonvpn-manager-session}" any || true
             wg_cleanup "${VPN_SESSION_DIR:-/run/protonvpn-manager-session}"
+            # The leniently read record must not steer the rest of cleanup
+            SESSION_RECORD=()
         fi
         cleanup_files
         cleanup_routes_light
@@ -997,8 +1029,22 @@ show_status_accessible() {
     echo "Connection Information:"
 
     local running=no
-    is_vpn_running && running=yes
-    if [[ $running == yes ]]; then
+    if wireguard_session_up; then
+        running=yes
+        local wg_ip wg_age
+        echo "  Status: Connected (WireGuard)"
+        echo "  Network Interface: wgproton0"
+        wg_ip=$(get_interface_ip wgproton0)
+        [[ -n $wg_ip ]] && echo "  VPN IP Address: $wg_ip"
+        echo "  Server: ${SESSION_RECORD[endpoint]}, UDP port ${SESSION_RECORD[port]}"
+        wg_age=$(wg_handshake_age 2> /dev/null || true)
+        if [[ -n $wg_age ]]; then
+            echo "  Last handshake: $wg_age seconds ago"
+        else
+            echo "  Last handshake: none. No traffic got through: the key may be expired, or UDP blocked."
+        fi
+    elif is_vpn_running; then
+        running=yes
         local pid interface vpn_ip uptime
         pid=$(get_vpn_pid)
         interface=$(get_vpn_interface)

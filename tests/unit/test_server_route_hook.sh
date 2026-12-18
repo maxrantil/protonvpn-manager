@@ -301,6 +301,20 @@ test_restore_record() {
     reset_state
     out=$(run_hook_fn 'session_record_load() { SESSION_RECORD=([version]=1 [protocol]=openvpn [interface]=tun3 [started]=1797400000 [state]=up); }')
     check "the tunnel watched is the record's (tun3), not a fixed tun0" "$out $(restores)" test "$(restores)" = 0
+    # A WireGuard session (#360): trusted through its record (no
+    # profile.ovpn), the endpoint restored
+    reset_state
+    rm -f "$WORK/session/profile.ovpn"
+    touch "$STATE/wg_tunnel"
+    out=$(run_hook_fn 'session_record_load() { SESSION_RECORD=([version]=1 [protocol]=wireguard [interface]=wgproton0 [started]=1797400000 [state]=up [endpoint]=91.90.123.77 [port]=51820 [address]=10.2.0.2/32 [dns]=10.2.0.1); }; wg_is_ours() { true; }')
+    check "a WireGuard session: its endpoint is restored (trusted through the record)" "$out $(grep replace "$STATE/calls")" \
+        grep -q 'replace 91.90.123.77/32 via 172.20.10.1 dev wlan0' "$STATE/calls"
+    reset_state
+    rm -f "$WORK/session/profile.ovpn"
+    touch "$STATE/wg_tunnel"
+    out=$(run_hook_fn "session_record_load() { SESSION_RECORD=([version]=1 [protocol]=wireguard [interface]=wgproton0 [started]=\$(date +%s) [state]=pending [endpoint]=91.90.123.77 [port]=51820 [address]=10.2.0.2/32 [dns]=10.2.0.1); }; wg_is_ours() { true; }")
+    check "a WireGuard setup in progress (pending, under 15 s) is left alone" "$out $(restores)" test "$(restores)" = 0
+    rm -f "$STATE/wg_tunnel"
     reset_state
     out=$(run_hook_fn)
     local first

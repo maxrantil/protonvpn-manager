@@ -649,15 +649,30 @@ test_openvpn_is_ours() {
     HEALTH_FN=openvpn_is_ours assert_vpn_is_healthy "Not ours: an openvpn a user runs" 1 \
         trusted user-run down none
 
-    start_test "vpn_is_healthy is openvpn_is_ours plus the tunnel check"
-    local body
-    body=$(sed -n '/^vpn_is_healthy() {$/,/^}$/p' "$VPN_UTILS")
-    if grep -q 'openvpn_is_ours || return 1' <<< "$body" &&
-        grep -q 'export -f openvpn_is_ours' "$VPN_UTILS"; then
+    start_test "a WireGuard setup in progress stops the hook before any reconnect step (#360)"
+    local main_body
+    main_body=$(sed -n '/^main() {$/,/^}$/p' "$DISPATCHER_HOOK")
+    if grep -q 'session_setup_in_progress' <<< "$main_body" &&
+        [[ $(grep -n 'session_setup_in_progress' <<< "$main_body" | head -1 | cut -d: -f1) -lt $(grep -n 'check_kill_switch' <<< "$main_body" | head -1 | cut -d: -f1) ]]; then
         log_test "PASS" "$CURRENT_TEST"
         TESTS_PASSED=$((TESTS_PASSED + 1))
     else
-        log_test "FAIL" "$CURRENT_TEST: vpn_is_healthy must call openvpn_is_ours, and it must be exported"
+        log_test "FAIL" "$CURRENT_TEST"
+        FAILED_TESTS+=("$CURRENT_TEST")
+        TESTS_FAILED=$((TESTS_FAILED + 1))
+    fi
+
+    start_test "vpn_is_healthy is the ownership check plus the tunnel check"
+    local body owner
+    body=$(sed -n '/^vpn_is_healthy() {$/,/^}$/p' "$VPN_UTILS")
+    # vpn_is_ours: openvpn_is_ours for OpenVPN, wg_is_ours for WireGuard (#360)
+    owner=$(sed -n '/^vpn_is_ours() {$/,/^}$/p' "$VPN_UTILS")
+    if grep -q 'vpn_is_ours || return 1' <<< "$body" && grep -q 'openvpn_is_ours' <<< "$owner" &&
+        grep -q 'export -f openvpn_is_ours' "$VPN_UTILS" && grep -q 'export -f vpn_is_ours' "$VPN_UTILS"; then
+        log_test "PASS" "$CURRENT_TEST"
+        TESTS_PASSED=$((TESTS_PASSED + 1))
+    else
+        log_test "FAIL" "$CURRENT_TEST: vpn_is_healthy must call vpn_is_ours (openvpn_is_ours for OpenVPN), and they must be exported"
         FAILED_TESTS+=("$CURRENT_TEST")
         TESTS_FAILED=$((TESTS_FAILED + 1))
     fi

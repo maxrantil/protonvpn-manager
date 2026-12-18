@@ -504,17 +504,8 @@ wg_teardown() {
 
 # --- the session (PDR D1/D7/D9) ----------------------------------------------
 
-# Is wgproton0 there and really a WireGuard link (not another program's
-# device that happens to have the name)?
-_wg_link_is_wireguard() {
-    ip -d link show "$WG_IFACE" 2> /dev/null | grep -qw wireguard
-}
-
-# Is the running VPN this tool's WireGuard? A loaded WireGuard session record
-# and the wgproton0 link (vpn_is_ours in vpn-utils calls this)
-wg_is_ours() {
-    [[ ${SESSION_RECORD[protocol]:-} == wireguard ]] && ip link show "$WG_IFACE" > /dev/null 2>&1
-}
+# wg_is_ours and wg_link_is_wireguard live in vpn-utils (the root hooks
+# load only that library)
 
 # Apply or remove the VPN's DNS through the root-owned DNS helper, as
 # OpenVPN would call it: script_type=up|down, dev=wgproton0 and the server
@@ -538,11 +529,30 @@ wg_stop_session() {
     wg_dns down "${SESSION_RECORD[dns]:-}" "$helper" || true
     # With the link gone (or not a WireGuard link) there is nothing of ours
     # to take down: only the record and any key file go
-    if _wg_link_is_wireguard; then
+    if wg_link_is_wireguard; then
         wg_teardown "${SESSION_RECORD[endpoint]}" "${SESSION_RECORD[prev_via]:-}" "${SESSION_RECORD[prev_dev]:-}" || rc=1
     fi
     _wg_run rm -f -- "$dir/vpn.state" "$dir/wg.conf" 2> /dev/null || true
     return "$rc"
+}
+
+# After a crash took wgproton0 with it: remove the /32 to the endpoint only
+# when it has this tool's shape (through a current default route's gateway
+# and device). Another route there is left alone, and nothing saved is
+# put back (the network may have changed since). Args: $1 = endpoint
+_wg_remove_stale_endpoint_route() {
+    local ep=$1 line via dev metric dvia ddev
+    ipv4_plain "$ep" || return 0
+    line=$(ip -4 route show "$ep/32" 2> /dev/null | head -1)
+    [[ $line =~ \ via\ ([0-9.]+)\ dev\ ([a-zA-Z0-9][a-zA-Z0-9_.-]{0,14})(\ |$) ]] || return 0
+    via=${BASH_REMATCH[1]} dev=${BASH_REMATCH[2]}
+    while IFS=$'\t' read -r metric ddev dvia; do
+        if [[ $ddev == "$dev" && $dvia == "$via" ]]; then
+            _wg_run ip -4 route del "$ep/32" 2> /dev/null || true
+            return 0
+        fi
+    done < <(default_routes)
+    return 0
 }
 
 # Remove whatever is left of this tool's WireGuard (vpn cleanup): wgproton0
@@ -554,8 +564,14 @@ wg_cleanup() {
     if [[ -e $dir/wg.conf ]]; then
         _wg_run rm -f -- "$dir/wg.conf" 2> /dev/null || true
     fi
-    # Only a real WireGuard link named wgproton0 is ours to remove
-    _wg_link_is_wireguard || return 0
+    # Only a real WireGuard link named wgproton0 is ours to remove. With the
+    # link gone (a crash), the endpoint route its record names still goes
+    if ! wg_link_is_wireguard; then
+        if [[ ${SESSION_RECORD[protocol]:-} == wireguard ]] && ! ip link show "$WG_IFACE" > /dev/null 2>&1; then
+            _wg_remove_stale_endpoint_route "${SESSION_RECORD[endpoint]}"
+        fi
+        return 0
+    fi
     if [[ ${SESSION_RECORD[protocol]:-} == wireguard ]]; then
         wg_teardown "${SESSION_RECORD[endpoint]}" "${SESSION_RECORD[prev_via]:-}" "${SESSION_RECORD[prev_dev]:-}"
     else

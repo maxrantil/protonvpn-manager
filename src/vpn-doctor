@@ -18,6 +18,17 @@ source "$VPN_DIR/vpn-colors"
 source "$VPN_DIR/vpn-error-handler"
 # shellcheck source=src/vpn-utils
 source "$VPN_DIR/vpn-utils"
+# WireGuard support (#223); an older install without it checks OpenVPN only
+if [[ -f "$VPN_DIR/vpn-wireguard" ]]; then
+    # shellcheck source=src/vpn-wireguard
+    source "$VPN_DIR/vpn-wireguard"
+fi
+
+# Is this tool's WireGuard up (a trusted record and a real wgproton0)?
+wireguard_session_up() {
+    declare -F wg_is_ours > /dev/null || return 1
+    session_record_load "${VPN_SESSION_DIR:-/run/protonvpn-manager-session}" && wg_is_ours
+}
 
 # Component identifier
 export COMP_VPN_DOCTOR="VPN-DOCTOR"
@@ -329,6 +340,23 @@ check_process_health() {
     process_count=$(pgrep -c -f '(^|/)openvpn .*--config' 2>/dev/null) || true
     [[ $process_count =~ ^[0-9]+$ ]] || process_count=0
 
+    # A WireGuard session has no process: its handshake tells whether
+    # traffic gets through (PDR-WIREGUARD D7)
+    if wireguard_session_up; then
+        local age
+        if ((process_count > 0)); then
+            store_check_result "process_health" "FAIL" "A WireGuard session and $process_count OpenVPN process(es) at once\nRun 'vpn cleanup' to resolve"
+            return
+        fi
+        age=$(wg_handshake_age 2> /dev/null || true)
+        if [[ -n $age ]]; then
+            store_check_result "process_health" "PASS" "WireGuard session up (wgproton0), last handshake ${age}s ago"
+        else
+            store_check_result "process_health" "WARN" "WireGuard session up (wgproton0), but no handshake: the key may be expired or revoked, the server wrong, or UDP ${SESSION_RECORD[port]} blocked\nFix: download a fresh config, or vpn reconnect"
+        fi
+        return
+    fi
+
     case $process_count in
         0)
             status="INFO"
@@ -353,6 +381,7 @@ check_dns() {
     local status="PASS" details running=no process_count
     process_count=$(pgrep -c -f '(^|/)openvpn .*--config' 2>/dev/null) || true
     [[ $process_count =~ ^[0-9]+$ && $process_count -gt 0 ]] && running=yes
+    wireguard_session_up && running=yes
 
     vpn_dns_state "$running"
     details="DNS guard: $VPN_DNS_GUARD"
@@ -417,7 +446,7 @@ generate_summary() {
 
     local passed_count=0
     for check in "${CHECKS[@]}"; do
-        if [[ "${CHECK_RESULTS[$check]}" == "PASS" ]]; then
+        if [[ "${CHECK_RESULTS[$check]:-}" == "PASS" ]]; then
             passed_count=$((passed_count + 1))
         fi
     done
@@ -450,7 +479,7 @@ generate_summary() {
     if [[ $CRITICAL_COUNT -gt 0 ]] || [[ $WARNING_COUNT -gt 0 ]]; then
         echo -e "${YELLOW}RECOMMENDATIONS:${NC}"
         for check in "${CHECKS[@]}"; do
-            local status="${CHECK_RESULTS[$check]}"
+            local status="${CHECK_RESULTS[$check]:-}"
             if [[ "$status" == "FAIL" ]] || [[ "$status" == "WARN" ]]; then
                 echo -e "  • ${CHECK_NAMES[$check]}: See details above"
             fi
@@ -488,8 +517,8 @@ generate_json_output() {
         [[ "$first" == "false" ]] && echo ","
         first=false
 
-        local status="${CHECK_RESULTS[$check]}"
-        local details="${CHECK_DETAILS[$check]}"
+        local status="${CHECK_RESULTS[$check]:-}"
+        local details="${CHECK_DETAILS[$check]:-}"
         details=$(echo "$details" | sed 's/"/\\"/g' | tr '\n' ' ')
 
         echo -n "    \"$check\": {\"status\": \"$status\", \"details\": \"$details\"}"

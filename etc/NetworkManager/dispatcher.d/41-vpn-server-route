@@ -130,6 +130,9 @@ hook_log() {
 # The session is root's alone: the directory nobody else may write, the
 # profile nobody else may even read (mode 600)
 session_trusted() {
+    # A WireGuard session has no profile here: its record, already checked
+    # by session_record_load (root's, validated), is the session
+    [[ ${SESSION_RECORD[protocol]:-} == wireguard ]] && return 0
     [[ -d $SESSION_DIR && -f $VPN_SESSION_PROFILE ]] &&
         path_private "$SESSION_DIR" 022 && path_private "$VPN_SESSION_PROFILE" 077
 }
@@ -232,6 +235,10 @@ run_hook() {
     load_session
     session_trusted || return 0
     hook_vpn_is_ours || return 0
+    # A WireGuard setup still running does its own routes (PDR D8)
+    if declare -F session_setup_in_progress > /dev/null && session_setup_in_progress; then
+        return 0
+    fi
 
     if ! run_dir_private "$RUN_DIR"; then
         hook_log WARN "Refusing to use $RUN_DIR (not a private directory owned by root)"

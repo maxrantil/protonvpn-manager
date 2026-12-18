@@ -83,6 +83,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- WireGuard sessions in the health checks and reports (#360): the hooks
+  recognise them through the session record (`41` restores the endpoint
+  route after a resume, a setup in progress is left alone), the probe
+  pings the tunnel's DNS, and `vpn status` and `vpn doctor` show the
+  WireGuard session and its last handshake. `vpn cleanup` removes an
+  endpoint route left by a crash. `vpn doctor --check=<one>` no longer
+  crashes at the summary.
 - The kill switch knows WireGuard sessions (#359): it allows exactly the
   endpoint (UDP, its port) and `wgproton0`. The DNS guard lets DNS out
   through `wgproton0` (#301); IPv6 stays blocked outside the tunnel. A
