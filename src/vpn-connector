@@ -1645,6 +1645,7 @@ connect_wireguard_profile() {
     local safe_path=${profile_path//[[:cntrl:]]/?}
     # As root on a user's behalf (sudo, the reconnect hook): read the profile
     # as that user, never as root
+    # shellcheck disable=SC2034  # read by _wg_profile_parse (dynamic scope)
     local WG_READ_AS_USER=""
     if [[ $EUID -eq 0 && -n ${REAL_USER:-} && $REAL_USER != root ]]; then
         WG_READ_AS_USER=$REAL_USER
