@@ -42,7 +42,9 @@ if pgrep -f 'wireguard-gate [0-9]' > /dev/null 2>&1; then
     echo "Another gate's watchdog is still waiting: try again in a minute" >&2
     exit 2
 fi
-if "$VPN" status 2> /dev/null | grep -q 'CONNECTED'; then
+# A VPN up: an OpenVPN process or this tool's WireGuard link (not the word
+# CONNECTED in vpn status, which DISCONNECTED also contains)
+if pgrep -f '(^|/)openvpn .*--config' > /dev/null 2>&1 || ip link show wgproton0 > /dev/null 2>&1; then
     echo "A VPN is connected: run 'vpn disconnect' first" >&2
     exit 2
 fi
