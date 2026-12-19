@@ -644,8 +644,12 @@ no server address. To keep the session for the checks below, `touch
 > **2026-12-18:** the gate passed on this machine (wg-SE-174, phone
 > hotspot, Tailscale running), after two fixes to the gate itself (it read
 > DISCONNECTED as connected, and checked IPv6 routes instead of the guard).
-> The kept session, status and the kill switch worked. Not yet run: suspend
-> and resume, and an expired key.
+> The kept session, status and the kill switch worked.
+>
+> **2026-12-19:** suspend and resume passed: the WireGuard session came back
+> with a fresh handshake and traffic through `wgproton0`. A rejected key is
+> covered by the namespace lab (a wrong server key times out and rolls back);
+> not yet run live.
 
 ## Running the test suite on this machine
 
