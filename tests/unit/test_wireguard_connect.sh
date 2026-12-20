@@ -339,8 +339,9 @@ check "the live gate arms its root watchdog before it connects" "watchdog $watch
 check "the live gate never reads the profile (no key, no server address printed)" "" \
     bash -c '! grep -qE "(cat|grep|sed|awk|read)[^|]*\\\$PROFILE" "$0"' "$GATE"
 check "the live gate reads ~/vpn-wg-keep once and deletes it" "" grep -q 'rm -f "$KEEP_FILE"' "$GATE"
+# 50's profile check is in src/vpn-recovery (#376)
 check "the reconnect hook (50) acts on WireGuard sessions too" "" \
-    bash -c '! grep -q "not available for WireGuard" "$0" && grep -q "/\*\.conf)" "$0"' "$SRC/../etc/NetworkManager/dispatcher.d/50-vpn-reconnect"
+    bash -c '! grep -q "not available for WireGuard" "$0" "$1" && grep -q "/\*\.conf)" "$1"' "$SRC/../etc/NetworkManager/dispatcher.d/50-vpn-reconnect" "$SRC/vpn-recovery"
 
 echo -e "${T_BLUE}vpn status (#360)${T_NC}"
 reset

@@ -481,7 +481,10 @@ test_jump_removal_is_bounded() {
 # ---------------------------------------------------------------------------
 test_hooks_keep_kill_switch() {
     local sleep_hook="$PROJECT_ROOT/etc/elogind/system-sleep/50-vpn-sleep"
-    local nm_hook="$PROJECT_ROOT/etc/NetworkManager/dispatcher.d/50-vpn-reconnect"
+    # 50's reconnect code is in the hook and in src/vpn-recovery (#376)
+    local nm_hook
+    nm_hook=$(mktemp)
+    cat "$PROJECT_ROOT/etc/NetworkManager/dispatcher.d/50-vpn-reconnect" "$PROJECT_ROOT/src/vpn-recovery" > "$nm_hook"
     local bad=""
     grep -E '/vpn disconnect' "$sleep_hook" | grep -qv 'VPN_KEEP_KILL_SWITCH=1' && bad+=" sleep:disconnect"
     grep -E 'vpn-connector custom' "$sleep_hook" | grep -qv 'VPN_KEEP_KILL_SWITCH=1' && bad+=" sleep:custom"
@@ -490,6 +493,8 @@ test_hooks_keep_kill_switch() {
     # switch and the reconnect ran unprotected (found live, 2026-12-15)
     grep -E '"\$VPN_MANAGER" cleanup' "$nm_hook" | grep -qv 'VPN_KEEP_KILL_SWITCH=1' && bad+=" nm:cleanup"
     grep -qE '"\$VPN_MANAGER" cleanup' "$nm_hook" || bad+=" nm:cleanup-not-found"
+    grep -qE 'VPN_CONNECTOR" custom' "$nm_hook" || bad+=" nm:custom-not-found"
+    rm -f "$nm_hook"
     [[ -z $bad ]]
     report $? "hooks pass VPN_KEEP_KILL_SWITCH=1 when they disconnect/reconnect" "missing in:$bad"
 }

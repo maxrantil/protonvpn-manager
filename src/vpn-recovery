@@ -1,0 +1,167 @@
+#!/bin/bash
+# ABOUTME: Root-only recovery code shared by 50-vpn-reconnect and the dead-peer watcher (#376, #373)
+# ABOUTME: Sourced only after a root_owned_safe check; defines functions and runs nothing
+
+# The caller sets these before calling any function here (fixed paths, never
+# taken from the environment), and defines trusted_exec itself: its trust
+# check has to run before this file is trusted, so each root caller carries
+# its own copy (as 40, 41 and 50 do for root_owned_safe).
+#   REAL_USER, REAL_HOME     the user (detect_real_user) and their home
+#   CONFIG_DIR, LOG_FILE     the user's config dir and reconnect.log
+#   LAST_PROFILE, LAST_PROFILE_HASH, ATTEMPTS_FILE
+#   USER_RUNTIME_BASE        /run/user (the speedtest lock, #297)
+#   SERVER_ROUTE_LOCK, RESTORED_FILE, GRACE, VPN_PID_FILE   (41's restore, #308)
+#   VPN_MANAGER, VPN_CONNECTOR
+
+# Run a command as the real user
+as_user() {
+    if command -v runuser > /dev/null 2>&1; then
+        runuser -u "$REAL_USER" -- "$@"
+    else
+        setpriv --reuid="$REAL_USER" --regid="$(id -g "$REAL_USER")" --init-groups -- "$@"
+    fi
+}
+
+# Read a small file from the user's home as the user (empty if unreadable)
+user_cat() {
+    as_user head -c 4096 "$1" 2> /dev/null || true
+}
+
+# === LOGGING ===
+log_event() {
+    local level="$1"
+    local message="$2"
+    local timestamp
+    timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+    # Strip control characters (messages may contain untrusted file content)
+    message=$(printf '%s' "$message" | tr -d '\000-\037')
+
+    logger -t vpn-reconnect "[$level] $message" 2> /dev/null || true
+    printf '[%s] [%s] %s\n' "$timestamp" "$level" "$message" |
+        as_user sh -c 'mkdir -p "$(dirname "$1")" && umask 077 && cat >> "$1"' sh "$LOG_FILE" 2> /dev/null || true
+}
+
+# === PROFILE VALIDATION ===
+validate_profile() {
+    local profile
+    profile=$(user_cat "$LAST_PROFILE" | head -1)
+
+    # Reject empty profile
+    if [[ -z "$profile" ]]; then
+        log_event "WARN" "No last profile saved"
+        return 1
+    fi
+
+    # Check path is within the allowed directory (no traversal)
+    local config_locations="$CONFIG_DIR/locations"
+    case "$profile" in
+        "$config_locations"/*.ovpn | "$config_locations"/*.conf) ;;
+        *)
+            log_event "SECURITY" "Profile outside allowed directories: $profile"
+            return 1
+            ;;
+    esac
+    if [[ "$profile" == *..* ]]; then
+        log_event "SECURITY" "Profile path contains '..' (rejected): $profile"
+        return 1
+    fi
+
+    # Reject symlinks (security: prevent symlink attacks)
+    if [[ -L "$profile" ]]; then
+        log_event "SECURITY" "Profile is symlink (rejected): $profile"
+        return 1
+    fi
+
+    # Check file exists
+    if [[ ! -f "$profile" ]]; then
+        log_event "ERROR" "Profile file does not exist: $profile"
+        return 1
+    fi
+
+    # Integrity hash is mandatory (written by the connector on success)
+    local saved_hash current_hash
+    saved_hash=$(user_cat "$LAST_PROFILE_HASH" | head -1)
+    current_hash=$(as_user sha256sum "$profile" 2> /dev/null | cut -d' ' -f1)
+    if [[ -z "$saved_hash" || "$saved_hash" != "$current_hash" ]]; then
+        log_event "SECURITY" "Profile integrity check failed: $profile"
+        return 1
+    fi
+
+    echo "$profile"
+    return 0
+}
+
+# === SPEEDTEST PAUSE (#297) ===
+# A vpn speedtest switches servers on purpose. It holds a lock in the user's
+# runtime dir for the whole run; while that lock is held, this hook does
+# nothing. The lock is tested as the user, and only when it is a regular
+# file (never through a symlink, never a FIFO that would block).
+# Limit, accepted: any process of the user that holds this lock pauses
+# auto-reconnect; it is the user's own session, so nothing is gained by it.
+speedtest_running() {
+    local uid lock
+    uid=$(id -u "$REAL_USER" 2> /dev/null) || return 1
+    [[ $uid =~ ^[0-9]{1,10}$ ]] || return 1
+    lock="$USER_RUNTIME_BASE/$uid/vpn/vpn_speedtest.lock"
+    as_user test -f "$lock" -a ! -L "$lock" 2> /dev/null || return 1
+    ! as_user flock -n "$lock" true 2> /dev/null
+}
+
+# Wait at most 1 s for 41-vpn-server-route's lock (it may be restoring the
+# server route). The lock file is opened read-only, only when it is a regular
+# file, and only inside a subshell, so the descriptor never outlives the wait.
+# Returns: 0 when 41 is idle (or done within the second), 1 when it is still
+# busy or its lock file can't be opened (either way: don't reconnect now)
+wait_for_server_route() {
+    [[ -f $SERVER_ROUTE_LOCK && ! -L $SERVER_ROUTE_LOCK ]] || return 0
+    (flock -w 1 8) 8< "$SERVER_ROUTE_LOCK" 2> /dev/null
+}
+
+# Did 41 restore the server route for this session within the grace
+# period? The session is named by its token (start time; the OpenVPN PID
+# with an older vpn-utils), as 41 recorded it.
+in_restore_grace() {
+    declare -F restore_grace_active openvpn_is_ours openvpn_pid_read > /dev/null || return 1
+    if declare -F vpn_is_ours session_token > /dev/null; then
+        vpn_is_ours || return 1
+        restore_grace_active "$RESTORED_FILE" "$GRACE" "$(session_token)"
+    else
+        openvpn_is_ours || return 1
+        restore_grace_active "$RESTORED_FILE" "$GRACE" "$(openvpn_pid_read "$VPN_PID_FILE")"
+    fi
+}
+
+# === RECONNECT ===
+attempt_reconnect() {
+    local profile="$1"
+    local now
+    now=$(date +%s)
+
+    log_event "INFO" "Attempting reconnect to: $profile"
+
+    # Cleanup any dead state. The kill switch stays on throughout: without
+    # VPN_KEEP_KILL_SWITCH=1 the cleanup removes it, and the reconnect and
+    # everything after it would run unprotected
+    if trusted_exec "$VPN_MANAGER"; then
+        HOME="$REAL_HOME" VPN_KEEP_KILL_SWITCH=1 "$VPN_MANAGER" cleanup > /dev/null 2>&1 || true
+    fi
+
+    # Attempt connection
+    if trusted_exec "$VPN_CONNECTOR"; then
+        # `custom` takes a profile path (`connect` expects a country code)
+        if HOME="$REAL_HOME" VPN_KEEP_KILL_SWITCH=1 "$VPN_CONNECTOR" custom "$profile" > /dev/null 2>&1; then
+            echo "${now}:success" >> "$ATTEMPTS_FILE"
+            log_event "INFO" "Reconnect successful"
+            return 0
+        else
+            echo "${now}:failed" >> "$ATTEMPTS_FILE"
+            log_event "ERROR" "Reconnect failed"
+            return 1
+        fi
+    else
+        log_event "ERROR" "VPN connector not found: $VPN_CONNECTOR"
+        echo "${now}:failed:no_connector" >> "$ATTEMPTS_FILE"
+        return 1
+    fi
+}
