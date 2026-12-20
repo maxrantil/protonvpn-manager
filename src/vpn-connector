@@ -1346,29 +1346,22 @@ save_reconnect_state() {
         return 1
     }
 
-    # Save profile path atomically
-    local temp_profile
-    temp_profile=$(mktemp "$state_dir/last_profile.XXXXXXXXXX") || return 1
-    echo "$profile_path" > "$temp_profile"
-    chmod 600 "$temp_profile"
-    mv "$temp_profile" "$state_dir/last_profile" || {
-        rm -f "$temp_profile"
+    # The directory is the user's: as root (the hooks, sudo) the profile is
+    # hashed and both files written as the user, so a path swapped for a
+    # symlink there never sends root's read or write elsewhere (#370). The
+    # hooks read both files back as the user.
+    local hash
+    hash=$(as_real_user sha256sum -- "$profile_path" 2> /dev/null | cut -d' ' -f1)
+    if [[ ! $hash =~ ^[0-9a-f]{64}$ ]]; then
+        log_message "save_reconnect_state: Cannot hash profile: $profile_path" "$CONNECTION_LOG"
         return 1
-    }
+    fi
+
+    # Save profile path atomically
+    printf '%s\n' "$profile_path" | write_user_file "$state_dir/last_profile" || return 1
 
     # Save integrity hash atomically
-    local temp_hash
-    temp_hash=$(mktemp "$state_dir/last_profile.sha256.XXXXXXXXXX") || return 1
-    sha256sum "$profile_path" | cut -d' ' -f1 > "$temp_hash"
-    chmod 600 "$temp_hash"
-    mv "$temp_hash" "$state_dir/last_profile.sha256" || {
-        rm -f "$temp_hash"
-        return 1
-    }
-
-    # The hooks read both files back as the user
-    give_to_real_user "$state_dir/last_profile"
-    give_to_real_user "$state_dir/last_profile.sha256"
+    printf '%s\n' "$hash" | write_user_file "$state_dir/last_profile.sha256" || return 1
 
     log_message "Saved reconnect state for: $profile_path" "$CONNECTION_LOG"
     return 0

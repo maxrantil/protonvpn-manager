@@ -251,14 +251,18 @@ test_connect_pauses_tailscale_dns() {
 # The sleep and network hooks run the connector as root for the user, then
 # read last_profile back as the user. A root-owned 0600 copy made every
 # auto-reconnect after the first one fail, with the kill switch blocking
-# everything. A user namespace gives EUID 0 without touching the system;
-# chown is recorded (the namespace cannot hand files to another user).
+# everything. The state directory is the user's, so root writing there by
+# name could be sent through a symlink swapped in after mktemp (#370): the
+# files are written, and the profile hashed, as the user. A user namespace
+# gives EUID 0 without touching the system; run_as_user is recorded (the
+# namespace has no other user to switch to).
 run_state_writers() { # $1 = command prefix (empty: run unprivileged)
     local profile="$HOME/.config/vpn/locations/se-1.ovpn"
     echo client > "$profile"
     $1 bash -c "$(stubbed_source vpn-utils)
         secure_user_dir() { echo \"secure:\$1\" >> \"\$CALLS\"; mkdir -p \"\$1\"; }
         chown() { echo \"chown:\$*\" >> \"\$CALLS\"; }
+        run_as_user() { echo \"as:\$1:\$2\" >> \"\$CALLS\"; shift; \"\$@\"; }
         REAL_USER=alice REAL_GROUP=staff
         eval \"\$(sed -n '/^save_reconnect_state() {/,/^}/p' '$SRC_DIR/vpn-connector')\"
         save_reconnect_state '$profile'
@@ -266,7 +270,7 @@ run_state_writers() { # $1 = command prefix (empty: run unprivileged)
 }
 
 test_root_run_leaves_state_to_user() {
-    local state="$XDG_STATE_HOME/vpn" missing="" f
+    local state="$XDG_STATE_HOME/vpn" profile="$HOME/.config/vpn/locations/se-1.ovpn"
     if ! unshare -r true 2> /dev/null; then
         test_pass "state written as root stays the user's (skipped: no user namespace)"
         return
@@ -281,26 +285,31 @@ test_root_run_leaves_state_to_user() {
     report $? "save_reconnect_state secures the state directory itself (owner, no symlink)" "$(grep secure: "$CALLS")"
     [[ $(cat "$victim") == untouched && ! -L $state/tailscale-dns-paused && -f $state/tailscale-dns-paused ]]
     report $? "the Tailscale marker is never written through a symlink" "victim: $(cat "$victim")"
-    for f in last_profile last_profile.sha256 tailscale-dns-paused; do
-        called "chown:-h alice:staff $state/$f" || missing+=" $f"
-    done
-    [[ -z $missing ]]
-    report $? "state written as root (hooks) is handed to the real user" "not chowned:$missing; $(cat "$CALLS")"
+    [[ $(grep -cxF "as:alice:bash" "$CALLS") -eq 3 ]]
+    report $? "state written as root (hooks) is written as the real user" "$(cat "$CALLS")"
+    called "as:alice:sha256sum"
+    report $? "root hashes the profile as the real user" "$(cat "$CALLS")"
+    local want got
+    want="$profile $(sha256sum "$profile" | cut -d' ' -f1) mode=direct"
+    got=$(cat "$state/last_profile" "$state/last_profile.sha256" "$state/tailscale-dns-paused" 2> /dev/null | tr '\n' ' ')
+    [[ $got == "$want " ]]
+    report $? "the state written as the user is complete" "got: $got"
+    [[ $(stat -c %a "$state/last_profile" "$state/last_profile.sha256" "$state/tailscale-dns-paused" | sort -u) == 600 ]]
+    report $? "the state files are private (600)" "$(stat -c '%n %a' "$state"/last_profile* "$state"/tailscale-dns-paused)"
 
     reset_state
     run_state_writers ""
-    ! grep -q "^chown:" "$CALLS"
-    report $? "an unprivileged connect never chowns" "$(cat "$CALLS")"
+    ! grep -q "^chown:\|^as:" "$CALLS"
+    report $? "an unprivileged connect never chowns or switches user" "$(cat "$CALLS")"
 }
 
-# The kill switch saves its state as root too. When the user's group is not
-# known (id -gn failed), the file must still go to the user, in their login
-# group, rather than stay root's.
-run_kill_switch_save_state() { # $1 = REAL_GROUP
+# The kill switch saves its state as root too, into the same directory
+run_kill_switch_save_state() {
     unshare -r bash -c "$(stubbed_source vpn-utils)
         secure_user_dir() { mkdir -p \"\$1\"; }
         chown() { echo \"chown:\$*\" >> \"\$CALLS\"; }
-        REAL_USER=alice REAL_GROUP='$1' VPN_INTERFACE=tun0
+        run_as_user() { echo \"as:\$1:\$2\" >> \"\$CALLS\"; shift; \"\$@\"; }
+        REAL_USER=alice REAL_GROUP=staff VPN_INTERFACE=tun0
         STATE_DIR='$XDG_STATE_HOME/vpn' STATE_FILE='$XDG_STATE_HOME/vpn/kill_switch.state'
         eval \"\$(sed -n '/^save_state() {/,/^}/p' '$SRC_DIR/vpn-kill-switch')\"
         save_state enabled 192.0.2.1" > /dev/null 2>&1
@@ -313,14 +322,29 @@ test_root_kill_switch_state_goes_to_user() {
         return
     fi
     reset_state
-    run_kill_switch_save_state staff
-    grep -q "^chown:-h alice:staff $state/\.kill_switch\.state\." "$CALLS" && [[ -f $state/kill_switch.state ]]
-    report $? "kill switch state written as root is handed to the real user" "$(cat "$CALLS")"
+    rm -f "$state/kill_switch.state"
+    run_kill_switch_save_state
+    called "as:alice:bash" && grep -q '^server_ip=192.0.2.1$' "$state/kill_switch.state"
+    report $? "kill switch state written as root is written as the real user" "$(cat "$CALLS")"
+}
 
-    reset_state
-    run_kill_switch_save_state ""
-    grep -q "^chown:-h alice: $state/\.kill_switch\.state\." "$CALLS"
-    report $? "with no known group, the state file still goes to the user (login group)" "$(cat "$CALLS")"
+# write_user_file replaces the target with a private file and never writes
+# through a symlink in its place
+test_write_user_file() {
+    local dir="$WORK_DIR/wuf" victim="$WORK_DIR/wuf-victim" out
+    mkdir -p "$dir"
+    echo untouched > "$victim"
+    ln -sf "$victim" "$dir/target"
+    out=$(
+        # shellcheck disable=SC1091
+        source "$SRC_DIR/vpn-utils" > /dev/null 2>&1
+        printf 'a=1\n' | write_user_file "$dir/target" && echo written
+    )
+    [[ $out == written && $(cat "$victim") == untouched && ! -L $dir/target ]] &&
+        [[ $(cat "$dir/target") == a=1 && $(stat -c %a "$dir/target") == 600 ]]
+    report $? "write_user_file replaces a symlink with a private file" "out=$out victim=$(cat "$victim") $(stat -c '%F %a' "$dir/target")"
+    [[ -z $(find "$dir" -name 'target.*') ]]
+    report $? "write_user_file leaves no temp file behind" "$(ls -A "$dir")"
 }
 
 # Every file root writes for the user goes through give_to_real_user (or
@@ -644,6 +668,7 @@ test_connect_pauses_tailscale_dns
 test_tailscale_dns_left_alone
 test_root_run_leaves_state_to_user
 test_root_kill_switch_state_goes_to_user
+test_write_user_file
 test_chown_only_in_utils
 test_release_restores
 test_release_respects_user_setting

@@ -162,6 +162,43 @@ give_to_real_user() {
     chown -h "$REAL_USER:${REAL_GROUP:-}" "$@" 2> /dev/null || true
 }
 
+# Run a command as another user (root only): runuser, or setpriv
+# Args: $1 = user, the rest = the command
+run_as_user() {
+    local user=$1
+    shift
+    if command -v runuser > /dev/null 2>&1; then
+        runuser -u "$user" -- "$@"
+    else
+        setpriv --reuid="$user" --regid="$(id -g "$user")" --init-groups -- "$@"
+    fi
+}
+
+# Run a command as the real user when running as root for one (the sleep and
+# network hooks, sudo), otherwise as the caller. For files in the user's own
+# directories: the user can swap a path there for a symlink at any moment,
+# and as the user that reaches nothing they could not reach anyway (#370).
+as_real_user() {
+    if [[ $EUID -eq 0 && -n ${REAL_USER:-} && $REAL_USER != root ]]; then
+        run_as_user "$REAL_USER" "$@"
+    else
+        "$@"
+    fi
+}
+
+# Write stdin to a file in the user's directories: a private (600) temp file
+# beside it, renamed over it, so a symlink in its place is replaced rather
+# than followed. As the real user when root runs for one (as_real_user).
+# Args: $1 = target file
+write_user_file() {
+    # shellcheck disable=SC2016  # expanded by the inner bash
+    as_real_user bash -c 'umask 077
+        tmp=$(mktemp "$1.XXXXXXXXXX") || exit 1
+        if cat > "$tmp" && mv -f -T -- "$tmp" "$1"; then exit 0; fi
+        rm -f -- "$tmp"
+        exit 1' write_user_file "$1"
+}
+
 # While Tailscale manages DNS (CorpDNS), switch it off for the VPN's
 # lifetime so DNS goes to the VPN, recording first how Tailscale managed it
 # (its own resolv.conf, or a resolvconf entry) so a crash can still
@@ -178,9 +215,10 @@ pause_tailscale_dns() {
     local mode=direct
     resolvconf -i 2> /dev/null | tr ' ' '\n' | grep -qx tailscale && mode=resolvconf
     # Never write through a symlink the user put in its place
-    rm -f "$record"
-    echo "mode=$mode" > "$record"
-    give_to_real_user "$record"
+    echo "mode=$mode" | write_user_file "$record" || {
+        echo "WARNING: Could not record the Tailscale DNS pause; leaving Tailscale DNS on" >&2
+        return 1
+    }
     if ! sudo tailscale set --accept-dns=false > /dev/null 2>&1; then
         rm -f "$record"
         echo "WARNING: Could not pause Tailscale DNS; DNS may bypass the VPN" >&2
@@ -1126,6 +1164,9 @@ export -f clear_stale_vpn_state
 export -f restore_system_dns
 export -f tailscale_dns_record
 export -f give_to_real_user
+export -f run_as_user
+export -f as_real_user
+export -f write_user_file
 export -f pause_tailscale_dns
 export -f restore_tailscale_dns
 export -f vpn_config_value
