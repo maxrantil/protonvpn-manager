@@ -187,6 +187,7 @@ vpn list                # List available servers
 |---|---|
 | `vpn-kill-switch` | iptables kill switch, DNS guard and IPv6 guard; allows only the profile's servers |
 | `vpn-utils` | Shared helpers for the CLI, the kill switch and the root hooks (validation, routes, config reader) |
+| `vpn-recovery` | Root-only recovery code: the profile checks and the reconnect that `50-vpn-reconnect` runs, sourced after a root-ownership check (#376) |
 | `vpn-validators` | Input validation before anything runs with privileges |
 | `vpn-dns-update` | OpenVPN up/down helper: the VPN's DNS through resolvconf (root-owned) |
 | `vpn-doctor` | `vpn doctor`: health checks |
@@ -247,6 +248,7 @@ src/
 ├── best-vpn-profile     # Latency ranking
 ├── vpn-kill-switch      # Kill switch, DNS and IPv6 guards
 ├── vpn-utils            # Shared helpers (also used by the root hooks)
+├── vpn-recovery         # Recovery code for the root hooks (reconnect)
 ├── vpn-validators       # Input validation
 ├── vpn-error-handler    # Error reporting and the error log
 ├── vpn-dns-update       # OpenVPN DNS helper (root)
