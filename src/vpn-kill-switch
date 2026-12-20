@@ -945,7 +945,9 @@ save_state() {
     # the user, whose directory this is (#370)
     printf 'status=%s\nserver_ip=%s\ntimestamp=%s\ninterface=%s\n' \
         "$status" "$server_ip" "$(date +%s)" "$VPN_INTERFACE" |
-        write_user_file "$STATE_FILE" 2> /dev/null || true
+        write_user_file "$STATE_FILE" 2> /dev/null ||
+        echo "WARNING: Could not save the kill switch state: $STATE_FILE" >&2
+    return 0
 }
 
 # Show current status
