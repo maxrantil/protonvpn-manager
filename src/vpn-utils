@@ -214,13 +214,13 @@ pause_tailscale_dns() {
     # an entry in resolvconf): a crash after the change must still restore
     local mode=direct
     resolvconf -i 2> /dev/null | tr ' ' '\n' | grep -qx tailscale && mode=resolvconf
-    # Never write through a symlink the user put in its place
+    # Replaces, never follows, a symlink the user put in its place
     echo "mode=$mode" | write_user_file "$record" || {
         echo "WARNING: Could not record the Tailscale DNS pause; leaving Tailscale DNS on" >&2
         return 1
     }
     if ! sudo tailscale set --accept-dns=false > /dev/null 2>&1; then
-        rm -f "$record"
+        as_real_user rm -f -- "$record"
         echo "WARNING: Could not pause Tailscale DNS; DNS may bypass the VPN" >&2
         return 1
     fi
@@ -238,7 +238,8 @@ restore_tailscale_dns() {
     record=$(tailscale_dns_record)
     [[ -f $record ]] || return 0
     if command -v tailscale > /dev/null 2>&1 && sudo tailscale set --accept-dns=true > /dev/null 2>&1; then
-        rm -f "$record"
+        # The record is in the user's directory: removed as the user
+        as_real_user rm -f -- "$record"
         # Switching DNS back on is no proof Tailscale took resolv.conf back
         local resolv="${VPN_RESOLV_CONF:-/etc/resolv.conf}" i
         for ((i = 0; i < ${VPN_TAILSCALE_TAKEOVER_WAIT:-5} * 2; i++)); do

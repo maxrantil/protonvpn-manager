@@ -45,18 +45,6 @@ _wg_refuse() {
     return 1
 }
 
-# Run a command as another user (root only): runuser, or setpriv
-# Args: $1 = user, the rest = the command
-_wg_as_user() {
-    local user=$1
-    shift
-    if command -v runuser > /dev/null 2>&1; then
-        runuser -u "$user" -- "$@"
-    else
-        setpriv --reuid="$user" --regid="$(id -g "$user")" --init-groups -- "$@"
-    fi
-}
-
 _wg_profile_parse() {
     local path=$1 text line section="" key value entry
     local priv="" pub="" psk="" endpoint="" address="" dns="" mtu="" keepalive=""
@@ -75,7 +63,7 @@ _wg_profile_parse() {
     if [[ -n ${WG_READ_AS_USER:-} ]]; then
         [[ $WG_READ_AS_USER =~ ^[a-z_][a-z0-9_-]{0,31}$ && $WG_READ_AS_USER != root ]] ||
             _wg_refuse "cannot read ${path##*/} as the user" || return 1
-        text=$(_wg_as_user "$WG_READ_AS_USER" head -c $((WG_PROFILE_MAX_BYTES + 1)) -- "$path" 2> /dev/null) ||
+        text=$(run_as_user "$WG_READ_AS_USER" head -c $((WG_PROFILE_MAX_BYTES + 1)) -- "$path" 2> /dev/null) ||
             _wg_refuse "cannot read ${path##*/}" || return 1
     else
         text=$(head -c $((WG_PROFILE_MAX_BYTES + 1)) -- "$path" 2> /dev/null) || _wg_refuse "cannot read ${path##*/}" || return 1

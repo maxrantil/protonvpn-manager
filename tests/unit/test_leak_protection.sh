@@ -328,6 +328,28 @@ test_root_kill_switch_state_goes_to_user() {
     report $? "kill switch state written as root is written as the real user" "$(cat "$CALLS")"
 }
 
+# as_real_user switches user only when root runs for a known, non-root user
+test_as_real_user_cases() {
+    local out
+    if ! unshare -r true 2> /dev/null; then
+        test_pass "as_real_user switches only for a known user (skipped: no user namespace)"
+        return
+    fi
+    out=$(unshare -r bash -c "source '$SRC_DIR/vpn-utils' > /dev/null 2>&1
+        run_as_user() { echo \"as:\$1\"; }
+        REAL_USER=alice as_real_user echo direct
+        REAL_USER= as_real_user echo direct
+        REAL_USER=root as_real_user echo direct" 2> /dev/null | tr '\n' ' ')
+    out+=$(
+        # shellcheck disable=SC1091
+        source "$SRC_DIR/vpn-utils" > /dev/null 2>&1
+        run_as_user() { echo "as:$1"; }
+        REAL_USER=alice as_real_user echo direct
+    )
+    [[ $out == "as:alice direct direct direct" ]]
+    report $? "as_real_user switches only when root runs for a known user" "got: $out"
+}
+
 # write_user_file replaces the target with a private file and never writes
 # through a symlink in its place
 test_write_user_file() {
@@ -669,6 +691,7 @@ test_tailscale_dns_left_alone
 test_root_run_leaves_state_to_user
 test_root_kill_switch_state_goes_to_user
 test_write_user_file
+test_as_real_user_cases
 test_chown_only_in_utils
 test_release_restores
 test_release_respects_user_setting
