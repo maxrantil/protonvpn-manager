@@ -2,9 +2,9 @@
 
 **Date**: 2026-12-20 (previous: SESSION-HANDOFF-223-wireguard-validated-2026-12-19.md)
 **Issue**: #370 (the low security items from the WireGuard PR 7 review)
-**PR**: #371 (draft) fix(security): root profile ownership and root writes in the user's state directory
+**PR**: #371 fix(security): root profile ownership and root writes in the user's state directory
 **Branch**: `fix/issue-370-root-ownership-writes`
-**Installed**: unchanged. Nothing from this branch is installed yet.
+**Installed**: this branch, by Doctor Hubert at 09:06 on 2026-12-20.
 
 ## ✅ Completed Work
 
@@ -44,25 +44,40 @@
   - Fixed: the duplicated run-as-user helper, the record comment, and a test for root without a known user.
   - Not done: absolute paths inside `write_user_file`. sudo's secure_path and the hooks' PATH already cover this.
 
+## 🔬 Live check (2026-12-20)
+
+- **Connect** (sudo path): `last_profile`, `last_profile.sha256` and `tailscale-dns-paused` were rewritten through the new code. Owner `m`, mode 600, hash matches, no temp files left.
+- **Suspend/resume**:
+  - The 41 hook restored the server route at 10:47:21.
+  - The VPN survived the resume, so nothing was rewritten.
+  - The hooks' root path, which doesn't go through sudo, has not run live yet.
+- **Kill switch**: off since 2026-12-19 17:31 UTC, before this branch was installed. The stale `kill_switch.state` said enabled; a cleanup later removed it. Its write path through `write_user_file` has not run live.
+- **Outage from 11:00 to 12:17**: caused by the network, not by this change.
+  - The kernel log shows `tun0` PKT ID RX errors from 10:52 and the peer deleted at 11:00:35 (keepalive).
+  - The phone hotspot then deauthenticated the laptop at 11:05, missed about 100 beacons at 11:07, and dropped out at 11:48.
+  - The first connect after the hotspot came back at 12:17 succeeded in 6 s.
+  - Neither the profile check nor the DNS guard could have blocked a connect (the profiles connect by IP; the kill switch was off).
+- Doctor Hubert decided to merge on this evidence.
+- Follow-ups filed:
+  - #373: a dead peer leaves the tunnel routes and blackholes traffic.
+  - #374: record OpenVPN's error when a connect attempt fails.
+
 ## 🚀 Next Session Priorities
 
-1. Live check before merging, after asking Doctor Hubert whether the network may drop:
-   - Doctor Hubert runs `./install.sh`.
-   - Connect, then check `~/.local/state/vpn/last_profile*` and `kill_switch.state`: owned by `m`, mode 600.
-   - Suspend and resume once. The hook path now writes through runuser.
-2. Mark PR #371 ready and merge once every check passes.
-3. Then #372, or a PRD for one of #174, #186, #191, #167.
+1. When the kill switch is next turned on (`vpn kill-switch on`), check that `~/.local/state/vpn/kill_switch.state` is owned by `m`, mode 600, interface `tun0`.
+2. #373 (needs a design decision from Doctor Hubert), #374, #372.
+3. A PRD for one of #174, #186, #191, #167.
 
 ## 📝 Startup Prompt for Next Session
 
-Read CLAUDE.md to understand our workflow, then finish #370 (draft PR #371: root profile ownership and root writes as the user; code, tests and agent reviews are done).
-**Immediate priority**: ask Doctor Hubert before anything touches the network. Then install, connect, check that the state files are `m`-owned and 600, and run one suspend/resume, since the hooks now write through runuser. Then merge once every check passes.
-**Context**: follow-up #372 (root log appends) is filed; the backlog PRDs #174, #186, #191, #167 come next.
+Read CLAUDE.md to understand our workflow, then pick the next item with Doctor Hubert (#370 is merged via PR #371).
+**Immediate priority**: #374 (OpenVPN's error kept on a failed connect, small), or #373 (a dead peer blackholes traffic; ask Doctor Hubert how to recover first).
+**Context**: on 2026-12-20 a weak phone hotspot killed the tunnel and nothing recovered, because the kill switch, and with it auto-reconnect, has been off since 2026-12-19.
 **Reference docs**: docs/implementation/SESSION-HANDOFF-370-root-ownership-writes-2026-12-20.md
-**Ready state**: branch `fix/issue-370-root-ownership-writes` clean and pushed; nothing installed from it.
-**Expected scope**: live check and merge of #371, then #372.
+**Ready state**: master with #371 merged; installed copy is the #371 branch (same code).
+**Expected scope**: one issue, through PR and merge.
 
 ## 📚 Key Reference Documents
 
-- Issue #370, PR #371, follow-up #372
+- Issue #370, PR #371, follow-ups #372, #373, #374
 - docs/MACHINE-VALIDATION.md (suspend/resume section)
