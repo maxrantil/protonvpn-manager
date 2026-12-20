@@ -60,17 +60,35 @@ validate_profile_path() {
         return 1
     fi
 
-    # Validate file ownership (must be owned by current user or root, root can access any file)
+    # Validate file ownership: the profile's user's own or root's
+    # (profile_owner_allowed: root for a user accepts only that user's)
     local file_owner
     file_owner=$(stat -c "%U" "$canonical" 2> /dev/null)
-    # Root can access any user's files (for system services like sleep hooks)
-    if [[ "$(whoami)" != "root" ]] && [[ "$file_owner" != "$(whoami)" ]] && [[ "$file_owner" != "root" ]]; then
+    if ! profile_owner_allowed "$file_owner" "$(profile_owner_expected)"; then
         echo "ERROR: Profile file has suspicious ownership: $file_owner" >&2
         return 1
     fi
 
     # All checks passed
     return 0
+}
+
+# Whose profiles the caller may use besides root's: its own, or as root for
+# a user (sudo, the sleep and network hooks) that user's. Root with no known
+# user gets only root's own, as for WireGuard profiles (#370).
+profile_owner_expected() {
+    local me
+    me=$(whoami)
+    if [[ $me == root && -n ${REAL_USER:-} && $REAL_USER != root ]]; then
+        echo "$REAL_USER"
+    else
+        echo "$me"
+    fi
+}
+
+# Args: $1 = the profile's owner, $2 = profile_owner_expected
+profile_owner_allowed() {
+    [[ -n $1 && ($1 == "$2" || $1 == root) ]]
 }
 
 # The checks of validate_profile_path for many profiles at once, for the
@@ -83,9 +101,9 @@ validate_profile_path() {
 # Args: $1 = allowed directory; stdin: profile paths, one per line
 # Output: the paths that pass, in input order, one per line
 filter_valid_profile_paths() {
-    local allowed_dir="$1" allowed_canonical me path i
+    local allowed_dir="$1" allowed_canonical expected path i
     allowed_canonical=$(realpath "$allowed_dir" 2> /dev/null) || return 1
-    me=$(whoami)
+    expected=$(profile_owner_expected)
 
     # Exists, is a regular file and not a symlink (no process needed)
     local -a candidates=()
@@ -120,7 +138,7 @@ filter_valid_profile_paths() {
         [[ ${canonical[i]} =~ ^"$allowed_canonical"/ ]] || continue
         [[ ${canonical[i]} =~ \.(ovpn|conf)$ ]] || continue
         [[ ${canonical[i]} =~ [\$\`\\] ]] && continue
-        [[ $me == root || ${owners[i]} == "$me" || ${owners[i]} == root ]] || continue
+        profile_owner_allowed "${owners[i]}" "$expected" || continue
         printf '%s\n' "${candidates[i]}"
     done
     return 0
@@ -520,6 +538,8 @@ validate_and_discover_processes() {
 
 # Export functions for use in other scripts
 export -f validate_profile_path
+export -f profile_owner_expected
+export -f profile_owner_allowed
 export -f validate_profile_content
 export -f validate_credentials_file
 export -f validate_and_secure_credentials

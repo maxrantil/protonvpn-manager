@@ -1427,6 +1427,48 @@ test_hooks_use_custom_for_paths() {
 	report $? "hooks reconnect via 'custom <profile>'" "hooks reconnect via 'custom <profile>'" "$bad"
 }
 
+# ---------------------------------------------------------------------------
+# 16. Root accepts only the real user's or root's profiles (#370). Root with
+#     no known user accepts only root's own, as for WireGuard profiles.
+# ---------------------------------------------------------------------------
+test_root_profile_ownership() {
+	local dir="$WORK_DIR/owner-locations" results expected
+	mkdir -p "$dir"
+	: > "$dir/se-1.ovpn"
+	results=$(
+		# shellcheck disable=SC1091
+		source "$SRC_DIR/vpn-validators"
+		stat() {
+			local a
+			for a in "$@"; do
+				[[ $a == -c || $a == %U || $a == -- ]] || echo "$T_OWNER"
+			done
+		}
+		whoami() { echo "$T_ME"; }
+		for c in "root alice alice" "root alice mallory" "root alice root" "root - alice" "root - root" \
+			"alice - alice" "alice - mallory" "alice - root"; do
+			read -r T_ME REAL_USER T_OWNER <<< "$c"
+			[[ $REAL_USER == - ]] && REAL_USER=""
+			single=no batch=no
+			validate_profile_path "$dir/se-1.ovpn" "$dir" 2> /dev/null && single=ok
+			[[ -n $(filter_valid_profile_paths "$dir" <<< "$dir/se-1.ovpn") ]] && batch=ok
+			echo "$c:$single:$batch"
+		done
+	)
+	expected="root alice alice:ok:ok
+root alice mallory:no:no
+root alice root:ok:ok
+root - alice:no:no
+root - root:ok:ok
+alice - alice:ok:ok
+alice - mallory:no:no
+alice - root:ok:ok"
+	local rc=0
+	[[ $results == "$expected" ]] || rc=1
+	report "$rc" "root accepts only the real user's or root's profiles" "root accepts only the real user's or root's profiles" \
+		"$(diff <(echo "$expected") <(echo "$results") | tr '\n' ' ')"
+}
+
 test_connect_runs_cleanup_on_unhealthy
 test_connect_retries_after_timeout
 test_tmp_log_cannot_spoof_success
@@ -1450,6 +1492,7 @@ test_kill_switch_refresh_without_tunnel
 test_kill_switch_trusted_server_sources
 test_dispatcher_config_injection
 test_hooks_use_custom_for_paths
+test_root_profile_ownership
 
 echo ""
 echo -e "${T_BLUE}Results: $TESTS_PASSED/$TESTS_RUN passed${T_NC}"

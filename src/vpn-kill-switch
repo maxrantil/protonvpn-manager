@@ -940,17 +940,14 @@ save_state() {
 
     secure_user_dir "$STATE_DIR" || return 0
 
-    # Write to a unique temp file and rename over the target: rename never
-    # follows a symlink planted at STATE_FILE (matters when running as root).
-    local tmp
-    tmp=$(mktemp "$STATE_DIR/.kill_switch.state.XXXXXX") || return 0
+    # A temp file renamed over the target, so a symlink planted at
+    # STATE_FILE is replaced, not followed; as root (hooks, sudo) written as
+    # the user, whose directory this is (#370)
     printf 'status=%s\nserver_ip=%s\ntimestamp=%s\ninterface=%s\n' \
-        "$status" "$server_ip" "$(date +%s)" "$VPN_INTERFACE" > "$tmp"
-    chmod 600 "$tmp" 2> /dev/null || true
-
-    # Running as root (hooks, sudo): the state file stays the user's
-    give_to_real_user "$tmp"
-    mv -f "$tmp" "$STATE_FILE" 2> /dev/null || rm -f "$tmp"
+        "$status" "$server_ip" "$(date +%s)" "$VPN_INTERFACE" |
+        write_user_file "$STATE_FILE" 2> /dev/null ||
+        echo "WARNING: Could not save the kill switch state: $STATE_FILE" >&2
+    return 0
 }
 
 # Show current status
