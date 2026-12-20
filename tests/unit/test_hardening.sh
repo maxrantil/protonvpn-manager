@@ -133,6 +133,111 @@ test_connect_retries_after_timeout() {
 }
 
 # ---------------------------------------------------------------------------
+# 2b. A failed attempt keeps OpenVPN's reason (#374): the next attempt
+#     overwrites openvpn.log, so the error lines go to vpn_connect.log
+# ---------------------------------------------------------------------------
+test_failed_attempt_keeps_openvpn_reason() {
+	mkdir -p "$VPN_SESSION_DIR"
+	cat > "$VPN_SESSION_DIR/openvpn.log" << 'LOG'
+2026-12-20 11:20:01 OpenVPN 2.6.12 x86_64-pc-linux-gnu
+2026-12-20 11:20:01 TCP/UDP: Preserving recently used remote address: [AF_INET]10.0.0.1:1194
+2026-12-20 11:20:02 write UDPv4 []: Network is unreachable (fd=3,code=101)
+2026-12-20 11:20:04 write UDPv4 []: Network is unreachable (fd=3,code=101)
+2026-12-20 11:20:05 Auth username: secretuser password: hunter2
+2026-12-20 11:20:30 TLS Error: TLS key negotiation failed to occur within 60 seconds (check your network connectivity)
+2026-12-20 11:20:30 TLS Error: TLS handshake failed
+2026-12-20 11:20:30 SIGUSR1[soft,tls-error] received, process restarting
+LOG
+	local reason
+	reason=$(
+		source_connector
+		openvpn_failure_reason
+	)
+	local expected="TLS Error: TLS key negotiation failed to occur within 60 seconds (check your network connectivity)
+TLS Error: TLS handshake failed
+SIGUSR1[soft,tls-error] received, process restarting"
+	local rc=0
+	[[ $reason == "$expected" ]] || rc=1
+	report "$rc" "OpenVPN's error lines are extracted, deduplicated, without timestamps" \
+		"OpenVPN's error lines are extracted, deduplicated, without timestamps" "$reason"
+	rc=0
+	grep -qiE 'hunter2|secretuser' <<< "$reason" && rc=1
+	report "$rc" "the extracted reason carries no credentials" "the extracted reason carries no credentials" "$reason"
+
+	# The reason shown is the newest specific line, not a restart notice;
+	# a host name that contains "user" is not taken for a credential
+	reason=$(
+		source_connector
+		printf '%s\n' "$(openvpn_failure_reason)" | openvpn_reason_headline
+		printf '2026-12-20 11:21:00 RESOLVE: Cannot resolve host address: user1.example.net:1194 (Name or service not known)\n' > "$OPENVPN_LOG"
+		openvpn_failure_reason
+	)
+	expected="TLS Error: TLS handshake failed
+RESOLVE: Cannot resolve host address: user1.example.net:1194 (Name or service not known)"
+	rc=0
+	[[ $reason == "$expected" ]] || rc=1
+	report "$rc" "the reason is the newest specific line and keeps host names" \
+		"the reason is the newest specific line and keeps host names" "$reason"
+
+	# A log with no error line gives no reason, also under set -euo pipefail
+	reason=$(
+		source_connector
+		set -euo pipefail
+		printf '2026-12-20 11:22:00 OpenVPN 2.6.12 x86_64-pc-linux-gnu\n' > "$OPENVPN_LOG"
+		openvpn_failure_reason
+		printf '%s' "" | openvpn_reason_headline
+		echo "survived"
+	)
+	rc=0
+	[[ $reason == "survived" ]] || rc=1
+	report "$rc" "no reason and no abort for a log without errors" "no reason and no abort for a log without errors" "$reason"
+	cat > "$VPN_SESSION_DIR/openvpn.log" << 'LOG'
+2026-12-20 11:20:02 write UDPv4 []: Network is unreachable (fd=3,code=101)
+2026-12-20 11:20:30 TLS Error: TLS handshake failed
+2026-12-20 11:20:30 SIGUSR1[soft,tls-error] received, process restarting
+LOG
+
+	# A symlinked log is never read; a missing log gives no reason
+	printf 'TLS Error: secret target\n' > "$WORK_DIR/target.log"
+	ln -sf "$WORK_DIR/target.log" "$WORK_DIR/link.log"
+	reason=$(
+		source_connector
+		OPENVPN_LOG="$WORK_DIR/link.log"
+		openvpn_failure_reason
+		# shellcheck disable=SC2034  # read by the sourced connector
+		OPENVPN_LOG="$WORK_DIR/missing.log"
+		openvpn_failure_reason
+	)
+	rc=0
+	[[ -z $reason ]] || rc=1
+	report "$rc" "no reason from a symlinked or missing log" "no reason from a symlinked or missing log" "$reason"
+
+	# Each timed-out attempt records the reason in vpn_connect.log and shows it
+	local out
+	rm -f "$VPN_LOG_DIR/vpn_connect.log"
+	out=$(
+		source_connector
+		validate_connection_prerequisites() { return 0; }
+		initialize_connection_attempt() { echo "prof"; }
+		start_openvpn_daemon() { return 0; }
+		cleanup_failed_connection_processes() { return 0; }
+		monitor_connection_establishment_with_backoff() { return 2; }
+		notify_event() { :; }
+		sleep() { :; }
+		connect_openvpn_profile "/x.ovpn" 2 2>&1 || true
+	)
+	rc=0
+	[[ $(grep -c 'Connection attempt [12] failed for OpenVPN prof: TLS Error: TLS handshake failed' "$VPN_LOG_DIR/vpn_connect.log" 2> /dev/null) -eq 2 ]] || rc=1
+	grep -q 'OpenVPN: write UDPv4 \[\]: Network is unreachable' "$VPN_LOG_DIR/vpn_connect.log" 2> /dev/null || rc=1
+	report "$rc" "a failed attempt writes OpenVPN's reason to vpn_connect.log" \
+		"a failed attempt writes OpenVPN's reason to vpn_connect.log" "$(cat "$VPN_LOG_DIR/vpn_connect.log" 2> /dev/null)"
+	rc=0
+	grep -q 'Reason: TLS Error: TLS handshake failed' <<< "$out" || rc=1
+	report "$rc" "a failed attempt shows the reason on screen" "a failed attempt shows the reason on screen" "$out"
+	rm -f "$VPN_SESSION_DIR/openvpn.log" "$WORK_DIR/link.log" "$WORK_DIR/target.log"
+}
+
+# ---------------------------------------------------------------------------
 # 3. Connection success must not be spoofable through a shared /tmp file.
 # ---------------------------------------------------------------------------
 test_tmp_log_cannot_spoof_success() {
@@ -1471,6 +1576,7 @@ alice - root:ok:ok"
 
 test_connect_runs_cleanup_on_unhealthy
 test_connect_retries_after_timeout
+test_failed_attempt_keeps_openvpn_reason
 test_tmp_log_cannot_spoof_success
 test_progress_stage_transitions
 test_profile_content_validation
