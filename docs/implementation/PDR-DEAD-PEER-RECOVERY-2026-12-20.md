@@ -1,9 +1,9 @@
 # PDR: Recover from a dead OpenVPN peer instead of blackholing traffic
 
-**Document Version**: 0.2 (revised after the core review)
+**Document Version**: 0.2 (revised after the core review; approved)
 **Date**: 2026-12-20
 **Author**: Doctor Hubert (with Claude Code assistance)
-**Status**: Draft v0.2, awaiting Doctor Hubert's approval (deviation X1 approved 2026-12-20)
+**Status**: Approved 2026-12-20 by Doctor Hubert (v0.2, with deviation X1)
 **PRD**: `docs/implementation/PRD-DEAD-PEER-RECOVERY-2026-12-20.md` (approved 2026-12-20, v0.2)
 **Related Issues**: #373 (related: #227, #294, #308)
 
@@ -577,4 +577,4 @@ Each agent's score for v0.1, and what was folded into v0.2:
 
 ## 11. Approval
 
-Pending Doctor Hubert's approval of v0.2.
+Approved by Doctor Hubert on 2026-12-20 (v0.2), with deviation X1. Delivery starts with PR 1 (section 7).
