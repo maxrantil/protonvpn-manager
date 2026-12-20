@@ -84,26 +84,31 @@ VPN_CONNECTOR="$VPN_DIR/vpn-connector"
 
 # Without vpn-recovery (a partial install) this hook cannot reconnect. It
 # says so in the user's reconnect.log, written as the user, instead of
-# exiting silently (#376). It has its own few lines: log_event is in the
-# file that is missing.
+# exiting silently (#376). It has its own few lines: log_event and as_user
+# are in the file that is missing.
 recovery_missing() {
     local line
-    line="[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [ERROR] $VPN_DIR/vpn-recovery is missing or not root-owned; auto-reconnect does nothing until install.sh is run again"
+    local -a run_as=(runuser -u "$REAL_USER" --)
+    line="[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [ERROR] $VPN_DIR/vpn-recovery is missing, not root-owned or broken; auto-reconnect does nothing until install.sh is run again"
     logger -t vpn-reconnect "$line" 2> /dev/null || true
+    if ! command -v runuser > /dev/null 2>&1; then
+        run_as=(setpriv --reuid="$REAL_USER" --regid="$(id -g "$REAL_USER" 2> /dev/null)" --init-groups --)
+    fi
     printf '%s\n' "$line" |
-        runuser -u "$REAL_USER" -- sh -c 'mkdir -p "$(dirname "$1")" && umask 077 && cat >> "$1"' sh "$LOG_FILE" 2> /dev/null || true
+        "${run_as[@]}" sh -c 'mkdir -p "$(dirname "$1")" && umask 077 && cat >> "$1"' sh "$LOG_FILE" 2> /dev/null || true
 }
 
 # Load the recovery code shared with the dead-peer watcher (#376), trusted
-# as vpn-utils is. Called once an event is one this hook acts on, so a
-# missing copy is logged for those events only.
+# as vpn-utils is: a regular, root-owned file. Called once an event is one
+# this hook acts on, so a missing copy is logged for those events only; a
+# copy that fails to load is logged the same way.
 load_recovery() {
-    root_owned_safe "$VPN_DIR/vpn-recovery" || {
-        recovery_missing
-        exit 0
-    }
-    # shellcheck source=src/vpn-recovery
-    source "$VPN_DIR/vpn-recovery"
+    if [[ -f $VPN_DIR/vpn-recovery ]] && root_owned_safe "$VPN_DIR/vpn-recovery"; then
+        # shellcheck source=src/vpn-recovery
+        source "$VPN_DIR/vpn-recovery" && return 0
+    fi
+    recovery_missing
+    exit 0
 }
 
 # Defaults

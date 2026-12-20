@@ -164,7 +164,7 @@ test_dispatcher_hook_checks_max_attempts() {
 test_dispatcher_hook_rejects_symlinks() {
     start_test "Dispatcher hook rejects symlink profiles (security)"
 
-    if grep -q '\-L.*profile' "$DISPATCHER_HOOK" "$RECOVERY_LIB"; then
+    if grep -q '\-L.*profile' "$RECOVERY_LIB"; then
         log_test "PASS" "$CURRENT_TEST: Symlink rejection found"
         TESTS_PASSED=$((TESTS_PASSED + 1))
     else
@@ -177,7 +177,7 @@ test_dispatcher_hook_rejects_symlinks() {
 test_dispatcher_hook_validates_profile_path() {
     start_test "Dispatcher hook validates profile is in allowed directories"
 
-    if grep -q 'allowed.directories\|config_locations\|/etc/openvpn' "$DISPATCHER_HOOK" "$RECOVERY_LIB"; then
+    if grep -q 'allowed.directories\|config_locations\|/etc/openvpn' "$RECOVERY_LIB"; then
         log_test "PASS" "$CURRENT_TEST: Path validation found"
         TESTS_PASSED=$((TESTS_PASSED + 1))
     else
@@ -190,7 +190,8 @@ test_dispatcher_hook_validates_profile_path() {
 test_dispatcher_hook_checks_integrity_hash() {
     start_test "Dispatcher hook validates profile integrity (SHA256)"
 
-    if grep -q 'sha256sum' "$DISPATCHER_HOOK" "$RECOVERY_LIB" && grep -q 'LAST_PROFILE_HASH' "$DISPATCHER_HOOK"; then
+    if grep -q 'sha256sum' "$RECOVERY_LIB" && grep -q 'LAST_PROFILE_HASH' "$RECOVERY_LIB" &&
+        grep -q '^LAST_PROFILE_HASH=' "$DISPATCHER_HOOK"; then
         log_test "PASS" "$CURRENT_TEST: Integrity checking found"
         TESTS_PASSED=$((TESTS_PASSED + 1))
     else
@@ -786,11 +787,14 @@ test_dispatcher_trust_checks() {
     # Every program the hook runs as root goes through trusted_exec
     local var bare
     start_test "Dispatcher: vpn-kill-switch, vpn-manager and vpn-connector are run only after trusted_exec"
-    bare=$(grep -nE '\-x "?\$(KILL_SWITCH|VPN_MANAGER|VPN_CONNECTOR)' "$DISPATCHER_HOOK" || true)
+    bare=$(grep -nE '\-x "?\$(KILL_SWITCH|VPN_MANAGER|VPN_CONNECTOR)' "$DISPATCHER_HOOK" "$RECOVERY_LIB" || true)
     local ok=1
     [[ -z $bare ]] || ok=0
-    for var in KILL_SWITCH VPN_MANAGER VPN_CONNECTOR; do
-        grep -q "trusted_exec \"\\\$$var\"" "$DISPATCHER_HOOK" "$RECOVERY_LIB" || ok=0
+    # The kill switch is run by 50; vpn-manager and vpn-connector by the
+    # reconnect in vpn-recovery (#376)
+    grep -q 'trusted_exec "\$KILL_SWITCH"' "$DISPATCHER_HOOK" || ok=0
+    for var in VPN_MANAGER VPN_CONNECTOR; do
+        grep -q "trusted_exec \"\\\$$var\"" "$RECOVERY_LIB" || ok=0
     done
     if [[ $ok -eq 1 ]]; then
         log_test "PASS" "$CURRENT_TEST"
@@ -1054,8 +1058,47 @@ test_connectivity_change_passes() {
 RECOVERY_FUNCTIONS=(as_user user_cat log_event validate_profile speedtest_running
     wait_for_server_route in_restore_grace attempt_reconnect)
 
+# A sandbox for 50's load_recovery: VPN_DIR is $W/lib, stat reports
+# $W/owner_mode, runuser and setpriv record their calls in $W/calls, and
+# PATH holds only what the functions use
+new_recovery_sandbox() {
+    local W tool
+    W=$(mktemp -d)
+    mkdir -p "$W/bin" "$W/lib" "$W/state"
+    echo "0 755" > "$W/owner_mode"
+    for tool in date sh mkdir dirname cat; do
+        ln -s "$(command -v "$tool")" "$W/bin/$tool"
+    done
+    printf '#!/bin/bash\ncat "%s/owner_mode"\n' "$W" > "$W/bin/stat"
+    printf '#!/bin/bash\nexit 0\n' > "$W/bin/logger"
+    printf '#!/bin/bash\necho 1000\n' > "$W/bin/id"
+    printf '#!/bin/bash\necho "runuser $*" >> "%s/calls"\nshift 3\nexec "$@"\n' "$W" > "$W/bin/runuser"
+    printf '#!/bin/bash\necho "setpriv $*" >> "%s/calls"\nwhile [[ $1 != -- ]]; do shift; done\nshift\nexec "$@"\n' "$W" > "$W/bin/setpriv"
+    chmod +x "$W/bin"/*
+    echo "$W"
+}
+
+# Run load_recovery in the sandbox; prints "loaded" when the library's
+# functions exist afterwards, then "rc=<status>"
+recovery_load_says() {
+    env -i PATH="$1/bin" W="$1" HOOK="$DISPATCHER_HOOK" "$BASH" -c '
+        set -euo pipefail
+        # shellcheck disable=SC1090
+        source <(/usr/bin/sed -n "/^root_owned_safe() {\$/,/^}\$/p; /^recovery_missing() {\$/,/^}\$/p; /^load_recovery() {\$/,/^}\$/p" "$HOOK")
+        REAL_USER=tester
+        VPN_DIR=$W/lib
+        LOG_FILE=$W/state/reconnect.log
+        rc=0
+        (
+            load_recovery
+            if declare -F attempt_reconnect > /dev/null; then echo loaded; fi
+        ) || rc=$?
+        echo "rc=$rc"
+    ' 2>&1
+}
+
 test_recovery_library() {
-    local fn defined lib_fns expected check_line source_line out W
+    local fn defined lib_fns expected out W
 
     assert_flow "#376: src/vpn-recovery exists, is executable and has two ABOUTME lines" \
         "$([[ -x $RECOVERY_LIB && $(grep -c '^# ABOUTME:' "$RECOVERY_LIB" 2> /dev/null) -eq 2 ]] && echo yes)" \
@@ -1080,19 +1123,6 @@ test_recovery_library() {
                 $(grep -c "^$fn() {\$" "$DISPATCHER_HOOK") -eq 0 ]] && echo yes)" "$defined"
     done
 
-    # 50 trusts vpn-recovery as it trusts vpn-utils: root_owned_safe first,
-    # then one source line from VPN_DIR; when it can't, it logs and stops
-    check_line=$(grep -nx '    root_owned_safe "$VPN_DIR/vpn-recovery" || {' "$DISPATCHER_HOOK" | cut -d: -f1)
-    source_line=$(grep -nx '    source "$VPN_DIR/vpn-recovery"' "$DISPATCHER_HOOK" | cut -d: -f1)
-    assert_flow "#376: 50 sources vpn-recovery from VPN_DIR only after root_owned_safe" \
-        "$([[ -n $check_line && -n $source_line && $check_line -lt $source_line &&
-            $(grep -c '^ *source .*vpn-recovery' "$DISPATCHER_HOOK") -eq 1 ]] && echo yes)" \
-        "check=$check_line source=$source_line"
-    assert_flow "#376: 50 calls recovery_missing and exits when vpn-recovery is not trusted" \
-        "$(grep -q 'recovery_missing' < <(sed -n "${check_line:-1},$((${check_line:-1} + 3))p" "$DISPATCHER_HOOK") &&
-            grep -qx '        exit 0' < <(sed -n "${check_line:-1},$((${check_line:-1} + 3))p" "$DISPATCHER_HOOK") && echo yes)" \
-        "no recovery_missing / exit 0 after the check"
-
     # main loads it after the event filter (an ignored event logs nothing)
     # and before anything that uses it (load_config reads the user's file)
     local main_order
@@ -1100,28 +1130,48 @@ test_recovery_library() {
         grep -oxE ' *(validate_inputs|load_recovery|load_config)' | tr -d ' ' | tr '\n' ' ')
     assert_flow "#376: main runs validate_inputs, then load_recovery, then load_config" \
         "$([[ $main_order == "validate_inputs load_recovery load_config " ]] && echo yes)" "order: $main_order"
+    assert_flow "#376: 50 sources vpn-recovery in one place, from VPN_DIR" \
+        "$([[ $(grep -c 'source .*vpn-recovery' "$DISPATCHER_HOOK") -eq 1 ]] &&
+            grep -q 'source "$VPN_DIR/vpn-recovery"' "$DISPATCHER_HOOK" && echo yes)" "not exactly one source line"
 
-    # recovery_missing writes an ERROR line to reconnect.log, as the user
-    W=$(mktemp -d)
-    mkdir -p "$W/bin"
-    printf '#!/bin/bash\necho "runuser $*" >> "%s/calls"\n[[ $1 == -u ]] && shift 2\n[[ $1 == -- ]] && shift\nexec "$@"\n' "$W" > "$W/bin/runuser"
-    printf '#!/bin/bash\nexit 0\n' > "$W/bin/logger"
-    chmod +x "$W/bin/runuser" "$W/bin/logger"
-    out=$(env -i PATH="$W/bin:/usr/bin:/bin" W="$W" HOOK="$DISPATCHER_HOOK" "$BASH" -c '
-        set -euo pipefail
-        # shellcheck disable=SC1090
-        source <(sed -n "/^recovery_missing() {\$/,/^}\$/p" "$HOOK")
-        REAL_USER=tester
-        VPN_DIR=/usr/local/bin
-        LOG_FILE=$W/state/vpn/reconnect.log
-        recovery_missing
-        cat "$LOG_FILE"
-    ' 2>&1)
-    assert_flow "#376: recovery_missing logs an ERROR naming vpn-recovery" \
-        "$([[ $out == *"[ERROR]"*"/usr/local/bin/vpn-recovery"* ]] && echo yes)" "$out"
-    assert_flow "#376: recovery_missing writes the log as the user" \
-        "$(grep -q '^runuser -u tester -- ' "$W/calls" 2> /dev/null && echo yes)" "$(cat "$W/calls" 2> /dev/null)"
-    rm -rf "$W"
+    # load_recovery, run: it sources only a trusted regular file, and
+    # otherwise logs an ERROR as the user and exits 0 (never aborts)
+    local case_name
+    for case_name in trusted missing directory not-root fails-to-source no-runuser runuser-fails; do
+        W=$(new_recovery_sandbox)
+        case $case_name in
+            trusted | not-root | no-runuser | runuser-fails) command cp -f "$RECOVERY_LIB" "$W/lib/vpn-recovery" ;;
+            directory) mkdir "$W/lib/vpn-recovery" ;;
+            fails-to-source) echo false > "$W/lib/vpn-recovery" ;;
+        esac
+        [[ $case_name == not-root ]] && echo "1000 755" > "$W/owner_mode"
+        [[ $case_name == no-runuser ]] && rm -f "$W/bin/runuser" && echo false > "$W/lib/vpn-recovery"
+        [[ $case_name == runuser-fails ]] && printf '#!/bin/bash\nexit 1\n' > "$W/bin/runuser" &&
+            echo false > "$W/lib/vpn-recovery"
+        out=$(recovery_load_says "$W")
+        if [[ $case_name == trusted ]]; then
+            assert_flow "#376: load_recovery with a trusted library loads it and logs nothing" \
+                "$([[ $out == *loaded*"rc=0"* && ! -e $W/state/reconnect.log ]] && echo yes)" "$out"
+        elif [[ $case_name == runuser-fails ]]; then
+            assert_flow "#376: load_recovery when the log write fails still exits 0, loading nothing" \
+                "$([[ $out == "rc=0" ]] && echo yes)" "$out"
+        else
+            assert_flow "#376: load_recovery with a library that is $case_name: ERROR logged, exit 0, nothing loaded" \
+                "$([[ $out == "rc=0" ]] && grep -q '\[ERROR\].*/vpn-recovery' "$W/state/reconnect.log" 2> /dev/null &&
+                    echo yes)" "$out / log: $(cat "$W/state/reconnect.log" 2> /dev/null)"
+        fi
+        case $case_name in
+            missing)
+                assert_flow "#376: the ERROR is written as the user (runuser)" \
+                    "$(grep -q '^runuser -u tester -- ' "$W/calls" 2> /dev/null && echo yes)" "$(cat "$W/calls" 2> /dev/null)"
+                ;;
+            no-runuser)
+                assert_flow "#376: without runuser the ERROR is written with setpriv, as the user" \
+                    "$(grep -q '^setpriv --reuid=tester ' "$W/calls" 2> /dev/null && echo yes)" "$(cat "$W/calls" 2> /dev/null)"
+                ;;
+        esac
+        rm -rf "$W"
+    done
 
     assert_flow "#376: install.sh installs vpn-recovery with the core components" \
         "$(grep -q '"vpn-recovery"' < <(sed -n '/^COMPONENTS=(/,/^)/p' "$PROJECT_DIR/install.sh") && echo yes)" \
