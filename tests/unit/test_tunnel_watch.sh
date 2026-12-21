@@ -96,6 +96,8 @@ steps() {
         trace() { echo "$*" >> "$W/trace"; }
         tw_gateway() { [[ ! -e $W/gw ]] || { read -r gw < "$W/gw" && echo "$gw"; }; }
         tw_log() { trace "log $1 $2"; }
+        tw_bar_refresh() { :; }
+        tw_notify_user() { :; }
         tw_session() {
             read -r TW_SID < "$W/sid"
             TW_IF=tun0
@@ -500,8 +502,11 @@ LOCK_FILE=$RUN_DIR/tunnel-watch.lock
 RECONNECT_LOCK=$RUN_DIR/reconnect.lock
 WATCH_DIR=$W/watch
 PID_FILE=$WATCH_DIR/pid
+STATE_FILE=$WATCH_DIR/state
 SYS_NET=$W/sys
 tw_require_root() { :; }
+tw_bar_refresh() { :; }
+tw_notify_user() { echo "notify $1" >> "$W/trace"; }
 tw_load_libs() {
     # shellcheck disable=SC1090
     source "$UTILS"
@@ -614,6 +619,9 @@ for cmd in connect disconnect reconnect best fast secure "custom /x.ovpn" kill c
     check "vpn $cmd stops the watcher before it runs vpn-manager or vpn-connector" "$(tr '\n' '|' <<< "$out")" \
         bash -c '[[ $0 == "sudo -n $1 stop" && $(wc -l <<< "$2") -ge 2 ]]' "$first" "$FRONT/lib/vpn-tunnel-watch" "$out"
 done
+out=$(front_says config dead-peer-recovery status)
+check "vpn config passes its arguments to vpn-manager config, and leaves the watcher alone" "$(tr '\n' '|' <<< "$out")" \
+    test "$out" = "vpn-manager config dead-peer-recovery status"
 out=$(front_says status)
 check "vpn status leaves the watcher alone" "$(tr '\n' '|' <<< "$out")" bash -c '! grep -q "tunnel-watch" <<< "$0"' "$out"
 rm -f "$FRONT/pid"
@@ -695,6 +703,214 @@ ln -s /etc/passwd "$C"
 out=$(setting_says "$C")
 check "a symlinked config is not followed -> on" "$out" test "$out" = on
 rm -f "$C"
+
+echo -e "${T_BLUE}State file: the watcher's writer (#381, PDR D6)${T_NC}"
+W=$(new_world)
+out=$(steps "$W" '
+    STATE_FILE=$W/watch/state
+    tw_bar_refresh() { trace bar; }
+    tw_notify_user() { trace "notify $1"; }
+    pass 0 10 10 > /dev/null
+    tw_write_state; cat "$STATE_FILE"; echo ---
+    W_ATTEMPT=0; W_RECOVERING=1
+    tw_set_state fallback; tw_set_state fallback
+    W_ATTEMPT=2; W_NEXT_TRY=$((W_NOW + 120))
+    tw_write_state; cat "$STATE_FILE"
+')
+check "the state file: version, state, since, attempt, next, session, updated" "$out" \
+    bash -c '[[ $0 == *"version=1"*"state=connected"*"since="[0-9]*"attempt=0"*"next="*"session="*"updated=0"* ]]' "$out"
+check "the state file holds only known keys, each once" "$out" \
+    bash -c 'awk -F= "/^---/{exit} {print \$1}" <<< "$0" | sort | uniq -d | grep -q . && exit 1; awk -F= "/^---/{exit} {print \$1}" <<< "$0" | grep -qvE "^(version|state|since|attempt|next|session|updated)$" && exit 1; exit 0' "$out"
+check "next is a wall-clock time about 120 s ahead" "$out" \
+    bash -c 'n=$(sed -n "/^---/,\$p" <<< "$0" | sed -n "s/^next=//p"); now=$(date +%s); ((n >= now + 110 && n <= now + 130))' "$out"
+check "entering fallback notifies the user once (not again while it stays)" "$(cat "$W/trace")" \
+    test "$(grep -c '^notify ' "$W/trace")" = 1
+check "every state change refreshes the status bar" "$(cat "$W/trace")" \
+    test "$(grep -c '^bar' "$W/trace")" = 2
+
+# tw_notify_user: notify-send as the user on their session bus; none: nothing
+W=$(new_world)
+mkdir -p "$W/bin" "$W/runuser/1000"
+printf '#!/bin/bash\necho "notify-send DBUS=$DBUS_SESSION_BUS_ADDRESS $*" >> "%s/calls"\n' "$W" > "$W/bin/notify-send"
+printf '#!/bin/bash\necho 1000\n' > "$W/bin/id"
+chmod +x "$W/bin"/*
+notify_says() {
+    env -i PATH="$W/bin:/usr/bin:/bin" W="$W" WATCH="$WATCH" "$BASH" -c '
+        set -euo pipefail
+        # shellcheck disable=SC1090
+        source "$WATCH"
+        REAL_USER=tester
+        USER_RUNTIME_BASE=$W/runuser
+        as_user() { "$@"; }
+        tw_notify_user "traffic is NOT protected"
+        echo done
+    ' 2>&1
+}
+out=$(notify_says)
+check "no session bus for the user: no notification, no error" "$out" bash -c '[[ $0 == done && ! -e $1 ]]' "$out" "$W/calls"
+python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])' "$W/runuser/1000/bus"
+out=$(notify_says)
+check "a session bus: notify-send on it, as the user" "$(cat "$W/calls" 2> /dev/null)" \
+    grep -q "^notify-send DBUS=unix:path=$W/runuser/1000/bus .*traffic is NOT protected" "$W/calls"
+
+# run: stopped on exit, off with the setting off
+W=$(new_run_world)
+run_bg "$W"
+first=$!
+wait_for 5 test -s "$W/watch/state"
+check "run writes the state file, readable by the user (644)" "$(cat "$W/watch/state" 2> /dev/null)" \
+    bash -c 'grep -qx "state=connected" "$0" && [[ $(stat -c %a "$0") == 644 ]]' "$W/watch/state"
+kill -TERM "$first"
+wait_for 5 gone "$first"
+check "on exit the state says stopped" "$(cat "$W/watch/state" 2> /dev/null)" grep -qx "state=stopped" "$W/watch/state"
+W=$(new_run_world)
+echo DEAD_PEER_RECOVERY=false > "$W/config"
+run_bg "$W"
+first=$!
+wait_for 5 gone "$first"
+check "DEAD_PEER_RECOVERY=false: the state says off" "$(cat "$W/watch/state" 2> /dev/null)" grep -qx "state=off" "$W/watch/state"
+
+echo -e "${T_BLUE}State file: the reader in vpn-utils (#381, PDR D6)${T_NC}"
+W=$(new_world)
+mkdir -p "$W/bin"
+ln -s "$PROJECT_ROOT/tests/fakes/fake-stat-root" "$W/bin/stat"
+echo "1000.00 0.00" > "$W/uptime"
+# reader_says <started> : load and judge $W/state
+reader_says() {
+    env -i PATH="$W/bin:/usr/bin:/bin" STATE="$W" W="$W" UTILS="$UTILS" STARTED="${1:-}" "$BASH" -c '
+        # shellcheck disable=SC1090
+        source "$UTILS"
+        WATCH_STATE_FILE=$W/state
+        WATCH_UPTIME_FILE=$W/uptime
+        if watch_state_current "$STARTED"; then echo "current ${WATCH_STATE[state]}"; else echo stale; fi
+    ' 2>&1
+}
+good='version=1\nstate=fallback\nsince=1797400000\nattempt=2\nnext=1797400300\nsession=1797300000\nupdated=990\n'
+printf '%b' "$good" > "$W/state"
+check "a valid, fresh state is read" "$(reader_says)" test "$(reader_says)" = "current fallback"
+check "a matching session: current" "$(reader_says 1797300000)" test "$(reader_says 1797300000)" = "current fallback"
+check "another session: stale" "$(reader_says 1797999999)" test "$(reader_says 1797999999)" = stale
+printf '%b' "${good/updated=990/updated=954}" > "$W/state"
+check "updated 46 s ago: stale (the watcher is not running)" "$(reader_says)" test "$(reader_says)" = stale
+printf '%b' "${good/updated=990/updated=955}" > "$W/state"
+check "updated 45 s ago: still current" "$(reader_says)" test "$(reader_says)" = "current fallback"
+printf '%b' "${good/state=fallback/state=stopped}" > "$W/state"
+check "state=stopped: stale" "$(reader_says)" test "$(reader_says)" = stale
+printf '%b' "${good}evil=1\n" > "$W/state"
+check "an unknown key: rejected" "$(reader_says)" test "$(reader_says)" = stale
+printf '%b' "${good}state=connected\n" > "$W/state"
+check "a key twice: rejected" "$(reader_says)" test "$(reader_says)" = stale
+printf '%b' "${good/state=fallback/state=\$(id)}" > "$W/state"
+check "a bad value: rejected" "$(reader_says)" test "$(reader_says)" = stale
+printf '%b' "$good" > "$W/state"
+head -c 1100 /dev/zero | tr '\0' '#' >> "$W/state"
+check "over 1 KiB: rejected" "$(reader_says)" test "$(reader_says)" = stale
+printf '%b' "$good" > "$W/real"
+rm -f "$W/state"
+ln -s "$W/real" "$W/state"
+check "a symlink: rejected" "$(reader_says)" test "$(reader_says)" = stale
+rm -f "$W/state"
+printf '%b' "$good" > "$W/state"
+echo "$W/state" > "$W/not_root"
+check "not owned by root: rejected" "$(reader_says)" test "$(reader_says)" = stale
+rm -f "$W/not_root" "$W/state"
+check "no state file: stale" "$(reader_says)" test "$(reader_says)" = stale
+
+echo -e "${T_BLUE}vpn status lines (#381, PDR D6)${T_NC}"
+MANAGER="$PROJECT_ROOT/src/vpn-manager"
+# status_says <plain|accessible> <openvpn yes|no> <state|none|stale> [setting]
+status_says() {
+    env -i PATH=/usr/bin:/bin MANAGER="$MANAGER" UTILS="$UTILS" MODE="$1" OPENVPN="$2" ST="$3" \
+        SETTING="${4:-true}" "$BASH" -c '
+        # shellcheck disable=SC1090
+        source "$UTILS"
+        # shellcheck disable=SC1090
+        source <(sed -n "/^show_watch_state() {\$/,/^}\$/p" "$MANAGER")
+        RED="" GREEN="" YELLOW="" NC="" BOLD=""
+        get_config_value() { [[ $1 == DEAD_PEER_RECOVERY ]] && echo "$SETTING" || echo "$2"; }
+        openvpn_session_started() { echo 1797300000; }
+        uplink_device() { echo wlan0; }
+        watch_state_current() {
+            [[ $ST != none && $ST != stale ]] || return 1
+            declare -gA WATCH_STATE=([version]=1 [state]=$ST [since]=1797400000 [attempt]=2 [next]=1797400300 [session]=1797300000 [updated]=1)
+        }
+        TZ=UTC show_watch_state "$MODE" "$OPENVPN"
+    ' 2>&1
+}
+out=$(status_says plain yes not-passing)
+check "not-passing: CONNECTED, NOT PASSING TRAFFIC with the time" "$out" has "$out" "⚠ VPN Status: CONNECTED, NOT PASSING TRAFFIC (since"
+out=$(status_says plain yes reconnecting)
+check "reconnecting: the attempt, and traffic blocked" "$out" has "$out" "⚠ VPN Status: RECONNECTING (attempt 2, kill switch on, traffic blocked)"
+out=$(status_says plain no fallback)
+check "fallback (no OpenVPN running): NOT CONNECTED, traffic NOT protected, the uplink and the next try" "$out" \
+    has "$out" "✗ VPN Status: NOT CONNECTED, traffic NOT protected (using wlan0; reconnecting, attempt 2, next try"
+out=$(status_says plain yes connected)
+check "connected: recovery is watching" "$out" has "$out" "Dead-peer recovery: watching"
+out=$(status_says plain yes stale)
+check "an OpenVPN session with no current state: recovery is not running" "$out" has "$out" "Dead-peer recovery is not running"
+out=$(status_says plain no stale)
+check "no VPN and no current state: nothing about recovery" "$out" test -z "$out"
+out=$(status_says plain yes stale false)
+check "DEAD_PEER_RECOVERY=false: recovery is off" "$out" has "$out" "Dead-peer recovery: off"
+for st in not-passing reconnecting fallback stale; do
+    out=$(status_says accessible yes "$st")
+    check "accessible status, $st: words only, no symbols" "$out" bash -c '[[ -n $0 && $0 != *"⚠"* && $0 != *"✗"* ]]' "$out"
+done
+out=$(status_says accessible no fallback)
+check "accessible fallback says traffic is NOT protected and names the uplink" "$out" \
+    bash -c '[[ $0 == *"NOT protected"* && $0 == *wlan0* ]]' "$out"
+check "show_status and show_status_accessible show the watcher's state" "" \
+    bash -c '[[ $(sed -n "/^show_status() {\$/,/^}\$/p; /^show_status_accessible() {\$/,/^}\$/p" "$0" | grep -c "show_watch_state") -eq 4 ]]' "$MANAGER"
+
+echo -e "${T_BLUE}vpn doctor and vpn config (#381, PDR D6, D7)${T_NC}"
+DOCTOR="$PROJECT_ROOT/src/vpn-doctor"
+doctor_says() {
+    env -i PATH=/usr/bin:/bin DOCTOR="$DOCTOR" UTILS="$UTILS" ST="$1" SETTING="${2:-true}" "$BASH" -c '
+        # shellcheck disable=SC1090
+        source "$UTILS"
+        # shellcheck disable=SC1090
+        source <(sed -n "/^check_process_health() {\$/,/^}\$/p" "$DOCTOR")
+        pgrep() { echo 1; }
+        wireguard_session_up() { return 1; }
+        vpn_config_value() { [[ $1 == DEAD_PEER_RECOVERY ]] && echo "$SETTING" || echo "$2"; }
+        openvpn_session_started() { echo 1797300000; }
+        watch_state_current() { [[ $ST == running ]]; }
+        store_check_result() { echo "$2|$3"; }
+        check_process_health
+    ' 2>&1
+}
+out=$(doctor_says running)
+check "doctor: one OpenVPN and a running watcher: PASS" "$out" has "$out" "PASS|"
+out=$(doctor_says none)
+check "doctor: one OpenVPN, no watcher: WARN, recovery is not running" "$out" \
+    bash -c '[[ $0 == WARN\|* && $0 == *"Dead-peer recovery is not running"* ]]' "$out"
+out=$(doctor_says none false)
+check "doctor: no watcher but DEAD_PEER_RECOVERY=false: PASS" "$out" has "$out" "PASS|"
+
+C="$WORK/cfg"
+mkdir -p "$C"
+config_says() {
+    env -i PATH=/usr/bin:/bin MANAGER="$MANAGER" UTILS="$UTILS" CONFIG_FILE="$C/config" "$BASH" -c '
+        # shellcheck disable=SC1090
+        source "$UTILS"
+        # shellcheck disable=SC1090
+        source <(sed -n "/^get_config_value() {\$/,/^}\$/p; /^set_config_value() {\$/,/^}\$/p; /^handle_config_dead_peer_recovery() {\$/,/^}\$/p; /^handle_config() {\$/,/^}\$/p" "$MANAGER")
+        print_title() { echo "$*"; }
+        openvpn_session_started() { :; }
+        watch_state_current() { return 1; }
+        handle_config "$@"
+    ' _ "$@" 2>&1
+}
+out=$(config_says dead-peer-recovery off)
+check "vpn config dead-peer-recovery off: DEAD_PEER_RECOVERY=false" "$out" grep -qx "DEAD_PEER_RECOVERY=false" "$C/config"
+out=$(config_says dead-peer-recovery status)
+check "vpn config dead-peer-recovery status: off" "$out" bash -c 'plain=$(sed "s/\x1b\[[0-9;]*m//g" <<< "$0"); [[ ${plain,,} == *"dead-peer recovery: off"* ]]' "$out"
+out=$(config_says dead-peer-recovery on)
+check "vpn config dead-peer-recovery on: DEAD_PEER_RECOVERY=true" "$out" grep -qx "DEAD_PEER_RECOVERY=true" "$C/config"
+out=$(config_says dead-peer-recovery status)
+check "vpn config dead-peer-recovery status: on" "$out" bash -c 'plain=$(sed "s/\x1b\[[0-9;]*m//g" <<< "$0"); [[ ${plain,,} == *"dead-peer recovery: on"* ]]' "$out"
+out=$(config_says show)
+check "vpn config lists dead-peer-recovery" "$out" has "$out" "vpn config dead-peer-recovery"
 
 echo -e "${T_BLUE}Install${T_NC}"
 check "install.sh installs the watcher root-owned (755) into the helper directory" "" \

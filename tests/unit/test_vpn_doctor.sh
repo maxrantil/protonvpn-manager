@@ -47,6 +47,9 @@ setup_env() {
 	printf 'user\npass\n' > "$WORK/home/.config/vpn/vpn-credentials.txt"
 	chmod 600 "$WORK/home/.config/vpn/vpn-credentials.txt"
 	printf 'client\nremote 192.0.2.1 1194\n' > "$WORK/home/.config/vpn/locations/se-01.ovpn"
+	# Dead-peer recovery off: these cases are about the rest of the
+	# doctor; the watcher's own case sets it back (#381)
+	echo DEAD_PEER_RECOVERY=false > "$WORK/home/.config/vpn/config"
 	cat > "$WORK/bin/pgrep" << 'EOF'
 #!/bin/bash
 count=0
@@ -113,6 +116,7 @@ run_doctor() {
 		XDG_STATE_HOME="$WORK/home/.local/state" PATH="$WORK/bin:$PATH" \
 		FAKE_OPENVPN_PIDS="$pids" FAKE_PGREP_BROKEN="${FAKE_PGREP_BROKEN:-}" \
 		FAKE_DNS_GUARD="${FAKE_DNS_GUARD:-}" FAKE_TUN0="${FAKE_TUN0:-}" NO_COLOR=1 \
+		VPN_WATCH_STATE_FILE="$WORK/watch-state" \
 		bash "$DOCTOR" --no-network "$@" 2>&1 < /dev/null)
 	RC=$?
 }
@@ -257,6 +261,21 @@ fi
 run_doctor "4242" --fix
 expect_complete_run "insecure config dir, --fix"
 expect_rc "insecure config dir, --fix" 2
+
+echo ""
+echo -e "${T_BLUE}Dead-peer recovery not running (#381)${T_NC}"
+setup_env
+rm -f "$WORK/home/.config/vpn/config"
+run_doctor "4242" --verbose
+expect_complete_run "connected, no watcher"
+expect_rc "connected, no watcher" 2
+if [[ $OUT == *"Dead-peer recovery is not running"* ]]; then
+	test_pass "connected, no watcher: the warning says dead-peer recovery is not running"
+else
+	test_fail "connected, no watcher: the warning says dead-peer recovery is not running" "$(grep -A4 'Process Health' <<< "$OUT")"
+fi
+run_doctor "" --verbose
+expect_rc "disconnected, no watcher" 0
 
 echo ""
 echo -e "${T_BLUE}First counted result is a FAIL${T_NC}"
