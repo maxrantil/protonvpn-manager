@@ -153,6 +153,8 @@ in_env() {
         XDG_CONFIG_HOME="$WORK/home/.config" VPN_SESSION_DIR="$SESSION" LOCATIONS_DIR="$LOC" \
         VPN_DNS_HELPER="$WORK/dns-helper" VPN_LOG_DIR="$WORK/home/.local/state/vpn" \
         VPN_PID_FILE="$WORK/openvpn.pid" STATE="$STATE" LOG="$LOG" WG_HANDSHAKE_TIMEOUT=2 \
+        VPN_TUNNEL_WATCH="$WORK/no-tunnel-watch" VPN_TUNNEL_WATCH_PID="$WORK/no-watch.pid" \
+        VPN_WATCH_STATE_FILE="$WORK/no-watch-state" \
         "$BASH" -c "$1" 2>&1
 }
 

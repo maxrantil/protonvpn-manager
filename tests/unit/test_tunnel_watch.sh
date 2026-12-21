@@ -93,6 +93,7 @@ steps() {
         SYS_NET=$W/sys
         UPTIME_FILE=$W/uptime
         RECONNECT_LOCK=$W/run/reconnect.lock
+        STATE_FILE=$W/watch/state
         trace() { echo "$*" >> "$W/trace"; }
         tw_gateway() { [[ ! -e $W/gw ]] || { read -r gw < "$W/gw" && echo "$gw"; }; }
         tw_log() { trace "log $1 $2"; }
@@ -815,6 +816,21 @@ echo "$W/state" > "$W/not_root"
 check "not owned by root: rejected" "$(reader_says)" test "$(reader_says)" = stale
 rm -f "$W/not_root" "$W/state"
 check "no state file: stale" "$(reader_says)" test "$(reader_says)" = stale
+printf '%b' "${good/attempt=2\\n/}" > "$W/state"
+check "a key missing: rejected" "$(reader_says)" test "$(reader_says)" = stale
+printf '%b' "${good/updated=990/updated=0990}" > "$W/state"
+check "a number with a leading zero: rejected" "$(reader_says)" test "$(reader_says)" = stale
+printf '%b' "${good/updated=990/updated=1006}" > "$W/state"
+check "updated more than 5 s ahead of the clock: stale" "$(reader_says)" test "$(reader_says)" = stale
+printf '%b' "${good/next=1797400300/next=}" > "$W/state"
+check "an empty next (no retry scheduled): still valid" "$(reader_says)" test "$(reader_says)" = "current fallback"
+printf '%b' "${good/state=fallback/state=off}" > "$W/state"
+check "state=off (a watcher that ended): not current" "$(reader_says)" test "$(reader_says)" = stale
+echo garbage > "$W/state"
+(sleep 0.05 && printf '%b' "$good" > "$W/state.new" && mv -f "$W/state.new" "$W/state") &
+out=$(reader_says)
+wait
+check "a file caught mid-write is read again: current" "$out" test "$out" = "current fallback"
 
 echo -e "${T_BLUE}vpn status lines (#381, PDR D6)${T_NC}"
 MANAGER="$PROJECT_ROOT/src/vpn-manager"
@@ -838,12 +854,14 @@ status_says() {
     ' 2>&1
 }
 out=$(status_says plain yes not-passing)
-check "not-passing: CONNECTED, NOT PASSING TRAFFIC with the time" "$out" has "$out" "⚠ VPN Status: CONNECTED, NOT PASSING TRAFFIC (since"
+check "not-passing: CONNECTED, NOT PASSING TRAFFIC since the local time it started" "$out" \
+    has "$out" "⚠ VPN Status: CONNECTED, NOT PASSING TRAFFIC (since $(TZ=UTC date -d @1797400000 +%H:%M))"
 out=$(status_says plain yes reconnecting)
-check "reconnecting: the attempt, and traffic blocked" "$out" has "$out" "⚠ VPN Status: RECONNECTING (attempt 2, kill switch on, traffic blocked)"
+check "reconnecting: the attempt, and traffic blocked by the kill switch" "$out" \
+    has "$out" "⚠ VPN Status: RECONNECTING (attempt 2; the kill switch blocks traffic until the VPN is back)"
 out=$(status_says plain no fallback)
 check "fallback (no OpenVPN running): NOT CONNECTED, traffic NOT protected, the uplink and the next try" "$out" \
-    has "$out" "✗ VPN Status: NOT CONNECTED, traffic NOT protected (using wlan0; reconnecting, attempt 2, next try"
+    has "$out" "✗ VPN Status: NOT CONNECTED, traffic NOT protected: it bypasses the VPN through wlan0 (reconnecting, attempt 2, next try at $(TZ=UTC date -d @1797400300 +%H:%M))"
 out=$(status_says plain yes connected)
 check "connected: recovery is watching" "$out" has "$out" "Dead-peer recovery: watching"
 out=$(status_says plain yes stale)
@@ -859,6 +877,69 @@ done
 out=$(status_says accessible no fallback)
 check "accessible fallback says traffic is NOT protected and names the uplink" "$out" \
     bash -c '[[ $0 == *"NOT protected"* && $0 == *wlan0* ]]' "$out"
+for st in not-passing reconnecting fallback; do
+    out=$(status_says accessible yes "$st")
+    case $st in
+        not-passing) want="Warning: connected, but the tunnel has passed no traffic since" ;;
+        reconnecting) want="Status: reconnecting, attempt 2. The kill switch blocks all traffic until the VPN is back." ;;
+        fallback) want="Warning: the VPN is not connected and your traffic is NOT protected. It bypasses the VPN through wlan0. Reconnecting, attempt 2; next try at" ;;
+    esac
+    check "accessible status, $st: the sentence says what it means" "$out" has "$out" "$want"
+done
+out=$(status_says plain yes stale false)
+check "recovery off: the line says what that means" "$out" has "$out" "if the VPN server stops answering, the VPN is not reconnected"
+
+# The real show_status and show_status_accessible, with the real reader
+# and vpn-colors under NO_COLOR, on a state file in a sandbox
+E2E="$WORK/e2e"
+mkdir -p "$E2E/bin" "$E2E/session"
+ln -s "$PROJECT_ROOT/tests/fakes/fake-stat-root" "$E2E/bin/stat"
+real_status() {
+    env -i PATH="$E2E/bin:/usr/bin:/bin" STATE="$E2E" E2E="$E2E" MANAGER="$MANAGER" UTILS="$UTILS" \
+        COLORS="$PROJECT_ROOT/src/vpn-colors" RUNNING="$2" NO_COLOR=1 TZ=UTC \
+        VPN_WATCH_STATE_FILE="$E2E/state" VPN_SESSION_DIR="$E2E/session" "$BASH" -c '
+        # shellcheck disable=SC1090
+        source "$COLORS"
+        # shellcheck disable=SC1090
+        source "$UTILS"
+        # shellcheck disable=SC1090
+        source <(sed -n "/^show_status() {\$/,/^}\$/p; /^show_status_accessible() {\$/,/^}\$/p; /^show_watch_state() {\$/,/^}\$/p; /^get_config_value() {\$/,/^}\$/p" "$MANAGER")
+        CONFIG_FILE=$E2E/config
+        VPN_PID_FILE=$E2E/none.pid
+        VPN_LOG_FILE=$E2E/none.log
+        check_process_health() { return 2; }
+        wireguard_session_up() { return 1; }
+        is_vpn_running() { [[ $RUNNING == yes ]]; }
+        get_vpn_pid() { echo 4242; }
+        get_vpn_interface() { echo tun0; }
+        get_interface_ip() { echo 10.96.0.26; }
+        get_vpn_gateway() { echo 10.96.0.1; }
+        get_cached_external_ip() { echo 203.0.113.7; }
+        show_dns_state() { :; }
+        count_tunnels() { echo 1; }
+        log_message() { :; }
+        notify_event() { :; }
+        uplink_device() { echo wlan0; }
+        session_record_load() { [[ -e $E2E/session/up ]] && declare -gA SESSION_RECORD=([protocol]=openvpn [started]=1797300000); }
+        ps() { echo " 01:02"; }
+        "$1"
+    ' _ "$1" 2>&1
+}
+up=$(cut -d. -f1 /proc/uptime)
+printf 'version=1\nstate=fallback\nsince=1797400000\nattempt=1\nnext=1797400300\nsession=1797300000\nupdated=%s\n' "$up" > "$E2E/state"
+out=$(real_status show_status no)
+check "vpn status, VPN down and the watcher in fallback: DISCONNECTED, then NOT protected" "$out" \
+    bash -c '[[ $0 == *"DISCONNECTED"*"NOT CONNECTED, traffic NOT protected: it bypasses the VPN through wlan0"* ]]' "$out"
+check "vpn status under NO_COLOR has no escape codes" "$(cat -v <<< "$out" | head -5)" bash -c '! grep -q $'"'"'\e'"'"' <<< "$0"' "$out"
+out=$(real_status show_status_accessible no)
+check "accessible vpn status, VPN down and in fallback: says traffic is NOT protected" "$out" has "$out" "your traffic is NOT protected"
+touch "$E2E/session/up"
+printf 'version=1\nstate=connected\nsince=1797400000\nattempt=0\nnext=\nsession=1797300000\nupdated=%s\n' "$up" > "$E2E/state"
+out=$(real_status show_status yes)
+check "vpn status, connected and watched: recovery is watching" "$out" has "$out" "Dead-peer recovery: watching"
+printf 'version=1\nstate=connected\nsince=1797400000\nattempt=0\nnext=\nsession=1797300000\nupdated=%s\n' "$((up - 60))" > "$E2E/state"
+out=$(real_status show_status yes)
+check "vpn status, connected but the state 60 s old: recovery is not running" "$out" has "$out" "Dead-peer recovery is not running"
 check "show_status and show_status_accessible show the watcher's state" "" \
     bash -c '[[ $(sed -n "/^show_status() {\$/,/^}\$/p; /^show_status_accessible() {\$/,/^}\$/p" "$0" | grep -c "show_watch_state") -eq 4 ]]' "$MANAGER"
 
@@ -911,6 +992,12 @@ out=$(config_says dead-peer-recovery status)
 check "vpn config dead-peer-recovery status: on" "$out" bash -c 'plain=$(sed "s/\x1b\[[0-9;]*m//g" <<< "$0"); [[ ${plain,,} == *"dead-peer recovery: on"* ]]' "$out"
 out=$(config_says show)
 check "vpn config lists dead-peer-recovery" "$out" has "$out" "vpn config dead-peer-recovery"
+out=$(config_says dpr status)
+check "vpn config dpr is short for dead-peer-recovery" "$out" bash -c 'plain=$(sed "s/\x1b\[[0-9;]*m//g" <<< "$0"); [[ ${plain,,} == *"dead-peer recovery: on"* ]]' "$out"
+rc=0
+out=$(config_says dead-peer-recovery maybe) || rc=$?
+check "vpn config dead-peer-recovery with a bad argument: usage, and a failure" "rc=$rc $out" \
+    bash -c '[[ $0 != 0 && $1 == *"Usage: vpn config dead-peer-recovery"* ]]' "$rc" "$out"
 
 echo -e "${T_BLUE}Install${T_NC}"
 check "install.sh installs the watcher root-owned (755) into the helper directory" "" \

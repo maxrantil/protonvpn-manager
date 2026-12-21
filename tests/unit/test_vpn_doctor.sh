@@ -116,7 +116,7 @@ run_doctor() {
 		XDG_STATE_HOME="$WORK/home/.local/state" PATH="$WORK/bin:$PATH" \
 		FAKE_OPENVPN_PIDS="$pids" FAKE_PGREP_BROKEN="${FAKE_PGREP_BROKEN:-}" \
 		FAKE_DNS_GUARD="${FAKE_DNS_GUARD:-}" FAKE_TUN0="${FAKE_TUN0:-}" NO_COLOR=1 \
-		VPN_WATCH_STATE_FILE="$WORK/watch-state" \
+		VPN_WATCH_STATE_FILE="$WORK/watch-state" VPN_SESSION_DIR="$WORK/session" STATE="$WORK" \
 		bash "$DOCTOR" --no-network "$@" 2>&1 < /dev/null)
 	RC=$?
 }
@@ -276,6 +276,18 @@ else
 fi
 run_doctor "" --verbose
 expect_rc "disconnected, no watcher" 0
+# A running watcher (a fresh state; fake stat: root-owned) keeps it quiet
+ln -sf "$PROJECT_ROOT/tests/fakes/fake-stat-root" "$WORK/bin/stat"
+printf 'version=1\nstate=connected\nsince=1797400000\nattempt=0\nnext=\nsession=\nupdated=%s\n' \
+	"$(cut -d. -f1 /proc/uptime)" > "$WORK/watch-state"
+run_doctor "4242" --verbose
+expect_rc "connected, watcher running" 0
+if [[ $OUT != *"Dead-peer recovery is not running"* ]]; then
+	test_pass "connected, watcher running: no dead-peer warning"
+else
+	test_fail "connected, watcher running: no dead-peer warning" "$(grep -A4 'Process Health' <<< "$OUT")"
+fi
+rm -f "$WORK/bin/stat" "$WORK/watch-state"
 
 echo ""
 echo -e "${T_BLUE}First counted result is a FAIL${T_NC}"
