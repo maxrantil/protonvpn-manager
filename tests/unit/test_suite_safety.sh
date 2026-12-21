@@ -435,6 +435,7 @@ test_no_test_script_is_run_by_nothing() {
     # up a real tunnel)
     local -a by_hand=(
         live/wireguard-gate.sh
+        live/dead-peer-gate.sh
         test_framework.sh
         benchmark_profile_cache.sh
         test_github_workflows.sh

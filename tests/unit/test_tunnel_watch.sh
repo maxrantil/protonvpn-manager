@@ -999,6 +999,30 @@ out=$(config_says dead-peer-recovery maybe) || rc=$?
 check "vpn config dead-peer-recovery with a bad argument: usage, and a failure" "rc=$rc $out" \
     bash -c '[[ $0 != 0 && $1 == *"Usage: vpn config dead-peer-recovery"* ]]' "$rc" "$out"
 
+echo -e "${T_BLUE}The live gate (#383): safe by construction${T_NC}"
+GATE="$PROJECT_ROOT/tests/live/dead-peer-gate.sh"
+check "the gate exists, is executable and has two ABOUTME lines" "" \
+    bash -c '[[ -x $0 && $(grep -c "^# ABOUTME:" "$0") -eq 2 ]]' "$GATE"
+check "the gate parses (bash -n)" "" bash -n "$GATE"
+watch_line=$(grep -n 'setsid' "$GATE" | head -1 | cut -d: -f1)
+trap_line=$(grep -n '^trap restore' "$GATE" | head -1 | cut -d: -f1)
+drop_line=$(grep -n 'iptables -I ' "$GATE" | head -1 | cut -d: -f1)
+check "the root watchdog is armed, and the restore trap set, before the first drop rule" \
+    "watchdog $watch_line, trap $trap_line, drop $drop_line" \
+    bash -c '[[ -n $0 && -n $1 && -n $2 ]] && (($0 < $2 && $1 < $2))' "$watch_line" "$trap_line" "$drop_line"
+check "every rule it adds drops only replies from one server address, tagged for this run" "" \
+    bash -c '! grep "iptables -I " "$0" | grep -vqE "iptables -I INPUT 1 -s \"\\\$ip\" -m comment --comment \"\\\$RUN_TAG\" -j DROP"' "$GATE"
+check "the run tag is per run (\$\$), so an older watchdog can't touch this run" "" \
+    grep -qE '^RUN_TAG="dead-peer-gate-\$\$"' "$GATE"
+check "it never changes a chain policy, OUTPUT or the nat table" "" \
+    bash -c '! grep -qE "iptables[^#]* (-P |-I OUTPUT|-A OUTPUT|-t nat)" "$0"' "$GATE"
+check "the watchdog removes this run's rules and restores the kill switch" "" \
+    bash -c 'sed -n "/setsid -f bash -c/,/dead-peer-gate \"\\\$WATCHDOG_SECONDS\"/p" "$0" | grep -q -- "-D" && sed -n "/setsid -f bash -c/,/dead-peer-gate \"\\\$WATCHDOG_SECONDS\"/p" "$0" | grep -q "disable"' "$GATE"
+check "it reads only the profile's remote lines, never prints the profile" "" \
+    bash -c '! grep -qE "cat [^|]*(profile|PROFILE)" "$0" && grep -qE "\^remote" "$0"' "$GATE"
+check "it is registered as by-hand only (never run by the suite)" "" \
+    grep -q "live/dead-peer-gate.sh" "$PROJECT_ROOT/tests/unit/test_suite_safety.sh"
+
 echo -e "${T_BLUE}Install${T_NC}"
 check "install.sh installs the watcher root-owned (755) into the helper directory" "" \
     bash -c 'grep -q "^TUNNEL_WATCH=\"vpn-tunnel-watch\"" "$0" && grep -q "sudo install -o root -g root -m 755 \"src/\$TUNNEL_WATCH\" \"\$HELPER_DIR/\$TUNNEL_WATCH\"" "$0"' "$PROJECT_ROOT/install.sh"
