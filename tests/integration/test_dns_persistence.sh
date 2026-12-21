@@ -268,6 +268,8 @@ run_src() {
         VPN_SESSION_DIR="$WORK_DIR/session" VPN_CONFIG_DIR="$WORK_DIR/home/.config/vpn" \
         VPN_RESOLV_CONF="$RESOLV" VPN_NM_RESOLV_CONF="$NM_RESOLV" VPN_PID_FILE="$PID_FILE" \
         VPN_DNS_HELPER="$WORK_DIR/no-dns-helper" VPN_TAILSCALE_TAKEOVER_WAIT=1 \
+        VPN_TUNNEL_WATCH="$WORK_DIR/no-tunnel-watch" VPN_TUNNEL_WATCH_PID="$WORK_DIR/no-tunnel-watch.pid" \
+        VPN_WATCH_STATE_FILE="$WORK_DIR/no-tunnel-watch.state" \
         "${RUN_ENV[@]}" "$BASH" "$script" "$@"
 }
 

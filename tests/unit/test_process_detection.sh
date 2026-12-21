@@ -319,6 +319,7 @@ run_status() { # extra env assignments as arguments
 	STATUS_RC=0
 	STATUS_OUT=$(env -u XDG_CONFIG_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME "$@" \
 		HOME="$STATUS_WORK/home" XDG_RUNTIME_DIR="$STATUS_WORK/run" NO_COLOR=1 \
+		VPN_WATCH_STATE_FILE="$STATUS_WORK/no-watch-state" VPN_TUNNEL_WATCH_PID="$STATUS_WORK/no-watch.pid" \
 		PATH="$STATUS_WORK/stubs:$PATH" timeout 20 bash "$VPN_DIR/vpn-manager" status 2>&1 < /dev/null) || STATUS_RC=$?
 }
 

@@ -101,6 +101,7 @@ show_help() {
     echo ""
     echo -e "${GREEN}${BOLD}Configuration:${NC}"
     echo "  setup               - Initial VPN setup and configuration"
+    echo "  config [setting]    - Settings: auto-reconnect, dead-peer-recovery (on/off/status)"
     echo "  update              - Update VPN profiles"
     echo "  help                - Show this help message"
     echo
@@ -268,6 +269,14 @@ case "${1:-}" in
     "health")
         if [[ -x "$VPN_MANAGER" ]]; then
             "$VPN_MANAGER" health
+        else
+            file_not_found_error "$COMP_VPN_MAIN" "$VPN_MANAGER" "Check installation and file permissions"
+            exit 1
+        fi
+        ;;
+    "config" | "cfg")
+        if [[ -x "$VPN_MANAGER" ]]; then
+            "$VPN_MANAGER" config "${@:2}"
         else
             file_not_found_error "$COMP_VPN_MAIN" "$VPN_MANAGER" "Check installation and file permissions"
             exit 1

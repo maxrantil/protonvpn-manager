@@ -41,7 +41,7 @@ vpn status
 ### Step 3: Check Auto-Reconnect Status
 
 ```bash
-vpn-manager config auto-reconnect status
+vpn config auto-reconnect status
 ```
 
 ### Step 4: View Auto-Reconnect Logs
@@ -110,7 +110,7 @@ vpn kill-switch enable --force        # block everything anyway (no reconnect)
 Check requirements:
 
 1. Kill switch must be enabled: `vpn-kill-switch status`
-2. Auto-reconnect must be on: `vpn-manager config auto-reconnect status`
+2. Auto-reconnect must be on: `vpn config auto-reconnect status`
 3. Must have connected at least once (to save profile state)
 
 Check logs:
@@ -265,7 +265,7 @@ vpn-kill-switch status
 vpn status
 
 # Auto-reconnect config
-vpn-manager config auto-reconnect status
+vpn config auto-reconnect status
 
 # View iptables rules directly
 sudo iptables -L VPN_KILL_SWITCH -n 2>/dev/null || echo "No kill switch rules"

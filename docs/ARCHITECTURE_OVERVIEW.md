@@ -187,7 +187,8 @@ vpn list                # List available servers
 |---|---|
 | `vpn-kill-switch` | iptables kill switch, DNS guard and IPv6 guard; allows only the profile's servers |
 | `vpn-utils` | Shared helpers for the CLI, the kill switch and the root hooks (validation, routes, config reader) |
-| `vpn-recovery` | Root-only recovery code: the profile checks and the reconnect that `50-vpn-reconnect` runs, sourced after a root-ownership check (#376) |
+| `vpn-recovery` | Root-only recovery code: the profile checks and the reconnect that `50-vpn-reconnect` and `vpn-tunnel-watch` run, sourced after a root-ownership check (#376) |
+| `vpn-tunnel-watch` | Dead-peer recovery (root, in `/usr/local/lib/protonvpn-manager/`): follows each OpenVPN session and reconnects one that stops passing traffic (#379, #381) |
 | `vpn-validators` | Input validation before anything runs with privileges |
 | `vpn-dns-update` | OpenVPN up/down helper: the VPN's DNS through resolvconf (root-owned) |
 | `vpn-doctor` | `vpn doctor`: health checks |
@@ -228,6 +229,16 @@ command                              ↓                      ↓
 Result ← vpn-connector ← Optimal server selection ← scoring + cache
 ```
 
+### Dead-Peer Recovery Flow
+
+```text
+vpn-connector (OpenVPN up) → sudo -n vpn-tunnel-watch start → one watcher per machine
+     every 15 s: tun0 counters → probe through the tunnel when nothing comes back
+     90 s dead → vpn-recovery: cleanup + reconnect (kill switch kept if on)
+     state → /run/protonvpn-manager-watch/state → vpn status, vpn doctor
+vpn connect/disconnect/cleanup/... → vpn-tunnel-watch stop (before anything else)
+```
+
 ### Error Recovery Flow
 
 ```text
@@ -249,6 +260,7 @@ src/
 ├── vpn-kill-switch      # Kill switch, DNS and IPv6 guards
 ├── vpn-utils            # Shared helpers (also used by the root hooks)
 ├── vpn-recovery         # Recovery code for the root hooks (reconnect)
+├── vpn-tunnel-watch     # Dead-peer watcher (root)
 ├── vpn-validators       # Input validation
 ├── vpn-error-handler    # Error reporting and the error log
 ├── vpn-dns-update       # OpenVPN DNS helper (root)
@@ -287,6 +299,10 @@ $XDG_RUNTIME_DIR/vpn/             # default /run/user/$UID/vpn/
 └── openvpn.log.1                 # The previous session's log (last 1 MB)
 
 /var/run/openvpn.pid              # OpenVPN process ID; VPN_PID_FILE overrides
+
+/run/protonvpn-manager-watch/     # root-owned, readable: the dead-peer watcher
+├── pid                           # its process ID (vpn's commands stop it)
+└── state                         # its state, for vpn status and vpn doctor
 ```
 
 No runtime file lives at a fixed name in `/tmp` (shared, so a symlink target).

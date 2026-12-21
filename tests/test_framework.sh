@@ -309,9 +309,14 @@ setup_test_env() {
         ORIGINAL_VPN_PATHS_SAVED=1
         ORIGINAL_VPN_PID_FILE=${VPN_PID_FILE-}
         ORIGINAL_VPN_SESSION_DIR=${VPN_SESSION_DIR-}
+        ORIGINAL_VPN_WATCH="${VPN_TUNNEL_WATCH-}|${VPN_TUNNEL_WATCH_PID-}|${VPN_WATCH_STATE_FILE-}"
     fi
     export VPN_PID_FILE="$TEST_TEMP_DIR/openvpn.pid"
     export VPN_SESSION_DIR="$TEST_TEMP_DIR/session"
+    # Never the installed dead-peer watcher (#379): none in the sandbox
+    export VPN_TUNNEL_WATCH="$TEST_TEMP_DIR/no-tunnel-watch"
+    export VPN_TUNNEL_WATCH_PID="$TEST_TEMP_DIR/no-tunnel-watch.pid"
+    export VPN_WATCH_STATE_FILE="$TEST_TEMP_DIR/no-tunnel-watch.state"
 
     # Never real privileged commands: sudo refuses (and logs the attempt in
     # $MOCK_DIR/blocked.log) unless a test mocks it with mock_command
@@ -401,9 +406,14 @@ cleanup_test_env() {
         ORIGINAL_HOME=""
     fi
     if [[ -n ${ORIGINAL_VPN_PATHS_SAVED:-} ]]; then
-        unset VPN_PID_FILE VPN_SESSION_DIR
+        unset VPN_PID_FILE VPN_SESSION_DIR VPN_TUNNEL_WATCH VPN_TUNNEL_WATCH_PID VPN_WATCH_STATE_FILE
         [[ -z $ORIGINAL_VPN_PID_FILE ]] || export VPN_PID_FILE=$ORIGINAL_VPN_PID_FILE
         [[ -z $ORIGINAL_VPN_SESSION_DIR ]] || export VPN_SESSION_DIR=$ORIGINAL_VPN_SESSION_DIR
+        local w_bin w_pid w_state
+        IFS='|' read -r w_bin w_pid w_state <<< "${ORIGINAL_VPN_WATCH:-||}"
+        [[ -z $w_bin ]] || export VPN_TUNNEL_WATCH=$w_bin
+        [[ -z $w_pid ]] || export VPN_TUNNEL_WATCH_PID=$w_pid
+        [[ -z $w_state ]] || export VPN_WATCH_STATE_FILE=$w_state
         ORIGINAL_VPN_PATHS_SAVED=""
     fi
     if [[ -n "${LATENCY_FIXTURE_HOME:-}" ]] && [[ -d "$LATENCY_FIXTURE_HOME" ]]; then

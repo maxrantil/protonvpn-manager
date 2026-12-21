@@ -29,9 +29,10 @@ TW_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN_DIR=/run/protonvpn-manager
 LOCK_FILE=$RUN_DIR/tunnel-watch.lock
 RECONNECT_LOCK=$RUN_DIR/reconnect.lock
-# Readable by the user: the PID file
+# Readable by the user: the PID file and the state vpn status shows
 WATCH_DIR=/run/protonvpn-manager-watch
 PID_FILE=$WATCH_DIR/pid
+STATE_FILE=$WATCH_DIR/state
 SESSION_DIR=/run/protonvpn-manager-session
 VPN_PID_FILE=/var/run/openvpn.pid
 SYS_NET=/sys/class/net
@@ -67,6 +68,7 @@ W_FIRST_FAIL=""
 W_FAILS=0
 W_RX_AT_FAIL=""
 W_STATE=""
+W_SINCE=""
 W_RECOVERING=0
 W_ATTEMPT=0
 W_NEXT_TRY=0
@@ -151,12 +153,49 @@ tw_log() {
 tw_set_state() {
     [[ $1 != "$W_STATE" ]] || return 0
     W_STATE=$1
+    printf -v W_SINCE '%(%s)T' -1
     case $1 in
         connected) tw_log INFO "$W_IF is passing traffic" ;;
         not-passing) tw_log INFO "$W_IF is not passing traffic (probe failed)" ;;
         reconnecting) tw_log INFO "reconnecting; the kill switch is on, traffic stays blocked" ;;
-        fallback) tw_log WARN "reconnecting with the kill switch off: the tunnel routes go down, traffic is NOT protected until a reconnect succeeds" ;;
+        fallback) tw_log WARN "reconnecting with the kill switch off: the tunnel routes go down, traffic bypasses the VPN, NOT protected, until a reconnect succeeds" ;;
     esac
+    # The file first: the bar redraws from it
+    tw_write_state
+    tw_bar_refresh
+    if [[ $1 == fallback ]]; then
+        tw_notify_user "The VPN server stopped answering. Your traffic is NOT protected: it bypasses the VPN until a reconnect succeeds. Reconnecting now."
+    fi
+}
+
+# The state vpn status reads (PDR D6), written with builtins only (a pass
+# that changes nothing starts no process). A short file in a root-only
+# directory: the reader takes it whole or reads it again.
+tw_write_state() {
+    [[ -n $W_STATE ]] || return 0
+    local now next=""
+    printf -v now '%(%s)T' -1
+    ((W_NEXT_TRY > W_NOW)) && next=$((now + W_NEXT_TRY - W_NOW))
+    printf 'version=1\nstate=%s\nsince=%s\nattempt=%s\nnext=%s\nsession=%s\nupdated=%s\n' \
+        "$W_STATE" "${W_SINCE:-$now}" "$W_ATTEMPT" "$next" "$W_STARTED" "$W_NOW" > "$STATE_FILE" 2> /dev/null || true
+}
+
+# Ask the user's status bar to redraw (dwmblocks, as vpn-connector does)
+tw_bar_refresh() {
+    [[ -n ${REAL_USER:-} ]] || return 0
+    pkill -RTMIN+4 -u "$REAL_USER" -x dwmblocks 2> /dev/null 9>&- 200>&- || true
+}
+
+# A desktop notification, as the user, on their session bus; with no bus
+# (no desktop session), nothing
+tw_notify_user() {
+    local uid bus
+    [[ -n ${REAL_USER:-} ]] || return 0
+    uid=$(id -u "$REAL_USER" 2> /dev/null) || return 0
+    bus="$USER_RUNTIME_BASE/$uid/bus"
+    [[ -S $bus ]] && command -v notify-send > /dev/null 2>&1 || return 0
+    as_user env -i PATH="$PATH" HOME="${REAL_HOME:-/}" DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" timeout 5 \
+        notify-send -u critical -a vpn "VPN not connected" "$1" > /dev/null 2>&1 9>&- 200>&- || true
 }
 
 tw_clear_failures() {
@@ -372,6 +411,7 @@ recover_attempt() {
     ((W_NOW >= W_NEXT_TRY)) || return 0
     if ! tw_setting_enabled; then
         tw_log INFO "off (DEAD_PEER_RECOVERY=false); stopping"
+        W_STATE=off
         W_ACTION="exit"
         return 0
     fi
@@ -432,6 +472,7 @@ tw_loop() {
             recover_attempt || true
         fi
         [[ $W_ACTION != exit ]] || return 0
+        tw_write_state
         tw_now
         delay=$((t0 + TW_INTERVAL - W_NOW))
         ((delay > 0)) || delay=1
@@ -585,12 +626,18 @@ tw_private_dir() {
 tw_on_exit() {
     local pid=""
     read -r pid < "$PID_FILE" 2> /dev/null || true
-    [[ $pid != "$$" ]] || rm -f "$PID_FILE"
+    if [[ $pid == "$$" ]]; then
+        rm -f "$PID_FILE"
+        [[ $W_STATE == off ]] || W_STATE=stopped
+        tw_write_state
+    fi
     [[ -z ${TW_SLEEP_FIFO:-} ]] || rm -f "$TW_SLEEP_FIFO"
 }
 
 tw_run() {
     tw_require_root
+    # The PID and state files are for the user to read (644)
+    umask 022
     tw_close_fds
     tw_load_libs || exit 0
     tw_setup || exit 0
@@ -630,6 +677,7 @@ tw_run() {
 
     if ! tw_setting_enabled; then
         tw_log INFO "off (DEAD_PEER_RECOVERY=false); not started"
+        W_STATE=off
         return 0
     fi
     tw_log INFO "started (pid $$)"
@@ -638,9 +686,9 @@ tw_run() {
 }
 
 tw_main() {
-    local cmd=${1:-}
-    (($# == 1)) || cmd=""
-    case $cmd in
+    local subcommand=${1:-}
+    (($# == 1)) || subcommand=""
+    case $subcommand in
         start) tw_start ;;
         run) tw_run ;;
         stop)
