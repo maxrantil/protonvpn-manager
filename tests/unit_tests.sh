@@ -220,6 +220,7 @@ run_unit_tests() {
         unit/test_latency_selection.sh
         # Focused suites that used to exist without being run by anything
         unit/test_auto_reconnect.sh
+        unit/test_tunnel_watch.sh
         unit/test_connection_feedback.sh
         unit/test_kill_switch.sh
         unit/test_kill_switch_cleanup.sh

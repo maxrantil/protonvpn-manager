@@ -85,7 +85,7 @@ repos:
       - id: shfmt
         name: shfmt (CI's format check)
         args: ['-d', '-i', '4', '-ci', '-sr']
-        files: '^(src/(vpn|vpn-manager|vpn-connector|vpn-utils|vpn-recovery|vpn-colors|vpn-error-handler)|tests/[^/]+\.sh)$'
+        files: '^(src/(vpn|vpn-manager|vpn-connector|vpn-utils|vpn-recovery|vpn-tunnel-watch|vpn-colors|vpn-error-handler)|tests/[^/]+\.sh)$'
 
   # =============================================================================
   # MARKDOWN LINTING (for documentation)

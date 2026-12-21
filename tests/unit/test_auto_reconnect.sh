@@ -1056,7 +1056,7 @@ test_connectivity_change_passes() {
 # 50 and the dead-peer watcher (#373) share it. Sourcing it only defines
 # functions; 50 trusts it as it trusts vpn-utils, and says so when it can't.
 RECOVERY_FUNCTIONS=(as_user user_cat log_event validate_profile speedtest_running
-    wait_for_server_route in_restore_grace attempt_reconnect)
+    wait_for_server_route in_restore_grace attempt_reconnect recovery_setting_enabled)
 
 # A sandbox for 50's load_recovery: VPN_DIR is $W/lib, stat reports
 # $W/owner_mode, runuser and setpriv record their calls in $W/calls, and

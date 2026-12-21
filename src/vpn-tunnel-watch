@@ -1,0 +1,565 @@
+#!/bin/bash
+# ABOUTME: Root watcher for this tool's OpenVPN session: detects a dead tunnel and recovers it (#373, #379)
+# ABOUTME: vpn-connector starts it after a connect (start); the user's vpn commands stop it (stop)
+
+# Design: docs/implementation/PDR-DEAD-PEER-RECOVERY-2026-12-20.md (D1-D5).
+# One watcher runs per machine. Every TW_INTERVAL seconds it looks at the
+# session's tunnel: packets received mean healthy; nothing received while
+# something is sent (or once a minute when idle) means a probe through the
+# tunnel. After DEAD_AFTER seconds of failed probes (MIN_FAILS at least)
+# with nothing received, the tunnel is dead and it reconnects, with the
+# kill switch on or off. With it off, the reconnect's cleanup takes the
+# tunnel routes down, so traffic uses the uplink while it retries (X1).
+
+set -euo pipefail
+
+# === CONSTANTS (fixed: the watcher runs as root and trusts no env) ===
+WATCH_BIN=/usr/local/lib/protonvpn-manager/vpn-tunnel-watch
+VPN_DIR=/usr/local/bin
+TW_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# Root-only: the locks (shared with 50-vpn-reconnect)
+RUN_DIR=/run/protonvpn-manager
+LOCK_FILE=$RUN_DIR/tunnel-watch.lock
+RECONNECT_LOCK=$RUN_DIR/reconnect.lock
+# Readable by the user: the PID file (and, from PR 3, the state)
+WATCH_DIR=/run/protonvpn-manager-watch
+PID_FILE=$WATCH_DIR/pid
+SESSION_DIR=/run/protonvpn-manager-session
+VPN_PID_FILE=/var/run/openvpn.pid
+SYS_NET=/sys/class/net
+UPTIME_FILE=/proc/uptime
+VPN_PROC_DIR=/proc
+
+# Timing, in seconds of /proc/uptime (which counts time suspended)
+TW_INTERVAL=15
+DEAD_AFTER=90
+MIN_FAILS=3
+IDLE_PROBE_EVERY=60
+SUSPEND_GAP=45
+STABLE_RESET=600
+BACKOFF=(60 120 300)
+TW_STOP_WAIT=10
+
+# === STATE ===
+W_SESSION="" # the adopted session: "<started>:<pid>"
+W_PID=""
+W_STARTED=""
+W_IF=""
+W_GW=""
+W_RX=0
+W_TX=0
+W_IFINDEX=""
+W_NOW=0
+W_LAST_PASS=""
+W_LAST_PROBE=0
+W_FIRST_FAIL=""
+W_FAILS=0
+W_RX_AT_FAIL=""
+W_STATE=""
+W_RECOVERING=0
+W_ATTEMPT=0
+W_NEXT_TRY=0
+W_BACKOFF_IDX=0
+W_CONNECTED_SINCE=0
+W_ACTION=none
+TW_SID=""
+TW_IF=""
+TW_PID=""
+TW_STARTED=""
+TW_RX=0
+TW_TX=0
+TW_IFINDEX=""
+
+# === OBSERVATIONS (builtins only on the healthy path) ===
+
+# W_NOW: whole seconds of /proc/uptime
+tw_now() {
+    local up=""
+    read -r up _ < "$UPTIME_FILE" || up=0
+    W_NOW=${up%.*}
+}
+
+# TW_RX, TW_TX, TW_IFINDEX of W_IF. Returns 1 when they can't be read
+tw_counters() {
+    local base=$SYS_NET/$W_IF
+    [[ $W_IF =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ ]] || return 1
+    read -r TW_RX < "$base/statistics/rx_packets" 2> /dev/null || return 1
+    read -r TW_TX < "$base/statistics/tx_packets" 2> /dev/null || return 1
+    read -r TW_IFINDEX < "$base/ifindex" 2> /dev/null || return 1
+    [[ $TW_RX =~ ^[0-9]+$ && $TW_TX =~ ^[0-9]+$ ]]
+}
+
+# The record's started= value, read with builtins (no validation: a change
+# only sends tw_session to the full check)
+tw_record_started() {
+    local line
+    TW_STARTED=""
+    [[ -f $SESSION_DIR/vpn.state && ! -L $SESSION_DIR/vpn.state ]] || return 1
+    while IFS= read -r line; do
+        [[ $line == started=* ]] && TW_STARTED=${line#started=}
+    done < "$SESSION_DIR/vpn.state" 2> /dev/null
+    [[ -n $TW_STARTED ]]
+}
+
+# TW_SID: "<started>:<pid>" for this tool's OpenVPN session, "none" when
+# there is none, "other" for a WireGuard or a pending session. An unchanged
+# session is recognised with builtins; anything else gets the full checks
+# (session_record_load, openvpn_is_ours from vpn-utils)
+tw_session() {
+    local comm=""
+    if [[ -n $W_PID ]] && read -r comm < "$VPN_PROC_DIR/$W_PID/comm" 2> /dev/null &&
+        [[ $comm == openvpn ]] && tw_record_started && [[ $TW_STARTED == "$W_STARTED" ]]; then
+        TW_SID=$W_SESSION
+        TW_IF=$W_IF
+        return 0
+    fi
+    TW_SID=none
+    session_record_load "$SESSION_DIR" || return 0
+    if [[ ${SESSION_RECORD[protocol]:-} != openvpn || ${SESSION_RECORD[state]:-} != up ]]; then
+        TW_SID=other
+        return 0
+    fi
+    openvpn_is_ours || return 0
+    TW_PID=$(openvpn_pid_read "$VPN_PID_FILE")
+    TW_STARTED=${SESSION_RECORD[started]}
+    TW_IF=${SESSION_RECORD[interface]:-tun0}
+    TW_SID="$TW_STARTED:$TW_PID"
+}
+
+# === STATE CHANGES ===
+
+tw_log() {
+    log_event "$1" "Dead-peer watch: $2"
+}
+
+# Args: $1 = connected | not-passing | reconnecting | fallback
+tw_set_state() {
+    [[ $1 != "$W_STATE" ]] || return 0
+    W_STATE=$1
+    case $1 in
+        connected) tw_log INFO "$W_IF is passing traffic" ;;
+        not-passing) tw_log INFO "$W_IF is not passing traffic (probe failed)" ;;
+        reconnecting) tw_log INFO "reconnecting; the kill switch is on, traffic stays blocked" ;;
+        fallback) tw_log WARN "reconnecting with the kill switch off: the tunnel routes go down, traffic is NOT protected until a reconnect succeeds" ;;
+    esac
+}
+
+tw_clear_failures() {
+    W_FIRST_FAIL=""
+    W_FAILS=0
+    W_RX_AT_FAIL=""
+}
+
+# Take the counters as the new baseline (a new tunnel or a new session)
+tw_baseline() {
+    W_RX=$TW_RX
+    W_TX=$TW_TX
+    W_IFINDEX=$TW_IFINDEX
+    W_LAST_PROBE=$W_NOW
+    tw_clear_failures
+}
+
+tw_adopt() {
+    W_SESSION=$TW_SID
+    W_PID=${TW_SID#*:}
+    W_STARTED=${TW_SID%%:*}
+    W_IF=$TW_IF
+    if tw_counters; then
+        tw_baseline
+    else
+        TW_RX=0 TW_TX=0 TW_IFINDEX=""
+        tw_baseline
+    fi
+    W_GW=$(tw_gateway 2> /dev/null || true)
+    W_CONNECTED_SINCE=$W_NOW
+    if ((W_RECOVERING)); then
+        tw_log INFO "recovered: a new session on $W_IF after $W_ATTEMPT attempt(s)"
+        W_RECOVERING=0
+        W_ATTEMPT=0
+        W_NEXT_TRY=0
+    else
+        tw_log INFO "watching $W_IF"
+    fi
+    W_STATE=""
+    tw_set_state connected
+}
+
+# The VPN gateway of W_IF (the "via" of its 0.0.0.0/1 route), for the DNS
+# check after a fallback
+tw_gateway() {
+    local -a tok=()
+    local i
+    read -ra tok < <(ip -4 -o route show 0.0.0.0/1 dev "$W_IF" 2> /dev/null 9>&- 200>&-)
+    for ((i = 0; i < ${#tok[@]} - 1; i++)); do
+        [[ ${tok[i]} == via ]] && printf '%s\n' "${tok[i + 1]}" && return 0
+    done
+    return 1
+}
+
+# === ONE PASS (PDR D2, D3) ===
+# Sets W_ACTION: none | recover | exit
+watch_step() {
+    W_ACTION=none
+    tw_now
+    if [[ -n $W_LAST_PASS ]] && ((W_NOW - W_LAST_PASS > SUSPEND_GAP)); then
+        tw_log INFO "resumed after $((W_NOW - W_LAST_PASS)) s (suspend): detection and the backoff start over"
+        tw_clear_failures
+        W_LAST_PROBE=$W_NOW
+        W_BACKOFF_IDX=0
+        W_NEXT_TRY=0
+    fi
+    W_LAST_PASS=$W_NOW
+
+    tw_session
+    case $TW_SID in
+        other) return 0 ;;
+        none)
+            if ((W_RECOVERING)); then
+                W_ACTION=recover
+            else
+                W_ACTION="exit"
+            fi
+            return 0
+            ;;
+    esac
+    if [[ $TW_SID != "$W_SESSION" ]]; then
+        tw_adopt
+        return 0
+    fi
+
+    tw_counters || return 0
+    if [[ $TW_IFINDEX != "$W_IFINDEX" ]] || ((TW_RX < W_RX)); then
+        tw_baseline
+        return 0
+    fi
+    if ((TW_RX > W_RX)); then
+        tw_baseline
+        if ((W_RECOVERING)); then
+            tw_log INFO "$W_IF is passing traffic again; no reconnect needed"
+            W_RECOVERING=0
+            W_ATTEMPT=0
+            W_NEXT_TRY=0
+            W_CONNECTED_SINCE=$W_NOW
+        fi
+        tw_set_state connected
+        if ((W_BACKOFF_IDX > 0 && W_NOW - W_CONNECTED_SINCE >= STABLE_RESET)); then
+            W_BACKOFF_IDX=0
+        fi
+        return 0
+    fi
+    if ((W_RECOVERING)); then
+        W_ACTION=recover
+        return 0
+    fi
+
+    # Nothing received. Idle (nothing sent either, no failure pending):
+    # a probe at most every IDLE_PROBE_EVERY seconds
+    if [[ -z $W_FIRST_FAIL ]] && ((TW_TX == W_TX)) && ((W_NOW - W_LAST_PROBE < IDLE_PROBE_EVERY)); then
+        return 0
+    fi
+    W_TX=$TW_TX
+    W_LAST_PROBE=$W_NOW
+    local rc=0
+    tunnel_gateway_probe "$W_IF" || rc=$?
+    case $rc in
+        0)
+            tw_clear_failures
+            tw_set_state connected
+            ;;
+        1)
+            W_FAILS=$((W_FAILS + 1))
+            [[ -n $W_FIRST_FAIL ]] || W_FIRST_FAIL=$W_NOW
+            [[ -n $W_RX_AT_FAIL ]] || W_RX_AT_FAIL=$TW_RX
+            tw_set_state not-passing
+            ;;
+    esac
+    if [[ -n $W_FIRST_FAIL ]] && ((W_FAILS >= MIN_FAILS && W_NOW - W_FIRST_FAIL >= DEAD_AFTER && TW_RX == W_RX_AT_FAIL)); then
+        tw_log WARN "$W_IF has not been passing traffic for $((W_NOW - W_FIRST_FAIL)) s ($W_FAILS failed probes): the peer is dead"
+        W_RECOVERING=1
+        W_ACTION=recover
+    fi
+}
+
+# === RECOVERY (PDR D4) ===
+
+tw_setting_enabled() { recovery_setting_enabled; }
+
+tw_kill_switch_enabled() {
+    HOME="$REAL_HOME" "$KILL_SWITCH" is-enabled > /dev/null 2>&1 9>&- 200>&-
+}
+
+tw_kill_switch_refresh() {
+    HOME="$REAL_HOME" "$KILL_SWITCH" refresh > /dev/null 2>&1 9>&- 200>&-
+}
+
+# After the first attempt with the kill switch off: the VPN's DNS should
+# be gone from resolv.conf (OpenVPN's --down and the cleanup remove it)
+tw_dns_check() {
+    local line
+    [[ -n $W_GW ]] || return 0
+    while IFS= read -r line; do
+        if [[ $line =~ ^nameserver[[:space:]]+${W_GW//./\\.}([[:space:]]|$) ]]; then
+            tw_log WARN "resolv.conf still names the VPN's DNS server $W_GW after the fallback"
+            return 0
+        fi
+    done < /etc/resolv.conf
+}
+
+# The reconnect, under the lock 50-vpn-reconnect also takes. The
+# watcher's own lock (fd 9) is never passed on.
+# Returns: 0 reconnected, 75 the lock is busy, other: failed
+tw_reconnect() {
+    (
+        flock -n 200 || exit 75
+        local profile
+        profile=$(validate_profile 9>&-) || exit 1
+        attempt_reconnect "$profile" 9>&-
+    ) 200> "$RECONNECT_LOCK"
+}
+
+# One recovery attempt, when it is due and every gate allows it
+recover_attempt() {
+    ((W_NOW >= W_NEXT_TRY)) || return 0
+    if ! tw_setting_enabled; then
+        tw_log INFO "off (DEAD_PEER_RECOVERY=false); stopping"
+        W_ACTION="exit"
+        return 0
+    fi
+    if speedtest_running; then
+        tw_log INFO "paused (a speedtest is running)"
+        return 0
+    fi
+    if ! wait_for_server_route; then
+        tw_log INFO "the server route is being restored; not reconnecting now"
+        return 0
+    fi
+    if in_restore_grace; then
+        tw_log INFO "recovering after a server route restore; not reconnecting now"
+        return 0
+    fi
+    local ks=off rc=0
+    if tw_kill_switch_enabled; then
+        ks=on
+        tw_kill_switch_refresh || tw_log WARN "the kill switch refresh failed; reconnecting anyway"
+        tw_set_state reconnecting
+    else
+        tw_set_state fallback
+    fi
+    W_ATTEMPT=$((W_ATTEMPT + 1))
+    tw_reconnect || rc=$?
+    tw_now
+    case $rc in
+        0)
+            W_NEXT_TRY=0
+            ;;
+        75)
+            W_ATTEMPT=$((W_ATTEMPT - 1))
+            tw_log INFO "another reconnect is running; trying again at the next pass"
+            ;;
+        *)
+            local wait=${BACKOFF[W_BACKOFF_IDX]:-${BACKOFF[-1]}}
+            ((W_BACKOFF_IDX < ${#BACKOFF[@]} - 1)) && W_BACKOFF_IDX=$((W_BACKOFF_IDX + 1))
+            W_NEXT_TRY=$((W_NOW + wait))
+            tw_log INFO "attempt $W_ATTEMPT failed; next try in $wait s"
+            ;;
+    esac
+    if [[ $ks == off && $W_ATTEMPT -eq 1 && $rc -ne 75 ]]; then
+        tw_dns_check
+    fi
+    return 0
+}
+
+# === THE LOOP ===
+tw_loop() {
+    local t0 wait
+    while :; do
+        tw_now
+        t0=$W_NOW
+        watch_step || W_ACTION=none
+        if [[ $W_ACTION == recover ]]; then
+            recover_attempt || true
+        fi
+        [[ $W_ACTION != exit ]] || return 0
+        tw_now
+        wait=$((t0 + TW_INTERVAL - W_NOW))
+        ((wait > 0)) || wait=1
+        read -r -t "$wait" -u "$TW_SLEEP_FD" _ || true
+    done
+}
+
+# === START, RUN, STOP ===
+
+# Root may trust a path only when root owns it, it is not a symlink and
+# neither its group nor others can write it. Copied in each root caller
+# (40, 41, 50 and here) because it runs before vpn-utils is sourced.
+root_owned_safe() {
+    local owner_mode
+    [[ -e $1 && ! -L $1 ]] || return 1
+    owner_mode=$(stat -c '%u %a' -- "$1" 2> /dev/null) || return 1
+    [[ ${owner_mode%% *} == 0 ]] || return 1
+    (((8#${owner_mode#* } & 8#022) == 0))
+}
+
+# A program root may run: a regular, executable, root_owned_safe file
+trusted_exec() {
+    [[ -f $1 && -x $1 ]] && root_owned_safe "$1"
+}
+
+tw_require_root() {
+    ((EUID == 0)) || {
+        echo "vpn-tunnel-watch: must run as root" >&2
+        exit 1
+    }
+}
+
+# Is <pid> the watcher: a root process running WATCH_BIN with "run"?
+tw_is_watcher() {
+    local pid=$1 arg prev="" found="" owner_mode
+    [[ $pid =~ ^[1-9][0-9]{0,9}$ && -d $VPN_PROC_DIR/$pid ]] || return 1
+    owner_mode=$(stat -c '%u %a' -- "$VPN_PROC_DIR/$pid" 2> /dev/null) || return 1
+    [[ ${owner_mode%% *} == 0 ]] || return 1
+    while IFS= read -r -d '' arg; do
+        [[ $prev == "$WATCH_BIN" && $arg == run ]] && found=1
+        prev=$arg
+    done 2> /dev/null < "$VPN_PROC_DIR/$pid/cmdline"
+    [[ -n $found ]]
+}
+
+# Stop the running watcher and everything in its process group (a
+# reconnect in flight), waiting for them to exit
+tw_stop() {
+    local pid="" i
+    [[ -f $PID_FILE && ! -L $PID_FILE ]] || return 0
+    read -r pid < "$PID_FILE" 2> /dev/null || pid=""
+    if ! tw_is_watcher "$pid"; then
+        [[ -d $VPN_PROC_DIR/${pid:-x} ]] || rm -f "$PID_FILE"
+        return 0
+    fi
+    kill -TERM -- "-$pid" 2> /dev/null || kill -TERM "$pid" 2> /dev/null || true
+    for ((i = 0; i < TW_STOP_WAIT * 4; i++)); do
+        kill -0 -- "-$pid" 2> /dev/null || break
+        sleep 0.25
+    done
+    kill -KILL -- "-$pid" 2> /dev/null || true
+    rm -f "$PID_FILE"
+}
+
+tw_start() {
+    tw_require_root
+    trusted_exec "$WATCH_BIN" || {
+        echo "vpn-tunnel-watch: $WATCH_BIN is not root-owned; not started" >&2
+        exit 1
+    }
+    env -i PATH="$TW_PATH" SUDO_USER="${SUDO_USER:-}" setsid -f /bin/bash "$WATCH_BIN" run \
+        < /dev/null > /dev/null 2>&1
+}
+
+tw_on_exit() {
+    local pid=""
+    read -r pid < "$PID_FILE" 2> /dev/null || true
+    [[ $pid != "$$" ]] || rm -f "$PID_FILE"
+}
+
+tw_run() {
+    tw_require_root
+    local fd
+    # Nothing inherited beyond stdin, stdout and stderr
+    for fd in "/proc/$$/fd"/*; do
+        fd=${fd##*/}
+        if [[ $fd =~ ^[0-9]+$ ]] && ((fd > 2)); then
+            eval "exec $fd>&-" 2> /dev/null || true
+        fi
+    done
+    root_owned_safe "$VPN_DIR" && root_owned_safe "$VPN_DIR/vpn-utils" &&
+        [[ -f $VPN_DIR/vpn-recovery ]] && root_owned_safe "$VPN_DIR/vpn-recovery" || exit 0
+    # shellcheck source=src/vpn-utils
+    source "$VPN_DIR/vpn-utils"
+    # shellcheck source=src/vpn-recovery
+    source "$VPN_DIR/vpn-recovery"
+
+    # The user and their paths, fixed after sourcing (as in 50)
+    REAL_USER=$(detect_real_user) || exit 0
+    REAL_HOME=$(getent passwd "$REAL_USER" | cut -d: -f6)
+    [[ -n $REAL_HOME && -d $REAL_HOME ]] || exit 0
+    STATE_DIR="$REAL_HOME/.local/state/vpn"
+    CONFIG_DIR="$REAL_HOME/.config/vpn"
+    # shellcheck disable=SC2034  # read by vpn-recovery
+    CONFIG_FILE="$CONFIG_DIR/config"
+    # shellcheck disable=SC2034  # read by vpn-recovery (log_event)
+    LOG_FILE="$STATE_DIR/reconnect.log"
+    # shellcheck disable=SC2034  # read by vpn-recovery
+    LAST_PROFILE="$STATE_DIR/last_profile"
+    # shellcheck disable=SC2034  # read by vpn-recovery
+    LAST_PROFILE_HASH="$STATE_DIR/last_profile.sha256"
+    # shellcheck disable=SC2034  # read by vpn-recovery
+    ATTEMPTS_FILE="$RUN_DIR/reconnect.attempts"
+    # shellcheck disable=SC2034  # read by vpn-recovery
+    SERVER_ROUTE_LOCK="$RUN_DIR/server-route.lock"
+    # shellcheck disable=SC2034  # read by vpn-recovery
+    RESTORED_FILE="$RUN_DIR/server-route.restored"
+    # shellcheck disable=SC2034  # read by vpn-recovery
+    USER_RUNTIME_BASE="/run/user"
+    # shellcheck disable=SC2034  # read by vpn-recovery
+    GRACE=90
+    # shellcheck disable=SC2034  # read by openvpn_is_ours
+    VPN_SESSION_PROFILE="$SESSION_DIR/profile.ovpn"
+    # shellcheck disable=SC2034  # read by vpn_is_healthy
+    VPN_TUNNEL_INTERFACE="tun0"
+    KILL_SWITCH="$VPN_DIR/vpn-kill-switch"
+    # shellcheck disable=SC2034  # read by vpn-recovery
+    VPN_MANAGER="$VPN_DIR/vpn-manager"
+    # shellcheck disable=SC2034  # read by vpn-recovery
+    VPN_CONNECTOR="$VPN_DIR/vpn-connector"
+    trusted_exec "$KILL_SWITCH" || exit 0
+
+    # One watcher: the lock on fd 9, in the root-only RUN_DIR
+    (umask 077 && mkdir -p "$RUN_DIR") 2> /dev/null || exit 0
+    [[ -d $RUN_DIR && ! -L $RUN_DIR && -O $RUN_DIR ]] || exit 0
+    exec 9> "$LOCK_FILE"
+    flock -n 9 || exit 0
+
+    # The PID file, readable by the user (vpn stop needs no root to see it)
+    (umask 022 && mkdir -p "$WATCH_DIR") 2> /dev/null || exit 0
+    [[ -d $WATCH_DIR && ! -L $WATCH_DIR && -O $WATCH_DIR ]] || exit 0
+    chmod 755 "$WATCH_DIR"
+    local tmp
+    tmp=$(mktemp "$WATCH_DIR/pid.XXXXXX") || exit 0
+    printf '%s\n' "$$" > "$tmp"
+    chmod 644 "$tmp"
+    mv -f "$tmp" "$PID_FILE"
+    trap tw_on_exit EXIT
+    trap 'exit 0' TERM INT HUP
+
+    # A descriptor read -t can wait on (a FIFO held open read-write never
+    # ends), so the loop sleeps without starting a process
+    local fifo
+    fifo=$(mktemp -u "$RUN_DIR/tunnel-watch.wait.XXXXXX")
+    mkfifo -m 600 "$fifo" || exit 0
+    exec {TW_SLEEP_FD}<> "$fifo"
+    rm -f "$fifo"
+
+    tw_log INFO "started (pid $$)"
+    tw_loop
+    tw_log INFO "stopped"
+}
+
+tw_main() {
+    local cmd=${1:-}
+    (($# == 1)) || cmd=""
+    case $cmd in
+        start) tw_start ;;
+        run) tw_run ;;
+        stop)
+            tw_require_root
+            tw_stop
+            ;;
+        *)
+            echo "Usage: vpn-tunnel-watch start|stop" >&2
+            exit 2
+            ;;
+    esac
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    tw_main "$@"
+fi
