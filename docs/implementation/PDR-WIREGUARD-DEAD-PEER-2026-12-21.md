@@ -1,9 +1,9 @@
 # PDR: Recover from a dead WireGuard peer, as for OpenVPN
 
-**Document Version**: 0.2 (revised after the core review)
+**Document Version**: 0.2 (revised after the core review; approved)
 **Date**: 2026-12-21
 **Author**: Doctor Hubert (with Claude Code assistance)
-**Status**: Draft v0.2, awaiting Doctor Hubert's approval
+**Status**: Approved 2026-12-21 by Doctor Hubert (v0.2, with deviation X3)
 **PRD**: `docs/implementation/PRD-WIREGUARD-DEAD-PEER-2026-12-21.md` (approved 2026-12-21, v0.2)
 **Builds on**: PDR-DEAD-PEER-RECOVERY-2026-12-20 (D1-D8, X1, X2), PDR-WIREGUARD-2026-12-16
 
@@ -342,4 +342,4 @@ release.
 
 ## 11. Approval
 
-Pending Doctor Hubert's approval of v0.2.
+Approved by Doctor Hubert on 2026-12-21 (v0.2). Delivery starts with PR 1 (§7).
