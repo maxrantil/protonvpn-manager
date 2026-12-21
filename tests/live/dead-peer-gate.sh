@@ -29,6 +29,8 @@ FALLBACK_DEADLINE=240
 # After the drop is removed: the next try may be 5 minutes away, and a
 # connect takes up to about 2 minutes
 RECOVER_DEADLINE=480
+# During the fallback: how long the uplink may take to carry traffic
+UPLINK_SETTLE=30
 DNS_NAME=proton.me
 failures=0
 
@@ -201,10 +203,25 @@ if [[ $CASE == off ]]; then
         else
             pass "resolv.conf no longer names the VPN's DNS"
         fi
-        if timeout 10 curl -s -o /dev/null https://www.google.com; then
-            pass "the uplink carries traffic (NOT protected, as intended with the kill switch off)"
+        # The drop stays: the uplink must work while the reconnects fail.
+        # DNS changes hands just after the fallback (the VPN's entry goes,
+        # NetworkManager's and Tailscale's come back), so it gets
+        # UPLINK_SETTLE seconds; how long it took is part of the result
+        t_fb=$SECONDS
+        uplink_ok=""
+        while ((SECONDS - t_fb < UPLINK_SETTLE)); do
+            if timeout 8 curl -s -o /dev/null https://www.google.com; then
+                uplink_ok=$((SECONDS - t_fb))
+                break
+            fi
+            sleep 2
+        done
+        if [[ -n $uplink_ok ]]; then
+            pass "the uplink carries traffic ${uplink_ok} s after the fallback, $((SECONDS - t0)) s after the drop (NOT protected, as intended)"
         else
-            fail "no internet through the uplink during the fallback"
+            fail "no internet through the uplink within ${UPLINK_SETTLE} s of the fallback"
+            info "resolv.conf nameservers: $(grep -E '^nameserver' /etc/resolv.conf | awk '{print $2}' | tr '\n' ' ')"
+            info "route to 1.1.1.1: $(ip route get 1.1.1.1 2> /dev/null | head -1)"
         fi
         if [[ $("$VPN" status 2> /dev/null) == *"traffic NOT protected"* ]]; then
             pass "vpn status says traffic is NOT protected"
