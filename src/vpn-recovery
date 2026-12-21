@@ -8,6 +8,7 @@
 # its own copy (as 40, 41 and 50 do for root_owned_safe).
 #   REAL_USER, REAL_HOME     the user (detect_real_user) and their home
 #   CONFIG_DIR, LOG_FILE     the user's config dir and reconnect.log
+#   CONFIG_FILE              the user's config (recovery_setting_enabled)
 #   LAST_PROFILE, LAST_PROFILE_HASH, ATTEMPTS_FILE
 #   USER_RUNTIME_BASE        /run/user (the speedtest lock, #297)
 #   SERVER_ROUTE_LOCK, RESTORED_FILE, GRACE, VPN_PID_FILE   (41's restore, #308)
@@ -164,4 +165,24 @@ attempt_reconnect() {
         echo "${now}:failed:no_connector" >> "$ATTEMPTS_FILE"
         return 1
     fi
+}
+
+# DEAD_PEER_RECOVERY from the user's config (#379): recovery is off only
+# when the file, read as the user, says exactly false (quotes allowed);
+# missing, unreadable, a symlink, anything else: on. The last line wins.
+# The file is read only when it is a regular file, and with a timeout, so
+# a FIFO cannot hang the root watcher. Needs CONFIG_FILE.
+recovery_setting_enabled() {
+    local text line value=""
+    as_user test -f "$CONFIG_FILE" -a ! -L "$CONFIG_FILE" 2> /dev/null || return 0
+    text=$(as_user timeout 2 head -c 4096 -- "$CONFIG_FILE" 2> /dev/null) || return 0
+    while IFS= read -r line; do
+        if [[ $line =~ ^DEAD_PEER_RECOVERY=([\"\']?)(true|false)([\"\']?)$ &&
+            ${BASH_REMATCH[1]} == "${BASH_REMATCH[3]}" ]]; then
+            value=${BASH_REMATCH[2]}
+        elif [[ $line == DEAD_PEER_RECOVERY=* ]]; then
+            value=""
+        fi
+    done <<< "$text"
+    [[ $value != false ]]
 }

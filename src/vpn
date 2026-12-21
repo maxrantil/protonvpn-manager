@@ -38,6 +38,30 @@ LOCATIONS_DIR="${LOCATIONS_DIR:-$CONFIG_DIR/locations}"
 # Source centralized error handling
 source "$VPN_DIR/vpn-error-handler"
 
+# The dead-peer watcher (#379) acts on the session it follows: every
+# command that connects, disconnects or cleans up stops it first, and waits
+# for it, so the user's own command has the last word (PDR D5). With no
+# watcher running (no PID file), nothing is run. Internal callers (the
+# connector, 50-vpn-reconnect, the watcher itself) call vpn-manager
+# directly and never stop it.
+TUNNEL_WATCH="${VPN_TUNNEL_WATCH:-/usr/local/lib/protonvpn-manager/vpn-tunnel-watch}"
+TUNNEL_WATCH_PID="${VPN_TUNNEL_WATCH_PID:-/run/protonvpn-manager-watch/pid}"
+stop_tunnel_watch() {
+    [[ -f $TUNNEL_WATCH_PID && -x $TUNNEL_WATCH ]] || return 0
+    # Only a watcher root alone can change is run as root (sudo matches it
+    # by path)
+    is_root_private "$TUNNEL_WATCH" && is_root_private "${TUNNEL_WATCH%/*}" || return 0
+    if sudo -n "$TUNNEL_WATCH" stop 2> /dev/null; then
+        return 0
+    fi
+    # sudo wants a password: ask, but only on a terminal (never hang a hook)
+    if [[ -t 0 ]] && sudo "$TUNNEL_WATCH" stop; then
+        return 0
+    fi
+    echo -e "\033[1;33mWarning: the dead-peer watcher could not be stopped; it may reconnect this session\033[0m" >&2
+    return 0
+}
+
 show_banner() {
     print_title "VPN Manager v1.0.0 - Artix/Arch Linux"
     echo
@@ -90,6 +114,7 @@ show_help() {
 
 case "${1:-}" in
     "connect" | "c")
+        stop_tunnel_watch
         if [[ -x "$VPN_CONNECTOR" ]]; then
             # Check for process health issues before connecting
             if [[ -x "$VPN_MANAGER" ]]; then
@@ -126,6 +151,7 @@ case "${1:-}" in
         fi
         ;;
     "disconnect" | "d")
+        stop_tunnel_watch
         if [[ -x "$VPN_MANAGER" ]]; then
             "$VPN_MANAGER" stop
         else
@@ -134,6 +160,7 @@ case "${1:-}" in
         fi
         ;;
     "reconnect" | "r")
+        stop_tunnel_watch
         if [[ -x "$VPN_MANAGER" ]]; then
             "$VPN_MANAGER" stop
             sleep 2
@@ -156,6 +183,7 @@ case "${1:-}" in
         fi
         ;;
     "best" | "b")
+        stop_tunnel_watch
         if [[ -x "$VPN_CONNECTOR" ]]; then
             "$VPN_CONNECTOR" best "${2:-}"
         else
@@ -164,6 +192,7 @@ case "${1:-}" in
         fi
         ;;
     "fast" | "f")
+        stop_tunnel_watch
         if [[ -x "$VPN_CONNECTOR" ]]; then
             "$VPN_CONNECTOR" fast "${2:-}"
         else
@@ -172,6 +201,7 @@ case "${1:-}" in
         fi
         ;;
     "secure")
+        stop_tunnel_watch
         if [[ -x "$VPN_CONNECTOR" ]]; then
             "$VPN_CONNECTOR" secure
         else
@@ -180,6 +210,7 @@ case "${1:-}" in
         fi
         ;;
     "custom")
+        stop_tunnel_watch
         if [[ -x "$VPN_CONNECTOR" ]]; then
             "$VPN_CONNECTOR" custom "${2:-}"
         else
@@ -208,6 +239,7 @@ case "${1:-}" in
         fi
         ;;
     "kill" | "k")
+        stop_tunnel_watch
         if [[ -x "$VPN_MANAGER" ]]; then
             "$VPN_MANAGER" kill-all
         else
@@ -216,6 +248,7 @@ case "${1:-}" in
         fi
         ;;
     "cleanup")
+        stop_tunnel_watch
         if [[ -x "$VPN_MANAGER" ]]; then
             "$VPN_MANAGER" cleanup
         else
@@ -224,6 +257,7 @@ case "${1:-}" in
         fi
         ;;
     "emergency-reset")
+        stop_tunnel_watch
         if [[ -x "$VPN_MANAGER" ]]; then
             "$VPN_MANAGER" emergency-reset
         else

@@ -1,0 +1,711 @@
+#!/bin/bash
+# ABOUTME: Tests for vpn-tunnel-watch (#379): detection, recovery gates, backoff, start/stop, and the setting reader
+# ABOUTME: The watcher is sourced and driven pass by pass against fake counters, clock and probes; nothing touches the network
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+WATCH="$PROJECT_ROOT/src/vpn-tunnel-watch"
+LIB="$PROJECT_ROOT/src/vpn-recovery"
+UTILS="$PROJECT_ROOT/src/vpn-utils"
+CONNECTOR="$PROJECT_ROOT/src/vpn-connector"
+
+TESTS_RUN=0
+TESTS_PASSED=0
+TESTS_FAILED=0
+declare -a FAILED_TESTS=()
+
+T_GREEN='\033[1;32m'
+T_RED='\033[1;31m'
+T_BLUE='\033[1;34m'
+T_NC='\033[0m'
+
+test_pass() {
+    TESTS_RUN=$((TESTS_RUN + 1))
+    TESTS_PASSED=$((TESTS_PASSED + 1))
+    echo -e "  ${T_GREEN}✓${T_NC} $1"
+}
+
+test_fail() {
+    TESTS_RUN=$((TESTS_RUN + 1))
+    TESTS_FAILED=$((TESTS_FAILED + 1))
+    FAILED_TESTS+=("$1")
+    echo -e "  ${T_RED}✗${T_NC} $1"
+    [[ -n "${2:-}" ]] && echo -e "    $2"
+}
+
+# check <name> <detail> <command...>: passes when the command succeeds
+check() {
+    local name=$1 detail=$2
+    shift 2
+    if "$@"; then
+        test_pass "$name"
+    else
+        test_fail "$name" "$detail"
+    fi
+}
+
+# has <haystack> <needle>: the output contains the line or text
+has() { [[ $1 == *"$2"* ]]; }
+
+# wait_for <seconds> <command...>: poll until the command succeeds
+wait_for() {
+    local deadline=$((SECONDS + $1))
+    shift
+    until "$@"; do
+        ((SECONDS < deadline)) || return 1
+        sleep 0.1
+    done
+}
+gone() { ! kill -0 "$1" 2> /dev/null; }
+
+if [[ ! -f $WATCH ]]; then
+    test_fail "src/vpn-tunnel-watch exists"
+    echo "Results: $TESTS_PASSED/$TESTS_RUN passed"
+    exit 1
+fi
+
+WORK=$(mktemp -d)
+# Every process a test started from $WORK goes too, also when a test fails
+trap 'pkill -f "$WORK/" 2> /dev/null; rm -rf "$WORK"' EXIT
+
+# A world for one scenario: fake /sys counters for tun0 and a fake clock
+new_world() {
+    local W
+    W=$(mktemp -d "$WORK/w.XXXXXX")
+    mkdir -p "$W/sys/tun0/statistics" "$W/run" "$W/watch"
+    echo 7 > "$W/sys/tun0/ifindex"
+    echo 0 > "$W/sys/tun0/statistics/rx_packets"
+    echo 0 > "$W/sys/tun0/statistics/tx_packets"
+    echo "0.00 0.00" > "$W/uptime"
+    echo s1 > "$W/sid"
+    echo "$W"
+}
+
+# steps <W> <code>: run code with the watcher sourced and its I/O stubbed:
+#   pass <t> <rx> <tx> [probe rc] [sid]: one watch_step at uptime t; prints
+#   "t:action:state:fails" (probe rc 0 when not given; "-" = no probe stub)
+# Stub calls go to $W/trace
+steps() {
+    env -i PATH=/usr/bin:/bin W="$1" WATCH="$WATCH" CODE="$2" "$BASH" -c '
+        set -euo pipefail
+        # shellcheck disable=SC1090
+        source "$WATCH"
+        SYS_NET=$W/sys
+        UPTIME_FILE=$W/uptime
+        RECONNECT_LOCK=$W/run/reconnect.lock
+        trace() { echo "$*" >> "$W/trace"; }
+        tw_gateway() { [[ ! -e $W/gw ]] || { read -r gw < "$W/gw" && echo "$gw"; }; }
+        tw_log() { trace "log $1 $2"; }
+        tw_session() {
+            read -r TW_SID < "$W/sid"
+            TW_IF=tun0
+        }
+        tunnel_gateway_probe() {
+            local rc
+            read -r rc < "$W/probe_rc"
+            trace "probe $1"
+            return "$rc"
+        }
+        pass() {
+            echo "$1.00 0.00" > "$W/uptime"
+            echo "$2" > "$W/sys/tun0/statistics/rx_packets"
+            echo "$3" > "$W/sys/tun0/statistics/tx_packets"
+            echo "${4:-0}" > "$W/probe_rc"
+            [[ -z ${5:-} ]] || echo "$5" > "$W/sid"
+            watch_step
+            echo "$1:$W_ACTION:$W_STATE:$W_FAILS"
+        }
+        eval "$CODE"
+    ' 2>&1
+}
+
+probes() { grep -c '^probe' "$1/trace" 2> /dev/null || true; }
+
+echo -e "${T_BLUE}Detection (PDR D3)${T_NC}"
+
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10; pass 15 20 20; pass 30 30 30')
+check "the first pass adopts the session: connected, no action" "$out" has "$out" "0:none:connected:0"
+check "received packets: healthy, nothing probed" "probes=$(probes "$W")" test "$(probes "$W")" = 0
+check "adopting is logged" "$(cat "$W/trace")" grep -q "^log INFO .*watching tun0" "$W/trace"
+
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10; pass 15 10 10; pass 30 10 10; pass 45 10 10; pass 60 10 10 0')
+check "idle (nothing sent or received): no probe before 60 s" "probes=$(probes "$W")" test "$(probes "$W")" = 1
+check "idle: probed once at 60 s, and it answers" "$out" has "$out" "60:none:connected:0"
+
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10; pass 15 10 20 1; pass 30 10 30 1')
+check "sent but nothing received: probed every pass" "probes=$(probes "$W")" test "$(probes "$W")" = 2
+check "a failed probe: not-passing, one failure per probe" "$out" has "$out" "30:none:not-passing:2"
+
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10; for t in 15 30 45 60 75 90; do pass $t 10 $((t + 10)) 1; done; pass 104 10 200 1; pass 105 10 210 1')
+check "dead only once 90 s have passed since the first failure (89 s: not yet)" "$out" has "$out" "104:none:not-passing:7"
+check "dead at 90 s with at least 3 failures: recover" "$out" has "$out" "105:recover:not-passing:8"
+check "dead is logged as a warning" "$(cat "$W/trace")" grep -q "^log WARN .*has not been passing traffic" "$W/trace"
+
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10; pass 15 10 20 1; for t in 30 45 60 75 90 105; do pass $t 10 $((t + 10)) 2; done; pass 110 10 200 1; pass 120 10 210 1')
+check "inconclusive probes are ignored: 2 failures after 95 s is not dead" "$out" has "$out" "110:none:not-passing:2"
+check "the third failure after 90 s: dead" "$out" has "$out" "120:recover:not-passing:3"
+
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10; for t in 15 30 45 60; do pass $t 10 $((t + 10)) 1; done; pass 75 11 100; for t in 90 105 120 135 150; do pass $t 11 $((t + 10)) 1; done')
+check "something received during the window clears the failures" "$out" has "$out" "75:none:connected:0"
+check "after the clear, the 90 s start again (idle at 90, 45 s of failures at 150: not dead)" "$out" has "$out" "150:none:not-passing:4"
+
+W=$(new_world)
+out=$(steps "$W" 'pass 0 500 500; pass 15 3 9 1')
+check "a counter that went down is a new tunnel: no failure counted" "$out" has "$out" "15:none:connected:0"
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10; echo 8 > "$W/sys/tun0/ifindex"; pass 15 10 20 1')
+check "a new interface index is a new tunnel: no failure counted" "$out" has "$out" "15:none:connected:0"
+
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10; rm "$W/sys/tun0/ifindex"; for t in 15 30 45 60 75 90 105; do pass $t 10 10 0; done')
+check "the interface gone while OpenVPN runs counts as failing: dead after 90 s" "$out" has "$out" "105:recover:not-passing:7"
+W=$(new_world)
+echo 10.96.0.1 > "$W/gw"
+out=$(steps "$W" 'pass 0 10 10; for t in 15 30 45 60 75 90 105; do pass $t 10 $((t + 10)) 2; done')
+check "no gateway route any more (it was there at adoption) counts as failing" "$out" has "$out" "105:recover:not-passing:7"
+
+echo -e "${T_BLUE}Suspend (PDR D3 step 5)${T_NC}"
+for gap in 44 45 46; do
+    W=$(new_world)
+    out=$(steps "$W" "pass 0 10 10; pass 100 10 20 1; pass $((100 + gap)) 10 30 1")
+    if ((gap > 45)); then
+        check "a gap of $gap s is a suspend: failures start over" "$out" has "$out" "$((100 + gap)):none:not-passing:1"
+    else
+        check "a gap of $gap s is not a suspend: failures add up" "$out" has "$out" "$((100 + gap)):none:not-passing:2"
+    fi
+done
+
+echo -e "${T_BLUE}Following the session (PDR D2)${T_NC}"
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10; pass 15 20 20 0 none; pass 30 20 20 0 none; pass 45 20 20 0 none')
+check "no session for less than 30 s: keep watching (a reconnect may be starting)" "$out" has "$out" "30:none:"
+check "no session for 30 s, nothing reconnecting: someone else stopped the VPN, exit" "$out" has "$out" "45:exit:"
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10; pass 15 20 20 0 none; pass 30 20 20 0 s1; pass 45 30 30 0 none; pass 60 30 30 0 none')
+check "a session seen again restarts the 30 s" "$out" has "$out" "60:none:"
+W=$(new_world)
+(
+    exec 7> "$W/run/reconnect.lock"
+    flock 7
+    sleep 8
+) &
+holder=$!
+until ! flock -n "$W/run/reconnect.lock" true 2> /dev/null; do sleep 0.05; done
+out=$(steps "$W" 'pass 0 10 10; pass 15 20 20 0 none; pass 50 20 20 0 none')
+kill "$holder" 2> /dev/null
+wait "$holder" 2> /dev/null
+check "no session while 50 holds the reconnect lock: keep watching (to adopt its session)" "$out" has "$out" "50:none:"
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10; pass 15 20 20 0 other')
+check "a WireGuard or pending session: nothing done" "$out" has "$out" "15:none:connected:0"
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10; W_RECOVERING=1; pass 15 10 20 0 none')
+check "no session while recovering: keep recovering" "$out" has "$out" "15:recover:"
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10; W_RECOVERING=1; W_ATTEMPT=2; W_STATE=fallback; pass 15 0 0 0 s2; echo "rec=$W_RECOVERING att=$W_ATTEMPT"')
+check "a new session while recovering is adopted: recovered, connected" "$out" has "$out" "15:none:connected:0"
+check "recovering ends and the attempt count resets" "$out" has "$out" "rec=0 att=0"
+check "the recovery is logged" "$(cat "$W/trace")" grep -q "^log INFO .*recovered" "$W/trace"
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10; W_RECOVERING=1; pass 15 12 20')
+check "the same session passing traffic again ends recovering" "$out" has "$out" "15:none:connected:0"
+
+echo -e "${T_BLUE}Recovery (PDR D4)${T_NC}"
+
+# recover <W> <code>: as steps, with the recovery gates stubbed; files in
+# $W switch them: setting_off, speedtest, route_busy, grace, ks_on,
+# reconnect_rc (default 1), lock_busy
+recover() {
+    steps "$1" '
+        tw_setting_enabled() { trace setting; [[ ! -e $W/setting_off ]]; }
+        speedtest_running() { trace speedtest; [[ -e $W/speedtest ]]; }
+        wait_for_server_route() { trace route; [[ ! -e $W/route_busy ]]; }
+        in_restore_grace() { trace grace; [[ -e $W/grace ]]; }
+        tw_kill_switch_enabled() { trace "ks-check"; [[ -e $W/ks_on ]]; }
+        tw_kill_switch_refresh() { trace "ks-refresh"; }
+        tw_dns_check() { trace dns-check; }
+        tw_reconnect() {
+            local rc=1
+            [[ -e $W/reconnect_rc ]] && read -r rc < "$W/reconnect_rc"
+            trace "reconnect state=$W_STATE"
+            return "$rc"
+        }
+        attempt() { echo "$1.00 0.00" > "$W/uptime"; tw_now; recover_attempt; echo "$1:$W_ACTION:$W_STATE:att=$W_ATTEMPT:next=$W_NEXT_TRY"; }
+        W_RECOVERING=1
+        W_STATE=not-passing
+        '"$2"
+}
+
+W=$(new_world)
+out=$(recover "$W" 'attempt 100')
+check "gates in order: setting, speedtest, server route, grace, kill switch, then the reconnect" \
+    "$(tr '\n' '|' < "$W/trace")" test "$(grep -oE '^(setting|speedtest|route|grace|ks-check|reconnect)' "$W/trace" | tr '\n' '|')" = "setting|speedtest|route|grace|ks-check|reconnect|"
+check "kill switch off: fallback is set before the reconnect runs (X1)" "$(cat "$W/trace")" grep -q "^reconnect state=fallback" "$W/trace"
+check "kill switch off, first attempt: the DNS is checked" "$(cat "$W/trace")" grep -q "^dns-check" "$W/trace"
+check "a failed attempt: next try 60 s later" "$out" has "$out" "100:none:fallback:att=1:next=160"
+
+W=$(new_world)
+touch "$W/ks_on"
+out=$(recover "$W" 'attempt 100')
+check "kill switch on: refreshed, reconnecting, never fallback" "$(cat "$W/trace")" \
+    grep -q "^reconnect state=reconnecting" "$W/trace"
+check "kill switch on: the refresh comes before the reconnect" "$(cat "$W/trace")" \
+    test "$(grep -nE '^(ks-refresh|reconnect)' "$W/trace" | cut -d: -f2 | cut -d' ' -f1 | tr '\n' ' ')" = "ks-refresh reconnect "
+check "kill switch on: no DNS check" "$(cat "$W/trace")" bash -c '! grep -q "^dns-check" "$0"' "$W/trace"
+
+W=$(new_world)
+out=$(recover "$W" 'attempt 100; attempt 120; attempt 160; attempt 280; attempt 580; attempt 880')
+check "too early for the next try: nothing happens" "$out" has "$out" "120:none:fallback:att=1:next=160"
+check "backoff: 60, 120, 300, then 300 s" "$out" bash -c '[[ $0 == *"160:none:fallback:att=2:next=280"* && $0 == *"280:none:fallback:att=3:next=580"* && $0 == *"880:none:fallback:att=5:next=1180"* ]]' "$out"
+
+W=$(new_world)
+out=$(recover "$W" 'attempt 100; touch "$W/ks_on"; attempt 160')
+check "the kill switch turned on during a fallback: reconnecting at the next attempt" "$out" has "$out" "160:none:reconnecting:att=2"
+
+for gate in setting_off speedtest route_busy grace; do
+    W=$(new_world)
+    touch "$W/$gate"
+    out=$(recover "$W" 'attempt 100')
+    if [[ $gate == setting_off ]]; then
+        check "the setting off: no reconnect, the watcher exits" "$out" bash -c '[[ $0 == *"100:exit:"* ]] && ! grep -q "^reconnect" "$1"' "$out" "$W/trace"
+    else
+        check "gate $gate: no reconnect, no attempt counted" "$out" bash -c '[[ $0 == *"att=0"* ]] && ! grep -q "^reconnect" "$1"' "$out" "$W/trace"
+    fi
+done
+
+# A reconnect takes minutes (the connector's attempts): the next pass must
+# not take that for a suspend
+W=$(new_world)
+out=$(recover "$W" 'pass 0 10 10 > /dev/null; W_RECOVERING=1; W_STATE=not-passing
+    tw_reconnect() { trace reconnect; echo "$((W_NOW + 130)).00 0.00" > "$W/uptime"; return 1; }
+    attempt 100; echo "after=$W_LAST_PASS"; pass 240 10 20 1; echo "idx=$W_BACKOFF_IDX"')
+check "a reconnect that took 130 s is not a suspend: the backoff is kept" "$out" bash -c '[[ $0 == *"idx=1"* ]] && ! grep -q "resumed" "$1"' "$out" "$W/trace"
+
+W=$(new_world)
+echo 75 > "$W/reconnect_rc"
+out=$(recover "$W" 'attempt 100')
+check "the reconnect lock is busy (50 is reconnecting): no attempt counted, no backoff" "$out" has "$out" "100:none:fallback:att=0:next=0"
+
+W=$(new_world)
+echo 0 > "$W/reconnect_rc"
+out=$(recover "$W" 'attempt 100; echo "backoff=$W_BACKOFF_IDX"')
+check "a successful reconnect: no next try scheduled, the backoff is kept" "$out" has "$out" "100:none:fallback:att=1:next=0"
+check "a successful reconnect: no DNS warning check (the new tunnel names the same DNS)" "$(cat "$W/trace")" \
+    bash -c '! grep -q "^dns-check" "$0"' "$W/trace"
+
+W=$(new_world)
+touch "$W/ks_on"
+out=$(recover "$W" 'attempt 100; rm -f "$W/ks_on"; attempt 160')
+check "the kill switch turned off during recovery: fallback at the next attempt, no refresh" "$out" \
+    bash -c '[[ $0 == *"160:none:fallback:att=2"* && $(grep -c "^ks-refresh" "$1") == 1 ]]' "$out" "$W/trace"
+
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10; W_BACKOFF_IDX=3; for ((t = 15; t <= 585; t += 15)); do pass $t $((t + 20)) $((t + 20)) > /dev/null; done; echo "idx=$W_BACKOFF_IDX"; pass 600 700 700; echo "idx=$W_BACKOFF_IDX"')
+check "the backoff starts over only after 10 minutes connected" "$out" bash -c '[[ $0 == *"idx=3"*"idx=0"* ]]' "$out"
+
+echo -e "${T_BLUE}Healthy pass spawns nothing (PDR §5)${T_NC}"
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10; PATH=/nonexistent; pass 15 20 20; pass 30 30 30')
+check "a healthy pass runs with no external command (PATH empty)" "$out" \
+    bash -c '[[ $0 == *"30:none:connected:0"* && $0 != *"not found"* ]]' "$out"
+
+echo -e "${T_BLUE}The real session reader (fast path is builtins only)${T_NC}"
+W=$(new_world)
+mkdir -p "$W/proc/4242" "$W/session"
+echo openvpn > "$W/proc/4242/comm"
+printf 'version=1\nprotocol=openvpn\ninterface=tun0\nstarted=1797400000\nstate=up\n' > "$W/session/vpn.state"
+out=$(env -i PATH=/usr/bin:/bin W="$W" WATCH="$WATCH" UTILS="$UTILS" "$BASH" -c '
+    set -euo pipefail
+    # shellcheck disable=SC1090
+    source "$UTILS"
+    # shellcheck disable=SC1090
+    source "$WATCH"
+    SESSION_DIR=$W/session
+    VPN_PROC_DIR=$W/proc
+    session_record_load() {
+        declare -gA SESSION_RECORD=([version]=1 [protocol]=openvpn [interface]=tun0 [started]=1797400000 [state]=up)
+    }
+    openvpn_is_ours() { true; }
+    openvpn_pid_read() { echo 4242; }
+    tw_session; echo "first=$TW_SID if=$TW_IF"
+    W_SESSION=$TW_SID W_PID=4242 W_STARTED=1797400000
+    PATH=/nonexistent
+    tw_session; echo "fast=$TW_SID"
+    echo openvpnx > "$W/proc/4242/comm"
+    PATH=/usr/bin:/bin
+    openvpn_is_ours() { false; }
+    tw_session; echo "gone=$TW_SID"
+    openvpn_is_ours() { true; }
+    session_record_load() {
+        declare -gA SESSION_RECORD=([version]=1 [protocol]=wireguard [interface]=wgproton0 [started]=1797400100 [state]=up)
+    }
+    tw_session; echo "wg=$TW_SID"
+    session_record_load() {
+        declare -gA SESSION_RECORD=([version]=1 [protocol]=openvpn [interface]=tun0 [started]=1797400200 [state]=up)
+    }
+    openvpn_pid_read() { :; }
+    W_PID=""
+    tw_session; echo "nopid=$TW_SID"
+' 2>&1)
+check "the session id is started:pid, on the record's interface" "$out" has "$out" "first=1797400000:4242 if=tun0"
+check "an unchanged session is recognised with no external command" "$out" has "$out" "fast=1797400000:4242"
+check "the OpenVPN process gone: no session" "$out" has "$out" "gone=none"
+check "a WireGuard session: other (not watched)" "$out" has "$out" "wg=other"
+check "no readable OpenVPN PID: no session (never an id without a PID)" "$out" has "$out" "nopid=none"
+
+echo -e "${T_BLUE}The reconnect: lock and descriptors (PDR D1, D4)${T_NC}"
+W=$(new_world)
+out=$(env -i PATH=/usr/bin:/bin W="$W" WATCH="$WATCH" "$BASH" -c '
+    set -euo pipefail
+    # shellcheck disable=SC1090
+    source "$WATCH"
+    RECONNECT_LOCK=$W/run/reconnect.lock
+    validate_profile() { echo /p.ovpn; }
+    attempt_reconnect() { ls /proc/self/fd > "$W/child_fds"; echo "reconnect $1" >> "$W/trace"; }
+    exec 9> "$W/run/tunnel-watch.lock"
+    rc=0; tw_reconnect || rc=$?; echo "free=$rc"
+    (exec 7> "$W/run/reconnect.lock"; flock 7; sleep 30) &
+    holder=$!
+    until ! flock -n "$W/run/reconnect.lock" true; do sleep 0.05; done
+    rc=0; tw_reconnect || rc=$?; echo "busy=$rc"
+    kill "$holder"
+    wait "$holder" 2> /dev/null || true
+    rc=0; tw_reconnect || rc=$?; echo "freed=$rc"
+' 2>&1)
+check "the reconnect lock free: validate, then reconnect" "$out" bash -c '[[ $0 == *"free=0"* ]] && grep -q "^reconnect /p.ovpn" "$1"' "$out" "$W/trace"
+check "the reconnect lock held (by 50): 75, no reconnect" "$out" bash -c '[[ $0 == *"busy=75"* ]]' "$out"
+check "the lock holder killed mid-reconnect: the lock is free again, the next attempt runs" "$out" \
+    bash -c '[[ $0 == *"freed=0"* && $(grep -c "^reconnect" "$1") == 2 ]]' "$out" "$W/trace"
+check "the watcher's own lock (fd 9) is not inherited by the reconnect" "$(tr '\n' ' ' < "$W/child_fds" 2> /dev/null)" \
+    bash -c '! grep -qx 9 "$0"' "$W/child_fds"
+
+echo -e "${T_BLUE}start and stop (PDR D1, D5)${T_NC}"
+out=$(env -i PATH=/usr/bin:/bin "$BASH" "$WATCH" start extra 2>&1)
+rc=$?
+check "start with an extra argument is refused" "rc=$rc $out" test "$rc" -ne 0
+out=$(env -i PATH=/usr/bin:/bin "$BASH" "$WATCH" bogus 2>&1)
+rc=$?
+check "an unknown command is refused" "rc=$rc $out" test "$rc" -ne 0
+if [[ $EUID -ne 0 ]]; then
+    out=$(env -i PATH=/usr/bin:/bin "$BASH" "$WATCH" start 2>&1)
+    rc=$?
+    check "start as a user (not root) is refused" "rc=$rc $out" test "$rc" -ne 0
+fi
+
+# stop against a fake watcher: a process group led by a script at
+# WATCH_BIN's path with "run", plus a child in its group
+W=$(new_world)
+FAKES="$W/fakes"
+mkdir -p "$FAKES"
+ln -s "$PROJECT_ROOT/tests/fakes/fake-stat-root" "$FAKES/stat"
+cat > "$W/fake-watch" << 'EOF'
+#!/bin/bash
+sleep 30 &
+wait
+EOF
+# One that ignores TERM: only KILL ends it
+cat > "$W/stubborn-watch" << 'EOF'
+#!/bin/bash
+trap '' TERM
+while :; do sleep 1; done
+EOF
+chmod +x "$W/fake-watch" "$W/stubborn-watch"
+# stop_says [watcher path] [wait s]
+stop_says() {
+    env -i PATH="$FAKES:/usr/bin:/bin" STATE="$W" W="$W" WATCH="$WATCH" BIN="${1:-$W/fake-watch}" \
+        WAIT="${2:-4}" "$BASH" -c '
+        set -euo pipefail
+        # shellcheck disable=SC1090
+        source "$WATCH"
+        WATCH_BIN=$BIN
+        WATCH_DIR=$W/watch
+        PID_FILE=$W/watch/pid
+        VPN_PROC_DIR=/proc
+        TW_STOP_WAIT=$WAIT
+        rc=0; tw_stop || rc=$?; echo "rc=$rc"
+    ' 2>&1
+}
+# start_fake <script>: start it as a group leader with "run"; sets leader
+start_fake() {
+    setsid "$BASH" "$1" run &
+    leader=""
+    local deadline=$((SECONDS + 5))
+    until [[ -n $leader ]] || ((SECONDS >= deadline)); do
+        leader=$(pgrep -f "^$BASH $1 run$" | head -1)
+        [[ -n $leader ]] || sleep 0.05
+    done
+}
+start_fake "$W/fake-watch"
+child=""
+wait_for 5 bash -c '[[ -n $(pgrep -P "$0" sleep) ]]' "${leader:-0}"
+child=$(pgrep -P "${leader:-0}" sleep | head -1)
+echo "$leader" > "$W/watch/pid"
+out=$(stop_says)
+check "stop signals the watcher's process group: the watcher is gone" "$out leader=$leader" \
+    bash -c '[[ -n $0 ]] && ! kill -0 "$0" 2> /dev/null' "$leader"
+check "stop also ends what the watcher was running (its group)" "child=$child" \
+    bash -c '[[ -n $0 ]] && ! kill -0 "$0" 2> /dev/null' "$child"
+check "stop removes the PID file" "" test ! -e "$W/watch/pid"
+
+start_fake "$W/stubborn-watch"
+echo "$leader" > "$W/watch/pid"
+SECONDS_BEFORE=$SECONDS
+out=$(stop_says "$W/stubborn-watch" 1)
+check "a watcher that ignores TERM: KILL after the wait, and stop returns" "$out leader=$leader" \
+    bash -c '[[ -n $0 ]] && ! kill -0 "$0" 2> /dev/null && [[ $1 == *rc=0* ]]' "$leader" "$out"
+check "stop waited (about TW_STOP_WAIT) before KILL" "$((SECONDS - SECONDS_BEFORE)) s" \
+    test $((SECONDS - SECONDS_BEFORE)) -ge 1
+
+sleep 30 &
+other=$!
+echo "$other" > "$W/watch/pid"
+out=$(stop_says)
+check "a PID file naming another program (a reused PID): nothing signalled" "$out" kill -0 "$other"
+kill "$other" 2> /dev/null
+wait "$other" 2> /dev/null
+
+start_fake "$W/fake-watch"
+echo "$leader" > "$W/watch/pid"
+echo "/proc/$leader" > "$W/not_root"
+out=$(stop_says)
+check "a watcher-like process not owned by root: nothing signalled" "$out" kill -0 "$leader"
+pkill -g "$leader" 2> /dev/null
+rm -f "$W/not_root"
+
+echo 99999999 > "$W/watch/pid"
+out=$(stop_says)
+check "a stale PID file (no such process): nothing to stop, rc 0" "$out" has "$out" "rc=0"
+rm -f "$W/watch/pid"
+out=$(stop_says)
+check "no PID file: nothing to stop, rc 0" "$out" has "$out" "rc=0"
+
+echo -e "${T_BLUE}run, end to end in a sandbox (PDR D1)${T_NC}"
+# The real tw_run and tw_loop; only the root check, where the libraries
+# come from and the paths (all under $W) are replaced
+RUN_SCRIPT="$WORK/run-sandbox.sh"
+cat > "$RUN_SCRIPT" << 'EOF'
+set -euo pipefail
+# shellcheck disable=SC1090
+source "$WATCH"
+TW_INTERVAL=1
+NONE_GRACE=2
+RUN_DIR=$W/run
+LOCK_FILE=$RUN_DIR/tunnel-watch.lock
+RECONNECT_LOCK=$RUN_DIR/reconnect.lock
+WATCH_DIR=$W/watch
+PID_FILE=$WATCH_DIR/pid
+SYS_NET=$W/sys
+tw_require_root() { :; }
+tw_load_libs() {
+    # shellcheck disable=SC1090
+    source "$UTILS"
+    # shellcheck disable=SC1090
+    source "$LIB"
+    as_user() { "$@"; }
+}
+tw_setup() {
+    REAL_USER=$(id -un)
+    CONFIG_FILE=$W/config
+    LOG_FILE=$W/reconnect.log
+    KILL_SWITCH=$W/ks
+}
+trusted_exec() { [[ -x $1 ]]; }
+tw_log() { echo "log $1 $2" >> "$W/trace"; }
+tw_session() {
+    read -r TW_SID < "$W/sid"
+    TW_IF=tun0
+}
+tunnel_gateway_probe() { return 0; }
+tw_run
+EOF
+run_bg() {
+    env -i PATH=/usr/bin:/bin W="$1" WATCH="$WATCH" UTILS="$UTILS" LIB="$LIB" "$BASH" "$RUN_SCRIPT" &
+}
+# A world with a kill switch program run accepts
+new_run_world() {
+    local W
+    W=$(new_world)
+    printf '#!/bin/bash\nexit 1\n' > "$W/ks"
+    chmod +x "$W/ks"
+    echo "$W"
+}
+
+W=$(new_run_world)
+run_bg "$W"
+first=$!
+wait_for 5 test -s "$W/watch/pid"
+check "run writes its PID file, readable by the user (644)" "$(cat "$W/watch/pid" 2> /dev/null)" \
+    bash -c '[[ $(cat "$0") == "$1" && $(stat -c %a "$0") == 644 ]]' "$W/watch/pid" "$first"
+run_bg "$W"
+second=$!
+wait_for 5 gone "$second"
+check "a second run exits at once (the lock is held) and leaves the PID file alone" "" \
+    bash -c '! kill -0 "$0" 2> /dev/null && [[ $(cat "$1") == "$2" ]]' "$second" "$W/watch/pid" "$first"
+check "the first run keeps watching" "" kill -0 "$first"
+check "the wait FIFO is private (600) in RUN_DIR" "" \
+    bash -c '[[ -p $0 && $(stat -c %a "$0") == 600 ]]' "$W/run/tunnel-watch.wait"
+kill -TERM "$first"
+wait_for 5 gone "$first"
+check "TERM: the run exits and removes its PID file and FIFO" "" \
+    bash -c '! kill -0 "$0" 2> /dev/null && [[ ! -e $1 && ! -e $2 ]]' "$first" "$W/watch/pid" "$W/run/tunnel-watch.wait"
+
+W=$(new_run_world)
+run_bg "$W"
+first=$!
+wait_for 5 test -s "$W/watch/pid"
+echo none > "$W/sid"
+wait_for 10 gone "$first"
+check "the VPN stopped by someone else: the run exits by itself after NONE_GRACE" "$(cat "$W/trace" 2> /dev/null)" \
+    bash -c '! kill -0 "$0" 2> /dev/null && [[ ! -e $1 ]] && grep -q "^log INFO stopped" "$2"' "$first" "$W/watch/pid" "$W/trace"
+
+W=$(new_run_world)
+echo DEAD_PEER_RECOVERY=false > "$W/config"
+run_bg "$W"
+first=$!
+wait_for 5 gone "$first"
+check "DEAD_PEER_RECOVERY=false: run says so and exits" "$(cat "$W/trace" 2> /dev/null)" \
+    bash -c '! kill -0 "$0" 2> /dev/null && grep -q "not started" "$1"' "$first" "$W/trace"
+
+W=$(new_world)
+run_bg "$W"
+first=$!
+wait_for 5 gone "$first"
+check "no trusted kill switch program: run logs why and exits" "$(cat "$W/trace" 2> /dev/null)" \
+    bash -c '! kill -0 "$0" 2> /dev/null && grep -q "^log WARN .*not started" "$1"' "$first" "$W/trace"
+
+echo -e "${T_BLUE}Who starts and stops it${T_NC}"
+check "vpn-connector starts the watcher after a successful OpenVPN connect" "" \
+    bash -c 'sed -n "/^handle_connection_success() {\$/,/^}\$/p" "$0" | grep -q "start_tunnel_watch"' "$CONNECTOR"
+check "vpn-connector never starts it for WireGuard" "" \
+    bash -c '! sed -n "/^connect_wireguard_profile() {\$/,/^}\$/p" "$0" | grep -q "start_tunnel_watch"' "$CONNECTOR"
+# The vpn commands, run for real in a copy of src/ with fake vpn-manager,
+# vpn-connector, sudo and stat: the watcher is stopped before anything else
+FRONT="$WORK/front"
+mkdir -p "$FRONT/src" "$FRONT/bin"
+command cp -f "$PROJECT_ROOT"/src/* "$FRONT/src/"
+for prog in vpn-manager vpn-connector; do
+    printf '#!/bin/bash\necho "%s $*" >> "%s/calls"\nexit 0\n' "$prog" "$FRONT" > "$FRONT/src/$prog"
+done
+printf '#!/bin/bash\necho "sudo $*" >> "%s/calls"\n[[ $1 == -n && -e %s/sudo_n_fails ]] && exit 1\nexit 0\n' "$FRONT" "$FRONT" > "$FRONT/bin/sudo"
+printf '#!/bin/bash\nexit 0\n' > "$FRONT/bin/sleep"
+ln -s "$PROJECT_ROOT/tests/fakes/fake-stat-root" "$FRONT/bin/stat"
+mkdir -m 700 "$FRONT/lib"
+printf '#!/bin/bash\n' > "$FRONT/lib/vpn-tunnel-watch"
+chmod +x "$FRONT/src"/* "$FRONT/bin"/* "$FRONT/lib/vpn-tunnel-watch"
+mkdir -p "$FRONT/home/.config/vpn/locations"
+echo 1 > "$FRONT/pid"
+front_says() {
+    rm -f "$FRONT/calls"
+    env -i PATH="$FRONT/bin:/usr/bin:/bin" HOME="$FRONT/home" STATE="$FRONT" \
+        VPN_TUNNEL_WATCH="$FRONT/lib/vpn-tunnel-watch" VPN_TUNNEL_WATCH_PID="$FRONT/pid" \
+        "$BASH" "$FRONT/src/vpn" "$@" < /dev/null > "$FRONT/out" 2>&1
+    cat "$FRONT/calls" 2> /dev/null
+}
+for cmd in connect disconnect reconnect best fast secure "custom /x.ovpn" kill cleanup emergency-reset; do
+    read -ra args <<< "$cmd"
+    out=$(front_says "${args[@]}")
+    first=$(head -1 <<< "$out")
+    check "vpn $cmd stops the watcher before it runs vpn-manager or vpn-connector" "$(tr '\n' '|' <<< "$out")" \
+        bash -c '[[ $0 == "sudo -n $1 stop" && $(wc -l <<< "$2") -ge 2 ]]' "$first" "$FRONT/lib/vpn-tunnel-watch" "$out"
+done
+out=$(front_says status)
+check "vpn status leaves the watcher alone" "$(tr '\n' '|' <<< "$out")" bash -c '! grep -q "tunnel-watch" <<< "$0"' "$out"
+rm -f "$FRONT/pid"
+out=$(front_says disconnect)
+check "no watcher running (no PID file): no sudo for it" "$(tr '\n' '|' <<< "$out")" bash -c '! grep -q "^sudo" <<< "$0"' "$out"
+echo 1 > "$FRONT/pid"
+touch "$FRONT/sudo_n_fails"
+out=$(front_says disconnect)
+check "sudo -n refused and no terminal: a warning, and the command still runs" "$(cat "$FRONT/out")" \
+    bash -c 'grep -q "^vpn-manager stop" <<< "$0" && grep -q "watcher could not be stopped" "$1"' "$out" "$FRONT/out"
+rm -f "$FRONT/sudo_n_fails"
+chmod 777 "$FRONT/lib"
+out=$(front_says disconnect)
+check "a watcher in a directory others can write: never run with sudo" "$(tr '\n' '|' <<< "$out")" \
+    bash -c '! grep -q "^sudo" <<< "$0"' "$out"
+chmod 700 "$FRONT/lib"
+
+check "vpn-manager and vpn-connector never stop the watcher (internal cleanups keep it)" "" \
+    bash -c '! grep -q "tunnel-watch\"\? stop\|stop_tunnel_watch" "$0" "$1"' "$PROJECT_ROOT/src/vpn-manager" "$CONNECTOR"
+
+# start_tunnel_watch (connector): sudo -n only for a root-owned watcher; a
+# failing sudo only warns
+W=$(new_world)
+mkdir -p "$W/bin"
+printf '#!/bin/bash\necho "sudo $*" >> "%s/calls"\n[[ -e %s/sudo_fails ]] && exit 1\nexit 0\n' "$W" "$W" > "$W/bin/sudo"
+chmod +x "$W/bin/sudo"
+ln -s "$PROJECT_ROOT/tests/fakes/fake-stat-root" "$W/bin/stat"
+touch "$W/watcher"
+chmod 755 "$W/watcher"
+start_says() {
+    env -i PATH="$W/bin:/usr/bin:/bin" STATE="$W" W="$W" CONNECTOR="$CONNECTOR" UTILS="$UTILS" "$BASH" -c '
+        # shellcheck disable=SC1090
+        source "$UTILS"
+        # shellcheck disable=SC1090
+        source <(sed -n "/^start_tunnel_watch() {\$/,/^}\$/p" "$CONNECTOR")
+        TUNNEL_WATCH=$W/watcher
+        start_tunnel_watch
+        echo "rc=$?"
+    ' 2>&1
+}
+out=$(start_says)
+check "a root-owned watcher: started with sudo -n ... start" "$(cat "$W/calls" 2> /dev/null)" grep -qx "sudo -n $W/watcher start" "$W/calls"
+touch "$W/sudo_fails"
+out=$(start_says)
+check "sudo -n fails: a warning, and the connect still succeeds" "$out" bash -c '[[ $0 == *"rc=0"* && $0 == *"ead-peer recovery"* ]]' "$out"
+rm -f "$W/sudo_fails" "$W/calls"
+echo "$W/watcher" > "$W/not_root"
+out=$(start_says)
+check "a watcher not owned by root: never run with sudo" "$out" test ! -e "$W/calls"
+
+echo -e "${T_BLUE}DEAD_PEER_RECOVERY (vpn-recovery)${T_NC}"
+setting_says() {
+    env -i PATH=/usr/bin:/bin CONFIG_FILE="$1" LIB="$LIB" "$BASH" -c '
+        # shellcheck disable=SC1090
+        source "$LIB"
+        as_user() { "$@"; }
+        if recovery_setting_enabled; then echo on; else echo off; fi
+    ' 2>&1
+}
+C="$WORK/config"
+for pair in "DEAD_PEER_RECOVERY=false:off" "DEAD_PEER_RECOVERY=\"false\":off" "DEAD_PEER_RECOVERY=true:on" \
+    "DEAD_PEER_RECOVERY=no:on" "DEAD_PEER_RECOVERY=false # x:on" " DEAD_PEER_RECOVERY=false:on" \
+    "AUTO_RECONNECT=false:on"; do
+    printf '%s\n' "${pair%:*}" > "$C"
+    out=$(setting_says "$C")
+    check "config '${pair%:*}' -> ${pair##*:}" "$out" test "$out" = "${pair##*:}"
+done
+printf 'DEAD_PEER_RECOVERY=false\nDEAD_PEER_RECOVERY=true\n' > "$C"
+out=$(setting_says "$C")
+check "the last line wins (false, then true -> on)" "$out" test "$out" = on
+rm -f "$C"
+out=$(setting_says "$C")
+check "no config file -> on" "$out" test "$out" = on
+mkfifo "$C"
+out=$(timeout 10 bash -c "$(declare -f setting_says); LIB='$LIB' setting_says '$C'")
+check "a FIFO as the config is not read (no hang) -> on" "$out" test "$out" = on
+rm -f "$C"
+ln -s /etc/passwd "$C"
+out=$(setting_says "$C")
+check "a symlinked config is not followed -> on" "$out" test "$out" = on
+rm -f "$C"
+
+echo -e "${T_BLUE}Install${T_NC}"
+check "install.sh installs the watcher root-owned (755) into the helper directory" "" \
+    bash -c 'grep -q "^TUNNEL_WATCH=\"vpn-tunnel-watch\"" "$0" && grep -q "sudo install -o root -g root -m 755 \"src/\$TUNNEL_WATCH\" \"\$HELPER_DIR/\$TUNNEL_WATCH\"" "$0"' "$PROJECT_ROOT/install.sh"
+check "uninstall.sh stops the watcher, then removes it" "" \
+    bash -c 's=$(grep -n "vpn-tunnel-watch stop" "$0" | cut -d: -f1); r=$(grep -n "rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch" "$0" | cut -d: -f1); [[ -n $s && -n $r && $s -lt $r ]]' "$PROJECT_ROOT/uninstall.sh"
+check "the watcher has two ABOUTME lines" "" test "$(grep -c '^# ABOUTME:' "$WATCH")" -eq 2
+
+echo
+echo "Results: $TESTS_PASSED/$TESTS_RUN passed"
+if [[ $TESTS_FAILED -gt 0 ]]; then
+    printf '  failed: %s\n' "${FAILED_TESTS[@]}"
+    exit 1
+fi

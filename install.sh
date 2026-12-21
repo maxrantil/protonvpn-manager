@@ -29,6 +29,9 @@ COMPONENTS=(
 # It must stay root-owned: the connector refuses to use it otherwise.
 HELPER_DIR="/usr/local/lib/protonvpn-manager"
 DNS_HELPER="vpn-dns-update"
+# Root watcher for dead-peer recovery (#379), run by root through sudo -n:
+# root-owned, next to the DNS helper
+TUNNEL_WATCH="vpn-tunnel-watch"
 
 # Root-owned system config: tells root-run hooks which user's VPN to manage
 # (they refuse to guess when several users are logged in)
@@ -106,6 +109,8 @@ install_dns_helper() {
 	sudo install -d -o root -g root -m 755 "$HELPER_DIR"
 	sudo install -o root -g root -m 755 "src/$DNS_HELPER" "$HELPER_DIR/$DNS_HELPER"
 	log_info "Installed: $HELPER_DIR/$DNS_HELPER"
+	sudo install -o root -g root -m 755 "src/$TUNNEL_WATCH" "$HELPER_DIR/$TUNNEL_WATCH"
+	log_info "Installed: $HELPER_DIR/$TUNNEL_WATCH"
 	if ! command -v resolvconf &>/dev/null; then
 		log_warning "resolvconf not found: VPN DNS cannot be applied (DNS may leak)."
 		log_warning "Install it with: sudo pacman -S openresolv"
