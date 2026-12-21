@@ -1801,6 +1801,8 @@ connect_wireguard_profile() {
             log_message "WARNING: the kill switch could not be enabled after connecting to WireGuard $name" "$CONNECTION_LOG"
         fi
     fi
+    # Dead-peer recovery for this WireGuard session too (#390)
+    start_tunnel_watch
     notify_event "connection_established" "$name"
     pkill -RTMIN+4 dwmblocks 2> /dev/null || true
     return 0

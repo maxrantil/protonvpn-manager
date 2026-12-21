@@ -813,8 +813,8 @@ check "no trusted kill switch program: run logs why and exits" "$(cat "$W/trace"
 echo -e "${T_BLUE}Who starts and stops it${T_NC}"
 check "vpn-connector starts the watcher after a successful OpenVPN connect" "" \
     bash -c 'sed -n "/^handle_connection_success() {\$/,/^}\$/p" "$0" | grep -q "start_tunnel_watch"' "$CONNECTOR"
-check "vpn-connector never starts it for WireGuard" "" \
-    bash -c '! sed -n "/^connect_wireguard_profile() {\$/,/^}\$/p" "$0" | grep -q "start_tunnel_watch"' "$CONNECTOR"
+check "vpn-connector starts it after a WireGuard connect too (#390)" "" \
+    bash -c 'sed -n "/^connect_wireguard_profile() {\$/,/^}\$/p" "$0" | grep -q "start_tunnel_watch"' "$CONNECTOR"
 # The vpn commands, run for real in a copy of src/ with fake vpn-manager,
 # vpn-connector, sudo and stat: the watcher is stopped before anything else
 FRONT="$WORK/front"
