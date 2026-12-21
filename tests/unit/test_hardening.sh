@@ -1524,7 +1524,7 @@ test_dispatcher_config_injection() {
 # ---------------------------------------------------------------------------
 test_hooks_use_custom_for_paths() {
 	local f bad=""
-	for f in "$PROJECT_ROOT/etc/NetworkManager/dispatcher.d/50-vpn-reconnect" "$PROJECT_ROOT/etc/elogind/system-sleep/50-vpn-sleep"; do
+	for f in "$PROJECT_ROOT/etc/NetworkManager/dispatcher.d/50-vpn-reconnect" "$SRC_DIR/vpn-recovery" "$PROJECT_ROOT/etc/elogind/system-sleep/50-vpn-sleep"; do
 		grep -qE 'vpn-connector"? connect "\$(profile|PROFILE)"' "$f" && bad+=" $(basename "$f")"
 		grep -qE 'VPN_CONNECTOR"? connect "\$profile"' "$f" && bad+=" $(basename "$f")"
 	done

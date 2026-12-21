@@ -34,4 +34,4 @@ jobs:
 
       - name: Check formatting
         run: |
-          shfmt -d -i 4 -ci -sr src/vpn src/vpn-manager src/vpn-connector src/vpn-utils src/vpn-colors src/vpn-error-handler tests/*.sh
+          shfmt -d -i 4 -ci -sr src/vpn src/vpn-manager src/vpn-connector src/vpn-utils src/vpn-recovery src/vpn-colors src/vpn-error-handler tests/*.sh

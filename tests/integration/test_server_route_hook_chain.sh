@@ -133,10 +133,11 @@ check "the log file tells the story: one wait, one restore" "$(cat "$WORK/run/se
 check "one restore recorded for the rate limit" "" test "$(wc -l < "$WORK/run/server-route.times")" -eq 1
 
 echo -e "${T_BLUE}41's restore, then 50-vpn-reconnect's grace (#308)${T_NC}"
-RECONNECT_HOOK="$PROJECT_ROOT/etc/NetworkManager/dispatcher.d/50-vpn-reconnect"
-# 50's in_restore_grace on the same sandbox, with the real vpn-utils helpers
+# 50's in_restore_grace (in src/vpn-recovery since #376) on the same sandbox,
+# with the real vpn-utils helpers
+RECOVERY_LIB="$PROJECT_ROOT/src/vpn-recovery"
 grace_says() {
-    env -i PATH="$SANDBOX_PATH" STATE="$STATE" WORK="$WORK" HOOK="$RECONNECT_HOOK" UTILS="$UTILS" "$BASH" -c '
+    env -i PATH="$SANDBOX_PATH" STATE="$STATE" WORK="$WORK" HOOK="$RECOVERY_LIB" UTILS="$UTILS" "$BASH" -c '
         set -euo pipefail
         # shellcheck disable=SC1090
         source "$UTILS"

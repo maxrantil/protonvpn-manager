@@ -12,6 +12,7 @@ COMPONENTS=(
 	"vpn-connector"
 	"vpn-error-handler"
 	"vpn-utils"
+	"vpn-recovery"
 	"vpn-colors"
 	"vpn-validators"
 	"best-vpn-profile"
