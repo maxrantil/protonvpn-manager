@@ -72,21 +72,31 @@ trap 'pkill -f "$WORK/" 2> /dev/null; rm -rf "$WORK"' EXIT
 new_world() {
     local W
     W=$(mktemp -d "$WORK/w.XXXXXX")
-    mkdir -p "$W/sys/tun0/statistics" "$W/run" "$W/watch"
-    echo 7 > "$W/sys/tun0/ifindex"
-    echo 0 > "$W/sys/tun0/statistics/rx_packets"
-    echo 0 > "$W/sys/tun0/statistics/tx_packets"
+    mkdir -p "$W/sys/tun0/statistics" "$W/sys/wgproton0/statistics" "$W/run" "$W/watch" "$W/bin"
+    local dev
+    for dev in tun0 wgproton0; do
+        echo 7 > "$W/sys/$dev/ifindex"
+        echo 0 > "$W/sys/$dev/statistics/rx_packets"
+        echo 0 > "$W/sys/$dev/statistics/tx_packets"
+    done
+    # Isolation (the machine may run WireGuard): a test reaching wg unplanned
+    # leaves a mark the suite checks at the end
+    printf '#!/bin/bash\necho "wg $*" >> "%s/unplanned"\nexit 1\n' "$W" > "$W/bin/wg"
+    chmod +x "$W/bin/wg"
     echo "0.00 0.00" > "$W/uptime"
     echo s1 > "$W/sid"
     echo "$W"
 }
 
-# steps <W> <code>: run code with the watcher sourced and its I/O stubbed:
+# steps <W> <code>: run code with the watcher sourced and its I/O stubbed
+# (IFACE and PROTO choose the session: tun0/openvpn by default; for
+# WireGuard, $W/hs_age holds the handshake age, empty = unknown):
 #   pass <t> <rx> <tx> [probe rc] [sid]: one watch_step at uptime t; prints
 #   "t:action:state:fails" (probe rc 0 when not given; "-" = no probe stub)
 # Stub calls go to $W/trace
 steps() {
-    env -i PATH=/usr/bin:/bin W="$1" WATCH="$WATCH" CODE="$2" "$BASH" -c '
+    env -i PATH="$1/bin:/usr/bin:/bin" W="$1" WATCH="$WATCH" CODE="$2" IFACE="${IFACE:-tun0}" \
+        PROTO="${PROTO:-openvpn}" "$BASH" -c '
         set -euo pipefail
         # shellcheck disable=SC1090
         source "$WATCH"
@@ -101,7 +111,12 @@ steps() {
         tw_notify_user() { :; }
         tw_session() {
             read -r TW_SID < "$W/sid"
-            TW_IF=tun0
+            TW_IF=$IFACE
+            TW_PROTO=$PROTO
+        }
+        tw_handshake_age() {
+            echo x >> "$W/hs_calls"
+            [[ ! -e $W/hs_age ]] || cat "$W/hs_age"
         }
         tunnel_gateway_probe() {
             local rc
@@ -111,8 +126,8 @@ steps() {
         }
         pass() {
             echo "$1.00 0.00" > "$W/uptime"
-            echo "$2" > "$W/sys/tun0/statistics/rx_packets"
-            echo "$3" > "$W/sys/tun0/statistics/tx_packets"
+            echo "$2" > "$W/sys/$IFACE/statistics/rx_packets"
+            echo "$3" > "$W/sys/$IFACE/statistics/tx_packets"
             echo "${4:-0}" > "$W/probe_rc"
             [[ -z ${5:-} ]] || echo "$5" > "$W/sid"
             watch_step
@@ -206,7 +221,7 @@ wait "$holder" 2> /dev/null
 check "no session while 50 holds the reconnect lock: keep watching (to adopt its session)" "$out" has "$out" "50:none:"
 W=$(new_world)
 out=$(steps "$W" 'pass 0 10 10; pass 15 20 20 0 other')
-check "a WireGuard or pending session: nothing done" "$out" has "$out" "15:none:connected:0"
+check "a pending session or a foreign record ('other'): nothing done" "$out" has "$out" "15:none:connected:0"
 W=$(new_world)
 out=$(steps "$W" 'pass 0 10 10; W_RECOVERING=1; pass 15 10 20 0 none')
 check "no session while recovering: keep recovering" "$out" has "$out" "15:recover:"
@@ -345,6 +360,7 @@ out=$(env -i PATH=/usr/bin:/bin W="$W" WATCH="$WATCH" UTILS="$UTILS" "$BASH" -c 
     openvpn_is_ours() { false; }
     tw_session; echo "gone=$TW_SID"
     openvpn_is_ours() { true; }
+    wg_is_ours() { false; }
     session_record_load() {
         declare -gA SESSION_RECORD=([version]=1 [protocol]=wireguard [interface]=wgproton0 [started]=1797400100 [state]=up)
     }
@@ -359,8 +375,124 @@ out=$(env -i PATH=/usr/bin:/bin W="$W" WATCH="$WATCH" UTILS="$UTILS" "$BASH" -c 
 check "the session id is started:pid, on the record's interface" "$out" has "$out" "first=1797400000:4242 if=tun0"
 check "an unchanged session is recognised with no external command" "$out" has "$out" "fast=1797400000:4242"
 check "the OpenVPN process gone: no session" "$out" has "$out" "gone=none"
-check "a WireGuard session: other (not watched)" "$out" has "$out" "wg=other"
+check "a WireGuard record whose link isn't ours (wg_is_ours fails here): no session" "$out" has "$out" "wg=none"
 check "no readable OpenVPN PID: no session (never an id without a PID)" "$out" has "$out" "nopid=none"
+
+echo -e "${T_BLUE}WireGuard sessions (#387): the session reader${T_NC}"
+W=$(new_world)
+mkdir -p "$W/session"
+printf 'version=1\nprotocol=wireguard\ninterface=wgproton0\nstarted=1797500000\nstate=up\n' > "$W/session/vpn.state"
+out=$(env -i PATH="$W/bin:/usr/bin:/bin" W="$W" WATCH="$WATCH" UTILS="$UTILS" "$BASH" -c '
+    set -euo pipefail
+    # shellcheck disable=SC1090
+    source "$UTILS"
+    # shellcheck disable=SC1090
+    source "$WATCH"
+    SESSION_DIR=$W/session
+    SYS_NET=$W/sys
+    VPN_PROC_DIR=$W/proc
+    wg_rec() { declare -gA SESSION_RECORD=([version]=1 [protocol]=wireguard [interface]=wgproton0 [started]=$1 [state]=$2 [dns]=10.2.0.1); }
+    session_record_load() { wg_rec 1797500000 up; }
+    wg_is_ours() { true; }
+    tw_session; echo "first=$TW_SID if=$TW_IF proto=$TW_PROTO"
+    W_PROTO=wireguard W_SESSION=$TW_SID W_STARTED=1797500000 W_IF=wgproton0 W_PID=""
+    session_record_load() { echo slow >> "$W/slow"; wg_rec 1797500000 up; }
+    PATH=/nonexistent
+    tw_session; echo "fast=$TW_SID"
+    PATH=$W/bin:/usr/bin:/bin
+    [[ ! -e $W/slow ]] && echo "no-slow-path"
+    rm -rf "$W/sys/wgproton0"
+    wg_is_ours() { false; }
+    tw_session; echo "linkgone=$TW_SID"
+    mkdir -p "$W/sys/wgproton0"
+    wg_is_ours() { true; }
+    sed -i "s/^started=.*/started=1797500999/" "$W/session/vpn.state"
+    session_record_load() { wg_rec 1797500999 up; }
+    tw_session; echo "new=$TW_SID"
+    session_record_load() { wg_rec 1797501000 pending; }
+    W_PROTO="" W_SESSION=""
+    tw_session; echo "pending=$TW_SID"
+    session_record_load() { wg_rec 1797501001 up; }
+    wg_is_ours() { false; }
+    tw_session; echo "foreign=$TW_SID"
+' 2>&1)
+check "a WireGuard session: id started:wg, on wgproton0" "$out" has "$out" "first=1797500000:wg if=wgproton0 proto=wireguard"
+check "an unchanged WireGuard session is recognised with no external command" "$out" \
+    bash -c '[[ $0 == *"fast=1797500000:wg"* && $0 == *"no-slow-path"* ]]' "$out"
+check "wgproton0 gone (and not ours): no session" "$out" has "$out" "linkgone=none"
+check "a new started=: the slow path finds the new session" "$out" has "$out" "new=1797500999:wg"
+check "a pending WireGuard setup: other" "$out" has "$out" "pending=other"
+check "a WireGuard record whose link isn't ours: no session" "$out" has "$out" "foreign=none"
+
+echo -e "${T_BLUE}WireGuard sessions (#387): adoption and detection${T_NC}"
+wgsteps() { IFACE=wgproton0 PROTO=wireguard steps "$@"; }
+W=$(new_world)
+echo 1797500000:wg > "$W/sid"
+out=$(wgsteps "$W" 'pass 0 10 10; echo "proto=$W_PROTO pid=[$W_PID] started=$W_STARTED"')
+check "adopting a WireGuard session: W_PROTO wireguard, no PID, its start" "$out" has "$out" "proto=wireguard pid=[] started=1797500000"
+
+W=$(new_world)
+echo 1797500000:wg > "$W/sid"
+out=$(wgsteps "$W" 'pass 0 10 10; pass 15 10 11; pass 30 10 11; pass 45 10 13; pass 60 10 14')
+check "keepalives only (0, 1 or 2 sent per pass, nothing back): idle, no probe before 60 s" "probes=$(probes "$W")" \
+    test "$(probes "$W")" = 1
+W=$(new_world)
+echo 1797500000:wg > "$W/sid"
+out=$(wgsteps "$W" 'pass 0 10 10; pass 15 10 13 1')
+check "3 sent in a pass with nothing back (handshake retries): probed" "$out" has "$out" "15:none:not-passing:1"
+W=$(new_world)
+echo 1797500000:wg > "$W/sid"
+out=$(wgsteps "$W" 'pass 0 10 10; pass 15 11 12 1')
+check "something received (with keepalives sent): healthy, no probe" "probes=$(probes "$W") $out" \
+    bash -c '[[ $0 == 0 && $1 == *"15:none:connected:0"* ]]' "$(probes "$W")" "$out"
+
+# 7 failed probes from 15 to 105 s (3 sent each pass); the handshake decides
+wg_dead_run() {
+    local W=$1 age=$2
+    echo 1797500000:wg > "$W/sid"
+    printf '%s\n' "$age" > "$W/hs_age"
+    wgsteps "$W" 'pass 0 10 10; for t in 15 30 45 60 75 90 105; do pass $t 10 $((10 + t / 5)) 1; done'
+}
+for age in 149 150 151; do
+    W=$(new_world)
+    out=$(wg_dead_run "$W" "$age")
+    if ((age > 150)); then
+        check "the OpenVPN rule holds and the handshake is $age s old: dead" "$out" has "$out" "105:recover:not-passing:7"
+    else
+        check "the OpenVPN rule holds but the handshake is $age s old: not dead" "$out" has "$out" "105:none:not-passing:7"
+    fi
+done
+W=$(new_world)
+out=$(wg_dead_run "$W" 151)
+check "the handshake age is read only once the OpenVPN rule holds" "reads=$(wc -l < "$W/hs_calls" 2> /dev/null)" \
+    test "$(wc -l < "$W/hs_calls" 2> /dev/null)" = 1
+W=$(new_world)
+out=$(wg_dead_run "$W" 0)
+check "a handshake 0 s old: not dead" "$out" has "$out" "105:none:not-passing:7"
+for age in "" abc; do
+    W=$(new_world)
+    echo 1797500000:wg > "$W/sid"
+    printf '%s\n' "$age" > "$W/hs_age"
+    out=$(wgsteps "$W" 'pass 0 10 10; for t in 15 30 45 60 75 90 105 120 135 150 165; do pass $t 10 $((10 + t / 5)) 1; done')
+    check "an unknown handshake age ('$age'): never dead" "$out" bash -c '[[ $0 != *":recover:"* ]]' "$out"
+    check "an unknown handshake age ('$age'): logged once, read again at most once a minute" \
+        "reads=$(wc -l < "$W/hs_calls") $(grep -c 'handshake age unknown' "$W/trace")" \
+        bash -c '[[ $(wc -l < "$0/hs_calls") == 2 && $(grep -c "handshake age unknown" "$0/trace") == 1 ]]' "$W"
+done
+W=$(new_world)
+echo 1797500000:wg > "$W/sid"
+out=$(wgsteps "$W" 'pass 0 10 10; rm -f "$W/sys/wgproton0/ifindex"; for t in 15 30 45 60 75 90 105; do pass $t 10 10; done')
+check "wgproton0 gone while the session runs: dead after 90 s, no handshake read" "$out reads=$(wc -l < "$W/hs_calls" 2> /dev/null)" \
+    bash -c '[[ $0 == *"105:recover:not-passing:7"* && ! -e $1/hs_calls ]]' "$out" "$W"
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10; for t in 15 30 45 60 75 90 105; do pass $t 10 $((t + 10)) 1; done')
+check "an OpenVPN session never reads a handshake age" "$out" \
+    bash -c '[[ $0 == *"105:recover:"* && ! -e $1/hs_calls ]]' "$out" "$W"
+W=$(new_world)
+echo 1797500000:wg > "$W/sid"
+out=$(wgsteps "$W" 'pass 0 10 10; PATH=/nonexistent; pass 15 20 21; pass 30 30 31')
+check "a healthy WireGuard pass runs with no external command" "$out" \
+    bash -c '[[ $0 == *"30:none:connected:0"* && $0 != *"not found"* ]]' "$out"
 
 echo -e "${T_BLUE}The reconnect: lock and descriptors (PDR D1, D4)${T_NC}"
 W=$(new_world)
@@ -853,7 +985,7 @@ status_says() {
         source <(sed -n "/^show_watch_state() {\$/,/^}\$/p" "$MANAGER")
         RED="" GREEN="" YELLOW="" NC="" BOLD=""
         get_config_value() { [[ $1 == DEAD_PEER_RECOVERY ]] && echo "$SETTING" || echo "$2"; }
-        openvpn_session_started() { echo 1797300000; }
+        vpn_session_started() { echo 1797300000; }
         uplink_device() { echo wlan0; }
         watch_state_current() {
             [[ $ST != none && $ST != stale ]] || return 1
@@ -917,7 +1049,8 @@ real_status() {
         VPN_PID_FILE=$E2E/none.pid
         VPN_LOG_FILE=$E2E/none.log
         check_process_health() { return 2; }
-        wireguard_session_up() { return 1; }
+        wireguard_session_up() { [[ $RUNNING == wg ]] && session_record_load; }
+        show_wireguard_status() { echo "[OK] ✓ VPN Status: CONNECTED (WireGuard)"; }
         is_vpn_running() { [[ $RUNNING == yes ]]; }
         get_vpn_pid() { echo 4242; }
         get_vpn_interface() { echo tun0; }
@@ -929,7 +1062,12 @@ real_status() {
         log_message() { :; }
         notify_event() { :; }
         uplink_device() { echo wlan0; }
-        session_record_load() { [[ -e $E2E/session/up ]] && declare -gA SESSION_RECORD=([protocol]=openvpn [started]=1797300000); }
+        session_record_load() {
+            [[ -e $E2E/session/up ]] || return 1
+            local proto=openvpn
+            [[ $RUNNING == wg ]] && proto=wireguard
+            declare -gA SESSION_RECORD=([protocol]=$proto [started]=1797300000 [endpoint]=192.0.2.10 [port]=51820)
+        }
         ps() { echo " 01:02"; }
         "$1"
     ' _ "$1" 2>&1
@@ -949,21 +1087,22 @@ check "vpn status, connected and watched: recovery is watching" "$out" has "$out
 printf 'version=1\nstate=connected\nsince=1797400000\nattempt=0\nnext=\nsession=1797300000\nupdated=%s\n' "$((up - 60))" > "$E2E/state"
 out=$(real_status show_status yes)
 check "vpn status, connected but the state 60 s old: recovery is not running" "$out" has "$out" "Dead-peer recovery is not running"
-check "show_status and show_status_accessible show the watcher's state" "" \
-    bash -c '[[ $(sed -n "/^show_status() {\$/,/^}\$/p; /^show_status_accessible() {\$/,/^}\$/p" "$0" | grep -c "show_watch_state") -eq 4 ]]' "$MANAGER"
+check "show_status and show_status_accessible show the watcher's state (OpenVPN, WireGuard, disconnected)" "" \
+    bash -c '[[ $(sed -n "/^show_status() {\$/,/^}\$/p; /^show_status_accessible() {\$/,/^}\$/p" "$0" | grep -c "show_watch_state") -eq 6 ]]' "$MANAGER"
 
 echo -e "${T_BLUE}vpn doctor and vpn config (#381, PDR D6, D7)${T_NC}"
 DOCTOR="$PROJECT_ROOT/src/vpn-doctor"
 doctor_says() {
-    env -i PATH=/usr/bin:/bin DOCTOR="$DOCTOR" UTILS="$UTILS" ST="$1" SETTING="${2:-true}" "$BASH" -c '
+    env -i PATH=/usr/bin:/bin DOCTOR="$DOCTOR" UTILS="$UTILS" ST="$1" SETTING="${2:-true}" WG="${3:-}" "$BASH" -c '
         # shellcheck disable=SC1090
         source "$UTILS"
         # shellcheck disable=SC1090
-        source <(sed -n "/^check_process_health() {\$/,/^}\$/p" "$DOCTOR")
-        pgrep() { echo 1; }
-        wireguard_session_up() { return 1; }
+        source <(sed -n "/^DEAD_PEER_MISSING_NOTE=/p; /^dead_peer_watch_missing() {\$/,/^}\$/p; /^check_process_health() {\$/,/^}\$/p" "$DOCTOR")
+        pgrep() { if [[ $WG == yes ]]; then echo 0; else echo 1; fi; }
+        wireguard_session_up() { [[ $WG == yes ]]; }
+        wg_handshake_age() { echo 30; }
         vpn_config_value() { [[ $1 == DEAD_PEER_RECOVERY ]] && echo "$SETTING" || echo "$2"; }
-        openvpn_session_started() { echo 1797300000; }
+        vpn_session_started() { echo 1797300000; }
         watch_state_current() { [[ $ST == running ]]; }
         store_check_result() { echo "$2|$3"; }
         check_process_health
@@ -977,6 +1116,38 @@ check "doctor: one OpenVPN, no watcher: WARN, recovery is not running" "$out" \
 out=$(doctor_says none false)
 check "doctor: no watcher but DEAD_PEER_RECOVERY=false: PASS" "$out" has "$out" "PASS|"
 
+echo -e "${T_BLUE}WireGuard sessions (#387): status, doctor, the session reader${T_NC}"
+printf 'version=1\nstate=connected\nsince=1797400000\nattempt=0\nnext=\nsession=1797300000\nupdated=%s\n' "$(cut -d. -f1 /proc/uptime)" > "$E2E/state"
+out=$(real_status show_status wg)
+check "vpn status, a watched WireGuard session: recovery is watching" "$out" \
+    bash -c '[[ $0 == *"CONNECTED (WireGuard)"*"Dead-peer recovery: watching"* ]]' "$out"
+out=$(real_status show_status_accessible wg)
+check "accessible vpn status, a watched WireGuard session: recovery is watching" "$out" has "$out" "Dead-peer recovery: watching"
+printf 'version=1\nstate=connected\nsince=1797400000\nattempt=0\nnext=\nsession=1797300000\nupdated=%s\n' "$(($(cut -d. -f1 /proc/uptime) - 60))" > "$E2E/state"
+out=$(real_status show_status wg)
+check "vpn status, a WireGuard session with no current watcher: recovery is not running" "$out" has "$out" "Dead-peer recovery is not running"
+out=$(doctor_says none true yes)
+check "doctor: a WireGuard session, no watcher: WARN, recovery is not running" "$out" \
+    bash -c '[[ $0 == WARN\|* && $0 == *"Dead-peer recovery is not running"* ]]' "$out"
+out=$(doctor_says running true yes)
+check "doctor: a WireGuard session with a running watcher: no dead-peer warning" "$out" \
+    bash -c '[[ $0 != *"Dead-peer recovery is not running"* ]]' "$out"
+out=$(env -i PATH=/usr/bin:/bin UTILS="$UTILS" "$BASH" -c '
+    # shellcheck disable=SC1090
+    source "$UTILS"
+    session_record_load() { declare -gA SESSION_RECORD=([protocol]=wireguard [started]=1797500000); }
+    echo "wg=$(vpn_session_started)"
+    session_record_load() { declare -gA SESSION_RECORD=([protocol]=openvpn [started]=1797400000); }
+    echo "ovpn=$(vpn_session_started) alias=$(openvpn_session_started)"
+    session_record_load() { return 1; }
+    echo "none=[$(vpn_session_started)]"
+' 2>&1)
+check "vpn_session_started: a WireGuard session's start" "$out" has "$out" "wg=1797500000"
+check "vpn_session_started: an OpenVPN session's start, and the old name still works" "$out" has "$out" "ovpn=1797400000 alias=1797400000"
+check "vpn_session_started: no session, nothing" "$out" has "$out" "none=[]"
+check "no caller uses the old name openvpn_session_started" "" \
+    bash -c '! grep -n "openvpn_session_started" "$0"/vpn-manager "$0"/vpn-doctor "$0"/vpn-tunnel-watch' "$PROJECT_ROOT/src"
+
 C="$WORK/cfg"
 mkdir -p "$C"
 config_says() {
@@ -986,7 +1157,7 @@ config_says() {
         # shellcheck disable=SC1090
         source <(sed -n "/^get_config_value() {\$/,/^}\$/p; /^set_config_value() {\$/,/^}\$/p; /^handle_config_dead_peer_recovery() {\$/,/^}\$/p; /^handle_config() {\$/,/^}\$/p" "$MANAGER")
         print_title() { echo "$*"; }
-        openvpn_session_started() { :; }
+        vpn_session_started() { :; }
         watch_state_current() { return 1; }
         handle_config "$@"
     ' _ "$@" 2>&1
@@ -1070,6 +1241,10 @@ check "install.sh installs the watcher root-owned (755) into the helper director
 check "uninstall.sh stops the watcher, then removes it" "" \
     bash -c 's=$(grep -n "vpn-tunnel-watch stop" "$0" | cut -d: -f1); r=$(grep -n "rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch" "$0" | cut -d: -f1); [[ -n $s && -n $r && $s -lt $r ]]' "$PROJECT_ROOT/uninstall.sh"
 check "the watcher has two ABOUTME lines" "" test "$(grep -c '^# ABOUTME:' "$WATCH")" -eq 2
+
+check "isolation: no test reached the real wg (the machine may be on WireGuard)" \
+    "$(find "$WORK" -name unplanned -exec cat {} + 2> /dev/null)" \
+    test -z "$(find "$WORK" -name unplanned 2> /dev/null)"
 
 echo
 echo "Results: $TESTS_PASSED/$TESTS_RUN passed"
