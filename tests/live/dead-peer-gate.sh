@@ -105,7 +105,8 @@ case $proto in
         ;;
 esac
 if [[ $(watch_state) != connected ]]; then
-    echo "The dead-peer watcher is not watching (vpn status): 'vpn reconnect' first" >&2
+    echo "The dead-peer watcher is not watching (vpn status): connect again first" >&2
+    echo "  (OpenVPN: vpn reconnect; WireGuard: vpn disconnect, then vpn custom <profile>)" >&2
     exit 2
 fi
 if [[ $("$VPN" config dead-peer-recovery status 2> /dev/null) != *ON* ]]; then

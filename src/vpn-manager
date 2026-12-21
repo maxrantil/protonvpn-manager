@@ -375,9 +375,9 @@ show_watch_state() {
     if ! watch_state_current "$started"; then
         [[ $openvpn == yes ]] || return 0
         if [[ $mode == accessible ]]; then
-            echo "  Warning: dead-peer recovery is not running. If the VPN server stops answering, the VPN will not be reconnected. vpn reconnect starts it."
+            echo "  Warning: dead-peer recovery is not running. If the VPN server stops answering, the VPN will not be reconnected. Connecting again starts it: vpn reconnect for OpenVPN; for WireGuard, vpn disconnect, then vpn custom with the profile."
         else
-            echo -e "${YELLOW}${BOLD}[WARN]${NC} ${YELLOW}⚠ Dead-peer recovery is not running: if the VPN server stops answering, the VPN will not be reconnected (vpn reconnect starts it)${NC}"
+            echo -e "${YELLOW}${BOLD}[WARN]${NC} ${YELLOW}⚠ Dead-peer recovery is not running: if the VPN server stops answering, the VPN will not be reconnected (connecting again starts it)${NC}"
         fi
         return 0
     fi

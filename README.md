@@ -1216,7 +1216,7 @@ session (#390). It is on by default and needs no kill switch and no
 - `Dead-peer recovery: off (...)`
 
 With an OpenVPN or WireGuard session and no watcher it says `Dead-peer
-recovery is not running`, and `vpn doctor` warns. `vpn reconnect` starts it again. The
+recovery is not running`, and `vpn doctor` warns. A fresh connect starts it again (`vpn reconnect` for OpenVPN; for WireGuard `vpn disconnect`, then `vpn custom <profile>`). The
 watcher logs to `~/.local/state/vpn/reconnect.log` (lines starting
 `Dead-peer watch:`).
 
