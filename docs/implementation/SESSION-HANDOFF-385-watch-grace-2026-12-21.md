@@ -26,22 +26,19 @@
 
 ## 🚀 Next Session Priorities
 
-1. **The live check, with Doctor Hubert:**
-   - Install the branch (or master after the merge), `vpn connect` an OpenVPN profile, then run `tests/live/dead-peer-gate.sh off`.
-   - Expected: if 41 restores the routes during the drop, the fallback comes at most about 30 s after the dead verdict (about 125 to 140 s after the drop).
-   - Record the run in `docs/MACHINE-VALIDATION.md` §14.
-2. Merge the PR when CI is green and the live run passes (Doctor Hubert).
-3. Close #373: dead-peer recovery is then complete. Summarise the four PRs, the follow-up and the live results in the closing comment.
+1. **Merged on its unit tests** (Doctor Hubert, 2026-12-21: he now mostly uses WireGuard). The live check is deferred to the next OpenVPN session: `tests/live/dead-peer-gate.sh off`. The fallback should come at most about 30 s after the dead verdict when 41 restores the routes; record it in `docs/MACHINE-VALIDATION.md` §14.
+2. #373 is closed with this merge.
+3. **Next:** the PRD for dead-peer recovery on WireGuard, which Doctor Hubert asked for. It goes to Doctor Hubert for approval, then a PDR.
 4. Optional: make `test_process_detection` independent of a live VPN.
 
 ## 📝 Startup Prompt for Next Session
 
 Read CLAUDE.md to understand our workflow, then continue from #385 (the dead-peer watcher's 30 s grace after a route restore; PR open).
-**Immediate priority**: with Doctor Hubert, install the branch, connect OpenVPN and run `tests/live/dead-peer-gate.sh off`. Record the fallback time in docs/MACHINE-VALIDATION.md §14, merge, then close #373. About an hour.
+**Immediate priority**: the PRD for dead-peer recovery on WireGuard (Doctor Hubert's request): detection from the handshake age, the same recovery and status as OpenVPN. Present it for approval, then a PDR.
 **Context**: dead-peer recovery (#373) is complete and validated live in both kill switch modes. #385 only shortens the wait after 41's route restore.
 **Reference docs**: docs/MACHINE-VALIDATION.md §14, docs/implementation/PDR-DEAD-PEER-RECOVERY-2026-12-20.md (D4, X2), docs/implementation/SESSION-HANDOFF-385-watch-grace-2026-12-21.md.
 **Ready state**: the #385 PR open with CI green; the installed copy is master before #385.
-**Expected scope**: one live `off` run and its record, the merge, and closing #373.
+**Expected scope**: the WireGuard dead-peer PRD for approval. On the next OpenVPN session, the deferred `off` gate run for #385.
 
 ## 📚 Key Reference Documents
 
