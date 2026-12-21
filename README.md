@@ -1219,6 +1219,9 @@ vpn config dead-peer-recovery off      # stops before its next reconnect attempt
 vpn config dead-peer-recovery on       # from the next connect
 ```
 
+The live check (both kill switch cases, with the results) is in
+[docs/MACHINE-VALIDATION.md](docs/MACHINE-VALIDATION.md) §14.
+
 `vpn-connector` starts the watcher with the same `sudo` that starts
 OpenVPN (`sudo -n`, no new prompt), and every `vpn` command that connects or
 disconnects stops it first. If your sudo is limited to named commands, allow

@@ -651,6 +651,55 @@ no server address. To keep the session for the checks below, `touch
 > covered by the namespace lab (a wrong server key times out and rolls back);
 > not yet run live.
 
+## 14. Dead-peer recovery (#373, #383)
+
+Needs an OpenVPN session of this tool with the dead-peer watcher running
+(`vpn status` shows `Dead-peer recovery: watching`; `vpn reconnect` starts
+it). Run each case in a terminal of its own: the "on" case blocks all
+traffic, this session's too, until the VPN is back.
+
+```bash
+./install.sh && vpn reconnect
+tests/live/dead-peer-gate.sh off   # the kill switch must be off
+tests/live/dead-peer-gate.sh on    # turns the kill switch on for the run
+```
+
+The gate drops the replies from every server address of the connected
+profile (one tagged iptables INPUT rule each: packets still go out, nothing
+comes back, as with a dead server). A root watchdog, armed first, removes
+those rules and puts the kill switch back after 15 minutes whatever happens;
+it leaves as soon as the run is done. It prints only the server addresses.
+
+- [ ] `off`: not passing traffic noticed, then the fallback within 240 s;
+      the tunnel routes and the VPN's DNS gone; the uplink carries traffic;
+      `vpn status` says traffic is NOT protected; after the drop is removed
+      the VPN comes back by itself.
+- [ ] `on`: reconnecting, never a fallback; no IPv4, IPv6 or DNS out while
+      reconnecting; `vpn status` says RECONNECTING; the VPN comes back by
+      itself and the kill switch is off again.
+
+> **2026-12-21** (se-au-01, five server addresses, phone hotspot, Tailscale
+> running, OpenVPN with DCO):
+>
+> - `off`, first run: not passing after 24 s, fallback at 115 s, back 12 s
+>   after the drop was removed. The uplink check failed: it ran 1 s after
+>   the fallback, while DNS changed hands, and the drop was removed at once.
+>   The gate now keeps the drop and gives the uplink 30 s.
+> - `off`, second run: all checks passed. Not passing after 21 s, fallback
+>   at 198 s, the uplink working 1 s later (199 s after the drop), back 15 s
+>   after the drop was removed. The fallback came late because
+>   NetworkManager's connectivity check failed during the drop, so
+>   `41-vpn-server-route` restored the server routes and the watcher
+>   honoured 41's 90 s grace (12:40:29 restore, 12:40:41 dead, 12:42:09
+>   fallback). Inside the 240 s target, but with little margin; a shorter
+>   grace for the watcher is a follow-up to decide.
+> - `on`: not passing after 18 s, reconnecting at 108 s, no IPv4, IPv6 or
+>   DNS out while reconnecting, back 12 s after the drop was removed, the
+>   kill switch off again, Tailscale DNS answering. `vpn status` did not say
+>   RECONNECTING: the reconnect's new session hid the watcher's state.
+>   Fixed in #383; the live re-check is the `on` case again after
+>   installing it.
+
 ## Running the test suite on this machine
 
 `cd tests && ./run_tests.sh` is safe while you work, also next to a running VPN:
