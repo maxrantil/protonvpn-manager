@@ -44,14 +44,21 @@ source "$VPN_DIR/vpn-error-handler"
 # watcher running (no PID file), nothing is run. Internal callers (the
 # connector, 50-vpn-reconnect, the watcher itself) call vpn-manager
 # directly and never stop it.
-TUNNEL_WATCH="/usr/local/lib/protonvpn-manager/vpn-tunnel-watch"
-TUNNEL_WATCH_PID="/run/protonvpn-manager-watch/pid"
+TUNNEL_WATCH="${VPN_TUNNEL_WATCH:-/usr/local/lib/protonvpn-manager/vpn-tunnel-watch}"
+TUNNEL_WATCH_PID="${VPN_TUNNEL_WATCH_PID:-/run/protonvpn-manager-watch/pid}"
 stop_tunnel_watch() {
     [[ -f $TUNNEL_WATCH_PID && -x $TUNNEL_WATCH ]] || return 0
-    is_root_private "$TUNNEL_WATCH" || return 0
-    if ! sudo "$TUNNEL_WATCH" stop; then
-        echo -e "\033[1;33mWarning: the dead-peer watcher could not be stopped; it may reconnect this session\033[0m" >&2
+    # Only a watcher root alone can change is run as root (sudo matches it
+    # by path)
+    is_root_private "$TUNNEL_WATCH" && is_root_private "${TUNNEL_WATCH%/*}" || return 0
+    if sudo -n "$TUNNEL_WATCH" stop 2> /dev/null; then
+        return 0
     fi
+    # sudo wants a password: ask, but only on a terminal (never hang a hook)
+    if [[ -t 0 ]] && sudo "$TUNNEL_WATCH" stop; then
+        return 0
+    fi
+    echo -e "\033[1;33mWarning: the dead-peer watcher could not be stopped; it may reconnect this session\033[0m" >&2
     return 0
 }
 
