@@ -98,6 +98,7 @@ TW_SLEEP_FIFO=""
 # here too, so the watcher's functions work before vpn-utils is loaded
 declare -p SESSION_RECORD > /dev/null 2>&1 || declare -gA SESSION_RECORD=()
 TW_SID=""
+TW_STATE=""
 TW_PROTO=""
 TW_IF=""
 TW_PID=""
@@ -131,9 +132,11 @@ tw_counters() {
 tw_record_started() {
     local line
     TW_STARTED=""
+    TW_STATE=""
     [[ -f $SESSION_DIR/vpn.state && ! -L $SESSION_DIR/vpn.state ]] || return 1
     while IFS= read -r line; do
         [[ $line == started=* ]] && TW_STARTED=${line#started=}
+        [[ $line == state=* ]] && TW_STATE=${line#state=}
     done < "$SESSION_DIR/vpn.state" 2> /dev/null
     [[ -n $TW_STARTED ]]
 }
@@ -146,9 +149,12 @@ tw_record_started() {
 # checked on the full path only); anything else gets the full checks
 # (session_record_load, openvpn_is_ours, wg_is_ours from vpn-utils)
 tw_session() {
-    local comm=""
+    local comm="" ifindex=""
     if [[ $W_PROTO == wireguard ]]; then
-        if [[ -e $SYS_NET/$W_IF ]] && tw_record_started && [[ $TW_STARTED == "$W_STARTED" ]]; then
+        # The same link (its index, when known) and the same record, still up
+        if [[ -e $SYS_NET/$W_IF ]] &&
+            { [[ -z $W_IFINDEX ]] || { read -r ifindex < "$SYS_NET/$W_IF/ifindex" 2> /dev/null && [[ $ifindex == "$W_IFINDEX" ]]; }; } &&
+            tw_record_started && [[ $TW_STARTED == "$W_STARTED" && $TW_STATE == up ]]; then
             TW_SID=$W_SESSION
             TW_IF=$W_IF
             TW_PROTO=wireguard
@@ -324,7 +330,12 @@ watch_step() {
     tw_session
     [[ $TW_SID == none ]] || W_NONE_SINCE=""
     case $TW_SID in
-        other) return 0 ;;
+        other)
+            # While recovering, a pending record left by a reconnect that was
+            # killed is the cleanup's to remove: keep recovering
+            ((W_RECOVERING)) && W_ACTION=recover
+            return 0
+            ;;
         none)
             if ((W_RECOVERING)); then
                 W_ACTION=recover
@@ -445,7 +456,7 @@ tw_handshake_stale() {
     W_AGE_READ=$W_NOW
     age=$(tw_handshake_age 2> /dev/null) || age=""
     if [[ ! $age =~ ^[0-9]{1,12}$ ]]; then
-        ((W_AGE_UNKNOWN)) || tw_log WARN "$W_IF passes nothing, but its WireGuard handshake age unknown (wg show failed): not reconnecting on that alone"
+        ((W_AGE_UNKNOWN)) || tw_log WARN "$W_IF passes nothing, but its WireGuard handshake age is unknown (wg show failed): not reconnecting on that alone"
         W_AGE_UNKNOWN=1
         return 1
     fi
@@ -459,7 +470,7 @@ tw_handshake_stale() {
 tw_handshake_age() {
     local key epoch now
     [[ $W_IF =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ ]] || return 0
-    read -r key epoch < <(wg show "$W_IF" latest-handshakes 2> /dev/null 9>&- 200>&-) || return 0
+    read -r key epoch < <(timeout 5 wg show "$W_IF" latest-handshakes 2> /dev/null 9>&- 200>&-) || return 0
     [[ -n $key && $epoch =~ ^[1-9][0-9]{0,11}$ ]] || return 0
     printf -v now '%(%s)T' -1
     echo $((now - epoch < 0 ? 0 : now - epoch))

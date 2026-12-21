@@ -65,6 +65,10 @@ if [[ ! -f $WATCH ]]; then
 fi
 
 WORK=$(mktemp -d)
+# A fake wg for tests that create no world: reaching it is marked too
+mkdir -p "$WORK/guard"
+printf '#!/bin/bash\necho "wg $*" >> "%s/guard/unplanned"\nexit 1\n' "$WORK" > "$WORK/guard/wg"
+chmod +x "$WORK/guard/wg"
 # Every process a test started from $WORK goes too, also when a test fails
 trap 'pkill -f "$WORK/" 2> /dev/null; rm -rf "$WORK"' EXIT
 
@@ -113,6 +117,8 @@ steps() {
             read -r TW_SID < "$W/sid"
             TW_IF=$IFACE
             TW_PROTO=$PROTO
+            [[ ! -e $W/proto ]] || read -r TW_PROTO TW_IF < "$W/proto"
+            [[ ! -e $W/dns ]] || { declare -gA SESSION_RECORD=(); read -r SESSION_RECORD[dns] < "$W/dns"; }
         }
         tw_handshake_age() {
             echo x >> "$W/hs_calls"
@@ -338,7 +344,7 @@ W=$(new_world)
 mkdir -p "$W/proc/4242" "$W/session"
 echo openvpn > "$W/proc/4242/comm"
 printf 'version=1\nprotocol=openvpn\ninterface=tun0\nstarted=1797400000\nstate=up\n' > "$W/session/vpn.state"
-out=$(env -i PATH=/usr/bin:/bin W="$W" WATCH="$WATCH" UTILS="$UTILS" "$BASH" -c '
+out=$(env -i PATH="$W/bin:/usr/bin:/bin" W="$W" WATCH="$WATCH" UTILS="$UTILS" "$BASH" -c '
     set -euo pipefail
     # shellcheck disable=SC1090
     source "$UTILS"
@@ -415,6 +421,20 @@ out=$(env -i PATH="$W/bin:/usr/bin:/bin" W="$W" WATCH="$WATCH" UTILS="$UTILS" "$
     session_record_load() { wg_rec 1797501001 up; }
     wg_is_ours() { false; }
     tw_session; echo "foreign=$TW_SID"
+    # The fast path: a replaced link (another ifindex) or a record no longer
+    # up sends it to the full check
+    sed -i "s/^started=.*/started=1797500999/" "$W/session/vpn.state"
+    W_PROTO=wireguard W_SESSION=1797500999:wg W_STARTED=1797500999 W_IF=wgproton0 W_IFINDEX=7
+    rm -f "$W/slow"
+    session_record_load() { echo slow >> "$W/slow"; wg_rec 1797500999 up; }
+    wg_is_ours() { true; }
+    echo 8 > "$W/sys/wgproton0/ifindex"
+    tw_session; echo "replaced=$(cat "$W/slow" 2> /dev/null)"
+    echo 7 > "$W/sys/wgproton0/ifindex"
+    rm -f "$W/slow"
+    sed -i "s/^state=.*/state=pending/" "$W/session/vpn.state"
+    session_record_load() { echo slow >> "$W/slow"; wg_rec 1797500999 pending; }
+    tw_session; echo "notup=$TW_SID slow=$(cat "$W/slow" 2> /dev/null)"
 ' 2>&1)
 check "a WireGuard session: id started:wg, on wgproton0" "$out" has "$out" "first=1797500000:wg if=wgproton0 proto=wireguard"
 check "an unchanged WireGuard session is recognised with no external command" "$out" \
@@ -423,6 +443,8 @@ check "wgproton0 gone (and not ours): no session" "$out" has "$out" "linkgone=no
 check "a new started=: the slow path finds the new session" "$out" has "$out" "new=1797500999:wg"
 check "a pending WireGuard setup: other" "$out" has "$out" "pending=other"
 check "a WireGuard record whose link isn't ours: no session" "$out" has "$out" "foreign=none"
+check "the fast path: a replaced wgproton0 (another ifindex) goes to the full check" "$out" has "$out" "replaced=slow"
+check "the fast path: a record no longer up goes to the full check" "$out" has "$out" "notup=other slow=slow"
 
 echo -e "${T_BLUE}WireGuard sessions (#387): adoption and detection${T_NC}"
 wgsteps() { IFACE=wgproton0 PROTO=wireguard steps "$@"; }
@@ -476,8 +498,8 @@ for age in "" abc; do
     out=$(wgsteps "$W" 'pass 0 10 10; for t in 15 30 45 60 75 90 105 120 135 150 165; do pass $t 10 $((10 + t / 5)) 1; done')
     check "an unknown handshake age ('$age'): never dead" "$out" bash -c '[[ $0 != *":recover:"* ]]' "$out"
     check "an unknown handshake age ('$age'): logged once, read again at most once a minute" \
-        "reads=$(wc -l < "$W/hs_calls") $(grep -c 'handshake age unknown' "$W/trace")" \
-        bash -c '[[ $(wc -l < "$0/hs_calls") == 2 && $(grep -c "handshake age unknown" "$0/trace") == 1 ]]' "$W"
+        "reads=$(wc -l < "$W/hs_calls" 2> /dev/null) $(grep -c 'handshake age is unknown' "$W/trace" 2> /dev/null)" \
+        bash -c '[[ $(wc -l < "$0/hs_calls") == 2 && $(grep -c "handshake age is unknown" "$0/trace") == 1 ]]' "$W"
 done
 W=$(new_world)
 echo 1797500000:wg > "$W/sid"
@@ -491,12 +513,83 @@ check "an OpenVPN session never reads a handshake age" "$out" \
 W=$(new_world)
 echo 1797500000:wg > "$W/sid"
 out=$(wgsteps "$W" 'pass 0 10 10; PATH=/nonexistent; pass 15 20 21; pass 30 30 31')
-check "a healthy WireGuard pass runs with no external command" "$out" \
-    bash -c '[[ $0 == *"30:none:connected:0"* && $0 != *"not found"* ]]' "$out"
+check "a healthy WireGuard pass runs with no external command, no probe, no handshake read" "$out probes=$(probes "$W")" \
+    bash -c '[[ $0 == *"30:none:connected:0"* && $0 != *"not found"* && $1 == 0 && ! -e $2/hs_calls ]]' "$out" "$(probes "$W")" "$W"
+
+W=$(new_world)
+echo 1797500000:wg > "$W/sid"
+out=$(wgsteps "$W" 'pass 0 10 10; for t in 15 30 45 60 75 90 105 120 135; do pass $t 10 $((10 + t / 25)) > /dev/null; done')
+check "an idle WireGuard tunnel (keepalives only) for 135 s: probed at most once a minute" "probes=$(probes "$W")" \
+    test "$(probes "$W")" -le 2
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10; pass 15 10 11 0; pass 30 10 12 0')
+check "OpenVPN, unchanged: 1 packet sent and nothing back is probed every pass" "probes=$(probes "$W")" test "$(probes "$W")" = 2
+
+# Switching protocols: OpenVPN, then WireGuard, then OpenVPN again
+W=$(new_world)
+echo 1797400000:4242 > "$W/sid"
+out=$(steps "$W" '
+    pass 0 10 10 > /dev/null; echo "a: proto=$W_PROTO pid=[$W_PID]"
+    echo "wireguard wgproton0" > "$W/proto"; echo 10.2.0.1 > "$W/dns"; echo 1797500000:wg > "$W/sid"
+    pass 15 0 0 > /dev/null; echo "b: proto=$W_PROTO pid=[$W_PID] if=$W_IF gw=$W_GW"
+    echo "openvpn tun0" > "$W/proto"; rm -f "$W/dns"; echo 1797600000:4343 > "$W/sid"
+    pass 30 0 0 > /dev/null; echo "c: proto=$W_PROTO pid=[$W_PID] if=$W_IF"')
+check "OpenVPN then WireGuard: adopted, no PID, on wgproton0, the DNS check on the session's DNS" "$out" \
+    has "$out" "b: proto=wireguard pid=[] if=wgproton0 gw=10.2.0.1"
+check "WireGuard then OpenVPN: adopted with its PID" "$out" has "$out" "c: proto=openvpn pid=[4343] if=tun0"
+
+# Recovering, while a reconnect that was killed left a pending record
+W=$(new_world)
+echo 1797500000:wg > "$W/sid"
+out=$(wgsteps "$W" 'pass 0 10 10 > /dev/null; W_RECOVERING=1; pass 15 10 13 0 other')
+check "a pending record left by a killed reconnect, while recovering: keep recovering" "$out" has "$out" "15:recover:"
+
+# The real handshake reader, with a fake wg
+W=$(new_world)
+mkdir -p "$W/wgbin"
+cat > "$W/wgbin/wg" << 'EOF'
+#!/bin/bash
+echo "$*" >> "$W/wg_args"
+[[ -e $W/wg_fails ]] && exit 1
+[[ -e $W/wg_out ]] && cat "$W/wg_out"
+exit 0
+EOF
+chmod +x "$W/wgbin/wg"
+age_says() {
+    env -i PATH="$W/wgbin:/usr/bin:/bin" W="$W" WATCH="$WATCH" IFNAME="${1:-wgproton0}" "$BASH" -c '
+        # shellcheck disable=SC1090
+        source "$WATCH"
+        W_IF=$IFNAME
+        echo "age=[$(tw_handshake_age)]"
+    ' 2>&1
+}
+printf 'PUBKEYbase64=\t%s\n' "$(($(date +%s) - 40))" > "$W/wg_out"
+out=$(age_says)
+check "the real reader: a handshake 40 s ago reads as about 40" "$out" bash -c '[[ $0 =~ age=\[(3[89]|4[0-2])\] ]]' "$out"
+check "the real reader asks only for latest-handshakes on wgproton0" "$(cat "$W/wg_args")" \
+    test "$(head -1 "$W/wg_args")" = "show wgproton0 latest-handshakes"
+printf 'PUBKEYbase64=\t0\n' > "$W/wg_out"
+out=$(age_says)
+check "the real reader: no handshake yet (epoch 0) is unknown" "$out" test "$out" = "age=[]"
+printf 'PUBKEYbase64=\tsoon\n' > "$W/wg_out"
+out=$(age_says)
+check "the real reader: a non-numeric epoch is unknown" "$out" test "$out" = "age=[]"
+printf 'PUBKEYbase64=\t%s\n' "$(($(date +%s) + 300))" > "$W/wg_out"
+out=$(age_says)
+check "the real reader: an epoch in the future reads as 0" "$out" test "$out" = "age=[0]"
+rm -f "$W/wg_out"
+out=$(age_says)
+check "the real reader: no output is unknown" "$out" test "$out" = "age=[]"
+touch "$W/wg_fails"
+out=$(age_says)
+check "the real reader: wg failing is unknown" "$out" test "$out" = "age=[]"
+rm -f "$W/wg_fails" "$W/wg_args"
+out=$(age_says "-x")
+check "the real reader: a bad interface name runs no wg at all" "$out" bash -c '[[ $0 == "age=[]" && ! -e $1/wg_args ]]' "$out" "$W"
 
 echo -e "${T_BLUE}The reconnect: lock and descriptors (PDR D1, D4)${T_NC}"
 W=$(new_world)
-out=$(env -i PATH=/usr/bin:/bin W="$W" WATCH="$WATCH" "$BASH" -c '
+out=$(env -i PATH="$W/bin:/usr/bin:/bin" W="$W" WATCH="$WATCH" "$BASH" -c '
     set -euo pipefail
     # shellcheck disable=SC1090
     source "$WATCH"
@@ -521,14 +614,14 @@ check "the watcher's own lock (fd 9) is not inherited by the reconnect" "$(tr '\
     bash -c '! grep -qx 9 "$0"' "$W/child_fds"
 
 echo -e "${T_BLUE}start and stop (PDR D1, D5)${T_NC}"
-out=$(env -i PATH=/usr/bin:/bin "$BASH" "$WATCH" start extra 2>&1)
+out=$(env -i PATH="$WORK/guard:/usr/bin:/bin" "$BASH" "$WATCH" start extra 2>&1)
 rc=$?
 check "start with an extra argument is refused" "rc=$rc $out" test "$rc" -ne 0
-out=$(env -i PATH=/usr/bin:/bin "$BASH" "$WATCH" bogus 2>&1)
+out=$(env -i PATH="$WORK/guard:/usr/bin:/bin" "$BASH" "$WATCH" bogus 2>&1)
 rc=$?
 check "an unknown command is refused" "rc=$rc $out" test "$rc" -ne 0
 if [[ $EUID -ne 0 ]]; then
-    out=$(env -i PATH=/usr/bin:/bin "$BASH" "$WATCH" start 2>&1)
+    out=$(env -i PATH="$WORK/guard:/usr/bin:/bin" "$BASH" "$WATCH" start 2>&1)
     rc=$?
     check "start as a user (not root) is refused" "rc=$rc $out" test "$rc" -ne 0
 fi
@@ -663,7 +756,7 @@ tunnel_gateway_probe() { return 0; }
 tw_run
 EOF
 run_bg() {
-    env -i PATH=/usr/bin:/bin W="$1" WATCH="$WATCH" UTILS="$UTILS" LIB="$LIB" "$BASH" "$RUN_SCRIPT" &
+    env -i PATH="$1/bin:/usr/bin:/bin" W="$1" WATCH="$WATCH" UTILS="$UTILS" LIB="$LIB" "$BASH" "$RUN_SCRIPT" &
 }
 # A world with a kill switch program run accepts
 new_run_world() {
@@ -1130,8 +1223,8 @@ out=$(doctor_says none true yes)
 check "doctor: a WireGuard session, no watcher: WARN, recovery is not running" "$out" \
     bash -c '[[ $0 == WARN\|* && $0 == *"Dead-peer recovery is not running"* ]]' "$out"
 out=$(doctor_says running true yes)
-check "doctor: a WireGuard session with a running watcher: no dead-peer warning" "$out" \
-    bash -c '[[ $0 != *"Dead-peer recovery is not running"* ]]' "$out"
+check "doctor: a WireGuard session with a running watcher: PASS, no dead-peer warning" "$out" \
+    bash -c '[[ $0 == PASS\|* && $0 != *"Dead-peer recovery is not running"* ]]' "$out"
 out=$(env -i PATH=/usr/bin:/bin UTILS="$UTILS" "$BASH" -c '
     # shellcheck disable=SC1090
     source "$UTILS"
