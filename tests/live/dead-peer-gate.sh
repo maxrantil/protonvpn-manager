@@ -112,10 +112,14 @@ fi
 
 # 1. The watchdog, before anything changes: a detached root shell that, if
 #    this run has not finished after WATCHDOG_SECONDS, removes this run's
-#    rules and puts the kill switch back as it was
+#    rules and puts the kill switch back as it was. It leaves as soon as
+#    the run is done (checked every 5 s), so the next run needn't wait
 sudo rm -f "$DONE_FLAG"
 sudo setsid -f bash -c '
-    sleep "$1"
+    for ((waited = 0; waited < $1; waited += 5)); do
+        [[ -e $2 ]] && break
+        sleep 5
+    done
     if [[ ! -e $2 ]]; then
         iptables -S INPUT 2> /dev/null | grep -F -- "--comment $3 " | sed "s/^-A /-D /" |
             while read -r -a spec; do iptables "${spec[@]}"; done
