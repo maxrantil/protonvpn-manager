@@ -1032,6 +1032,38 @@ check "it reads only the profile's remote lines, never prints the profile" "" \
 check "it is registered as by-hand only (never run by the suite)" "" \
     grep -q "live/dead-peer-gate.sh" "$PROJECT_ROOT/tests/unit/test_suite_safety.sh"
 
+echo -e "${T_BLUE}The watcher's grace after a server route restore (#385)${T_NC}"
+W=$(new_world)
+mkdir -p "$W/bin"
+ln -s "$PROJECT_ROOT/tests/fakes/fake-stat-root" "$W/bin/stat"
+# grace_says <age of the restore, s>: the watcher's GRACE, then the real
+# in_restore_grace on a restore record that old, for this session
+grace_says() {
+    env -i PATH="$W/bin:/usr/bin:/bin" STATE="$W" W="$W" WATCH="$WATCH" UTILS="$UTILS" LIB="$LIB" AGE="$1" "$BASH" -c '
+        # shellcheck disable=SC1090
+        source "$UTILS"
+        # shellcheck disable=SC1090
+        source "$LIB"
+        # shellcheck disable=SC1090
+        source "$WATCH"
+        detect_real_user() { id -un; }
+        tw_setup
+        RESTORED_FILE=$W/restored
+        printf "%s 1797300000\n" "$(($(date +%s) - AGE))" > "$RESTORED_FILE"
+        chmod 644 "$RESTORED_FILE"
+        vpn_is_ours() { true; }
+        session_token() { echo 1797300000; }
+        if in_restore_grace; then echo "grace=$GRACE wait"; else echo "grace=$GRACE reconnect"; fi
+    ' 2>&1
+}
+out=$(grace_says 20)
+check "the watcher's grace after a route restore is 30 s" "$out" bash -c '[[ $0 == grace=30\ * ]]' "$out"
+check "a restore 20 s old: the watcher still waits" "$out" has "$out" "grace=30 wait"
+out=$(grace_says 35)
+check "a restore 35 s old: the watcher reconnects (it would have waited 90 s before)" "$out" has "$out" "grace=30 reconnect"
+check "50-vpn-reconnect keeps its own 90 s grace" "" \
+    grep -qx 'DEFAULT_GRACE=90' "$PROJECT_ROOT/etc/NetworkManager/dispatcher.d/50-vpn-reconnect"
+
 echo -e "${T_BLUE}Install${T_NC}"
 check "install.sh installs the watcher root-owned (755) into the helper directory" "" \
     bash -c 'grep -q "^TUNNEL_WATCH=\"vpn-tunnel-watch\"" "$0" && grep -q "sudo install -o root -g root -m 755 \"src/\$TUNNEL_WATCH\" \"\$HELPER_DIR/\$TUNNEL_WATCH\"" "$0"' "$PROJECT_ROOT/install.sh"
