@@ -50,6 +50,9 @@ VPN_PID_FILE="${VPN_PID_FILE:-/var/run/openvpn.pid}"
 # Root-owned OpenVPN up/down helper that applies the VPN's DNS via resolvconf
 DNS_HELPER="${VPN_DNS_HELPER:-/usr/local/lib/protonvpn-manager/vpn-dns-update}"
 
+# Root watcher that recovers a dead OpenVPN peer (#373, #379)
+TUNNEL_WATCH="/usr/local/lib/protonvpn-manager/vpn-tunnel-watch"
+
 # Backward compatibility: Check for old credentials filename
 if [[ ! -f $CREDENTIALS_FILE ]] && [[ -f "$CONFIG_DIR/credentials.txt" ]]; then
     echo "⚠️  WARNING: Found old credentials file 'credentials.txt'" >&2
@@ -1432,9 +1435,25 @@ handle_connection_success() {
         fi
     fi
 
+    start_tunnel_watch
+
     notify_event "connection_established" "$profile_name"
     pkill -RTMIN+4 dwmblocks 2> /dev/null || true
 
+    return 0
+}
+
+# Start the dead-peer watcher for this OpenVPN session (#379), with the
+# sudo that started OpenVPN moments ago (no new prompt). Only a root-owned
+# watcher in a root-owned directory is run; none installed: nothing to do.
+# A refused sudo is a warning: the connection itself stands. A watcher
+# already running keeps watching (it follows the new session).
+start_tunnel_watch() {
+    [[ -f $TUNNEL_WATCH && -x $TUNNEL_WATCH ]] || return 0
+    is_root_private "$TUNNEL_WATCH" && is_root_private "${TUNNEL_WATCH%/*}" || return 0
+    if ! sudo -n "$TUNNEL_WATCH" start 2> /dev/null; then
+        echo -e "\033[1;33mWarning: dead-peer recovery could not be started (sudo -n refused); if the VPN server stops answering, this session will not be recovered\033[0m" >&2
+    fi
     return 0
 }
 
