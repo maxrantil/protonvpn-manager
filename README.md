@@ -265,6 +265,9 @@ You're ready to use ProtonVPN Manager. Try these commands:
   (`50-vpn-reconnect`), installed by hand; the NetworkManager DNS drop-in
   (`conf.d/protonvpn-manager-dns.conf`) and the `40-vpn-dns-repair` and
   `41-vpn-server-route` dispatcher hooks, installed by `install.sh`
+- **`src/vpn-tunnel-watch`** - The dead-peer watcher (root), installed by
+  `install.sh` to `/usr/local/lib/protonvpn-manager/`; **`src/vpn-recovery`**
+  is the reconnect code it shares with `50-vpn-reconnect`
 
 **WireGuard** (#223): connect a Proton WireGuard profile by its path:
 
@@ -1172,6 +1175,54 @@ is reconnecting, and at most 3 times in 30 seconds. It logs to syslog (tag
 hand. To remove the hook without uninstalling:
 `sudo rm /etc/NetworkManager/dispatcher.d/41-vpn-server-route` (NetworkManager
 needs no restart).
+
+### When the VPN server stops answering (dead-peer recovery)
+
+A weak link or a server that dies can leave OpenVPN's tunnel and routes in
+place while nothing gets through: the internet just stops (#373). A small
+root watcher, `vpn-tunnel-watch`, follows every OpenVPN session and recovers
+it. It is on by default, needs no kill switch and no `AUTO_RECONNECT`, and
+does not run for WireGuard.
+
+- **Detection:** every 15 s it looks at the tunnel's packet counters. When
+  packets go out and nothing comes back it pings the VPN gateway through the
+  tunnel. After 90 s of failed probes (OpenVPN's own restart gets its 60 s
+  first), the tunnel counts as dead.
+- **Recovery:** it reconnects to the same profile, as auto-reconnect does,
+  retrying after 1, 2 and 5 minutes, then every 5 minutes.
+- **Kill switch off:** the reconnect takes the dead tunnel's routes down at
+  once, so your traffic goes out through the wifi or wired link, **not
+  protected**, until a reconnect succeeds. `vpn status` says so in red, and
+  you get a desktop notification when a session bus is available.
+- **Kill switch on:** traffic stays blocked until the VPN is back.
+
+`vpn status` shows the watcher's state: `watching`, `NOT PASSING TRAFFIC`,
+`RECONNECTING (attempt N, ...)` or `NOT CONNECTED, traffic NOT protected
+(using wlan0; ...)`. With an OpenVPN session and no watcher it says
+`Dead-peer recovery is not running`, and `vpn doctor` warns. `vpn reconnect`
+starts it again. The watcher logs to `~/.local/state/vpn/reconnect.log`
+(lines starting `Dead-peer watch:`).
+
+```bash
+vpn config dead-peer-recovery status   # on (default) or off, and whether it runs
+vpn config dead-peer-recovery off      # stops before its next reconnect attempt
+vpn config dead-peer-recovery on       # from the next connect
+```
+
+`vpn-connector` starts the watcher with the same `sudo` that starts
+OpenVPN (`sudo -n`, no new prompt), and every `vpn` command that connects or
+disconnects stops it first. If your sudo is limited to named commands, allow
+the watcher too, for example in `/etc/sudoers.d/protonvpn-manager`:
+
+```text
+youruser ALL=(root) NOPASSWD: /usr/local/lib/protonvpn-manager/vpn-tunnel-watch start, /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop
+```
+
+**Upgrading with `50-vpn-reconnect` installed:** since #376 the hook loads
+`/usr/local/bin/vpn-recovery`. Run `./install.sh`, then reinstall the hook by
+hand (`sudo install -o root -g root -m 755
+etc/NetworkManager/dispatcher.d/50-vpn-reconnect
+/etc/NetworkManager/dispatcher.d/`). An older hook keeps working on its own.
 
 ## Troubleshooting
 
