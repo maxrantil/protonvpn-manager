@@ -50,8 +50,9 @@ VPN_PID_FILE="${VPN_PID_FILE:-/var/run/openvpn.pid}"
 # Root-owned OpenVPN up/down helper that applies the VPN's DNS via resolvconf
 DNS_HELPER="${VPN_DNS_HELPER:-/usr/local/lib/protonvpn-manager/vpn-dns-update}"
 
-# Root watcher that recovers a dead OpenVPN peer (#373, #379)
-TUNNEL_WATCH="/usr/local/lib/protonvpn-manager/vpn-tunnel-watch"
+# Root watcher that recovers a dead OpenVPN peer (#373, #379). Pointed
+# elsewhere only by tests: sudo matches it by path, and it must be root's
+TUNNEL_WATCH="${VPN_TUNNEL_WATCH:-/usr/local/lib/protonvpn-manager/vpn-tunnel-watch}"
 
 # Backward compatibility: Check for old credentials filename
 if [[ ! -f $CREDENTIALS_FILE ]] && [[ -f "$CONFIG_DIR/credentials.txt" ]]; then
