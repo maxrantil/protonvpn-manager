@@ -125,9 +125,9 @@ OpenVPN, decided for #373:
   Detection therefore takes about 90 to 150 s after the peer dies.
 - **W3 Recovery.** As for OpenVPN (PDR-DEAD-PEER-RECOVERY D4): the same gates,
   the shared reconnect lock with 50, the same kill switch behaviour (X1), the
-  same backoff and the 30 s grace after a `41-vpn-server-route` restore (X2;
-  41 already restores the endpoint route for a WireGuard session and records
-  it under the session's token). The reconnect uses the last profile
+  same backoff and the 30 s grace after a `41-vpn-server-route` restore (X2).
+  *Corrected by the PDR (X3): 41 does not run for WireGuard, so no grace
+  applies and the reconnect starts at once.* The reconnect uses the last profile
   (`vpn custom <profile>.conf`, through `vpn-recovery`'s path and hash
   checks).
   - **A clean fallback:** the cleanup before each attempt takes the dead
