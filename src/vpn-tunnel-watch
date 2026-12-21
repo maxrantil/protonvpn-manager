@@ -54,18 +54,29 @@ NONE_GRACE=30
 # failures (after a resume too, as detection starts over), and during a dead
 # peer the restore is NetworkManager reacting to the dead tunnel, not a cure
 TW_GRACE=30
+# WireGuard (#387, PDR-WIREGUARD-DEAD-PEER D2): a pass with nothing received
+# and at most this many packets sent is idle (keepalives: one every 25 s);
+# a dead tunnel's handshake retries send about one every 5 s
+TW_WG_IDLE_TX=2
+# A live WireGuard tunnel renews its handshake after 120 s, at the next
+# packet (a keepalive within 25 s): older than this, the peer is gone
+TW_WG_DEAD_HANDSHAKE=150
 STABLE_RESET=600
 BACKOFF=(60 120 300)
 TW_STOP_WAIT=10
 
 # === STATE ===
-W_SESSION="" # the adopted session: "<started>:<pid>"
+W_SESSION="" # the adopted session: "<started>:<pid>" or "<started>:wg"
+W_PROTO=""   # openvpn | wireguard
 W_PID=""
 W_STARTED=""
 W_IF=""
 W_GW=""
 W_RX=0
 W_TX=0
+W_TX_PASS=0
+W_AGE_READ=""
+W_AGE_UNKNOWN=0
 W_IFINDEX=""
 W_NOW=0
 W_LAST_PASS=""
@@ -83,7 +94,12 @@ W_CONNECTED_SINCE=0
 W_ACTION=none
 W_NONE_SINCE=""
 TW_SLEEP_FIFO=""
+# The session record (vpn-utils' session_record_load fills it); declared
+# here too, so the watcher's functions work before vpn-utils is loaded
+declare -p SESSION_RECORD > /dev/null 2>&1 || declare -gA SESSION_RECORD=()
 TW_SID=""
+TW_STATE=""
+TW_PROTO=""
 TW_IF=""
 TW_PID=""
 TW_STARTED=""
@@ -116,37 +132,67 @@ tw_counters() {
 tw_record_started() {
     local line
     TW_STARTED=""
+    TW_STATE=""
     [[ -f $SESSION_DIR/vpn.state && ! -L $SESSION_DIR/vpn.state ]] || return 1
     while IFS= read -r line; do
         [[ $line == started=* ]] && TW_STARTED=${line#started=}
+        [[ $line == state=* ]] && TW_STATE=${line#state=}
     done < "$SESSION_DIR/vpn.state" 2> /dev/null
     [[ -n $TW_STARTED ]]
 }
 
-# TW_SID: "<started>:<pid>" for this tool's OpenVPN session, "none" when
-# there is none, "other" for a WireGuard or a pending session. An unchanged
-# session is recognised with builtins; anything else gets the full checks
-# (session_record_load, openvpn_is_ours from vpn-utils)
+# TW_SID: "<started>:<pid>" for this tool's OpenVPN session,
+# "<started>:wg" for its WireGuard session (#387), "none" when there is
+# none, "other" for a pending setup or another record. TW_PROTO says which.
+# An unchanged session is recognised with builtins (for WireGuard: its
+# link still there and the record's start unchanged; the link's type is
+# checked on the full path only); anything else gets the full checks
+# (session_record_load, openvpn_is_ours, wg_is_ours from vpn-utils)
 tw_session() {
-    local comm=""
-    if [[ -n $W_PID ]] && read -r comm < "$VPN_PROC_DIR/$W_PID/comm" 2> /dev/null &&
+    local comm="" ifindex=""
+    if [[ $W_PROTO == wireguard ]]; then
+        # The same link (its index, when known) and the same record, still up
+        if [[ -e $SYS_NET/$W_IF ]] &&
+            { [[ -z $W_IFINDEX ]] || { read -r ifindex < "$SYS_NET/$W_IF/ifindex" 2> /dev/null && [[ $ifindex == "$W_IFINDEX" ]]; }; } &&
+            tw_record_started && [[ $TW_STARTED == "$W_STARTED" && $TW_STATE == up ]]; then
+            TW_SID=$W_SESSION
+            TW_IF=$W_IF
+            TW_PROTO=wireguard
+            return 0
+        fi
+    elif [[ -n $W_PID ]] && read -r comm < "$VPN_PROC_DIR/$W_PID/comm" 2> /dev/null &&
         [[ $comm == openvpn ]] && tw_record_started && [[ $TW_STARTED == "$W_STARTED" ]]; then
         TW_SID=$W_SESSION
         TW_IF=$W_IF
+        TW_PROTO=openvpn
         return 0
     fi
     TW_SID=none
+    TW_PROTO=""
     session_record_load "$SESSION_DIR" || return 0
-    if [[ ${SESSION_RECORD[protocol]:-} != openvpn || ${SESSION_RECORD[state]:-} != up ]]; then
+    if [[ ${SESSION_RECORD[state]:-} != up ]]; then
         TW_SID=other
         return 0
     fi
-    openvpn_is_ours || return 0
-    TW_PID=$(openvpn_pid_read "$VPN_PID_FILE")
-    [[ -n $TW_PID ]] || return 0
-    TW_STARTED=${SESSION_RECORD[started]}
-    TW_IF=${SESSION_RECORD[interface]:-tun0}
-    TW_SID="$TW_STARTED:$TW_PID"
+    case ${SESSION_RECORD[protocol]:-} in
+        openvpn)
+            openvpn_is_ours || return 0
+            TW_PID=$(openvpn_pid_read "$VPN_PID_FILE")
+            [[ -n $TW_PID ]] || return 0
+            TW_STARTED=${SESSION_RECORD[started]}
+            TW_IF=${SESSION_RECORD[interface]:-tun0}
+            TW_SID="$TW_STARTED:$TW_PID"
+            TW_PROTO=openvpn
+            ;;
+        wireguard)
+            wg_is_ours || return 0
+            TW_STARTED=${SESSION_RECORD[started]}
+            TW_IF=${SESSION_RECORD[interface]:-wgproton0}
+            TW_SID="$TW_STARTED:wg"
+            TW_PROTO=wireguard
+            ;;
+        *) TW_SID=other ;;
+    esac
 }
 
 # === STATE CHANGES ===
@@ -208,12 +254,15 @@ tw_clear_failures() {
     W_FIRST_FAIL=""
     W_FAILS=0
     W_RX_AT_FAIL=""
+    W_AGE_READ=""
+    W_AGE_UNKNOWN=0
 }
 
 # Take the counters as the new baseline (a new tunnel or a new session)
 tw_baseline() {
     W_RX=$TW_RX
     W_TX=$TW_TX
+    W_TX_PASS=$TW_TX
     W_IFINDEX=$TW_IFINDEX
     W_LAST_PROBE=$W_NOW
     tw_clear_failures
@@ -221,8 +270,10 @@ tw_baseline() {
 
 tw_adopt() {
     W_SESSION=$TW_SID
-    W_PID=${TW_SID#*:}
+    W_PROTO=${TW_PROTO:-openvpn}
     W_STARTED=${TW_SID%%:*}
+    W_PID=""
+    [[ $W_PROTO == wireguard ]] || W_PID=${TW_SID#*:}
     W_IF=$TW_IF
     if tw_counters; then
         tw_baseline
@@ -230,7 +281,13 @@ tw_adopt() {
         TW_RX=0 TW_TX=0 TW_IFINDEX=""
         tw_baseline
     fi
-    W_GW=$(tw_gateway 2> /dev/null || true)
+    # The VPN's DNS server, for the check after a fallback: OpenVPN's
+    # gateway, or the WireGuard session's DNS (Proton's in-tunnel address)
+    if [[ $W_PROTO == wireguard ]]; then
+        W_GW=${SESSION_RECORD[dns]:-}
+    else
+        W_GW=$(tw_gateway 2> /dev/null || true)
+    fi
     W_CONNECTED_SINCE=$W_NOW
     if ((W_RECOVERING)); then
         tw_log INFO "recovered: a new session on $W_IF after $W_ATTEMPT attempt(s)"
@@ -273,7 +330,12 @@ watch_step() {
     tw_session
     [[ $TW_SID == none ]] || W_NONE_SINCE=""
     case $TW_SID in
-        other) return 0 ;;
+        other)
+            # While recovering, a pending record left by a reconnect that was
+            # killed is the cleanup's to remove: keep recovering
+            ((W_RECOVERING)) && W_ACTION=recover
+            return 0
+            ;;
         none)
             if ((W_RECOVERING)); then
                 W_ACTION=recover
@@ -302,9 +364,12 @@ watch_step() {
             return 0
         fi
         tw_count_failure
-        tw_check_dead
+        tw_check_dead no-link
         return 0
     fi
+    # Sent since the previous pass (WireGuard's idle rule)
+    local sent=$((TW_TX - W_TX_PASS))
+    W_TX_PASS=$TW_TX
     if [[ $TW_IFINDEX != "$W_IFINDEX" ]] || ((TW_RX < W_RX)); then
         tw_baseline
         return 0
@@ -329,9 +394,15 @@ watch_step() {
         return 0
     fi
 
-    # Nothing received. Idle (nothing sent either, no failure pending):
-    # a probe at most every IDLE_PROBE_EVERY seconds
-    if [[ -z $W_FIRST_FAIL ]] && ((TW_TX == W_TX)) && ((W_NOW - W_LAST_PROBE < IDLE_PROBE_EVERY)); then
+    # Nothing received. Idle (no failure pending, and nothing sent, or for
+    # WireGuard keepalives only): a probe at most every IDLE_PROBE_EVERY s
+    local idle=0
+    if [[ $W_PROTO == wireguard ]]; then
+        ((sent <= TW_WG_IDLE_TX)) && idle=1
+    else
+        ((TW_TX == W_TX)) && idle=1
+    fi
+    if [[ -z $W_FIRST_FAIL ]] && ((idle)) && ((W_NOW - W_LAST_PROBE < IDLE_PROBE_EVERY)); then
         return 0
     fi
     W_TX=$TW_TX
@@ -360,13 +431,49 @@ tw_count_failure() {
 }
 
 # Dead: DEAD_AFTER seconds since the first failure, MIN_FAILS failures,
-# and nothing received since the first one
+# and nothing received since the first one. For WireGuard also a handshake
+# older than TW_WG_DEAD_HANDSHAKE, unless its link is gone (no-link)
+# Args: $1 = no-link when the interface has disappeared (optional)
 tw_check_dead() {
     if [[ -n $W_FIRST_FAIL ]] && ((W_FAILS >= MIN_FAILS && W_NOW - W_FIRST_FAIL >= DEAD_AFTER && TW_RX == W_RX_AT_FAIL)); then
+        if [[ $W_PROTO == wireguard && ${1:-} != no-link ]] && ! tw_handshake_stale; then
+            return 0
+        fi
         tw_log WARN "$W_IF has not been passing traffic for $((W_NOW - W_FIRST_FAIL)) s ($W_FAILS failed checks): the peer is dead"
         W_RECOVERING=1
         W_ACTION=recover
     fi
+}
+
+# Is the WireGuard handshake older than TW_WG_DEAD_HANDSHAKE? An age that
+# can't be read is unknown, never stale: logged once per incident, read
+# again at most every IDLE_PROBE_EVERY seconds
+tw_handshake_stale() {
+    local age
+    if ((W_AGE_UNKNOWN)) && [[ -n $W_AGE_READ ]] && ((W_NOW - W_AGE_READ < IDLE_PROBE_EVERY)); then
+        return 1
+    fi
+    W_AGE_READ=$W_NOW
+    age=$(tw_handshake_age 2> /dev/null) || age=""
+    if [[ ! $age =~ ^[0-9]{1,12}$ ]]; then
+        ((W_AGE_UNKNOWN)) || tw_log WARN "$W_IF passes nothing, but its WireGuard handshake age is unknown (wg show failed): not reconnecting on that alone"
+        W_AGE_UNKNOWN=1
+        return 1
+    fi
+    W_AGE_UNKNOWN=0
+    ((10#$age > TW_WG_DEAD_HANDSHAKE))
+}
+
+# The age in seconds of W_IF's latest WireGuard handshake, or nothing (no
+# handshake, or wg failed). latest-handshakes prints the peer's public key
+# and an epoch only: never a command that prints keys
+tw_handshake_age() {
+    local key epoch now
+    [[ $W_IF =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ ]] || return 0
+    read -r key epoch < <(timeout 5 wg show "$W_IF" latest-handshakes 2> /dev/null 9>&- 200>&-) || return 0
+    [[ -n $key && $epoch =~ ^[1-9][0-9]{0,11}$ ]] || return 0
+    printf -v now '%(%s)T' -1
+    echo $((now - epoch < 0 ? 0 : now - epoch))
 }
 
 # Is a reconnect running (50-vpn-reconnect or this watcher holds the lock)?

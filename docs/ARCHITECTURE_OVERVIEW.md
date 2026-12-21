@@ -188,7 +188,7 @@ vpn list                # List available servers
 | `vpn-kill-switch` | iptables kill switch, DNS guard and IPv6 guard; allows only the profile's servers |
 | `vpn-utils` | Shared helpers for the CLI, the kill switch and the root hooks (validation, routes, config reader) |
 | `vpn-recovery` | Root-only recovery code: the profile checks and the reconnect that `50-vpn-reconnect` and `vpn-tunnel-watch` run, sourced after a root-ownership check (#376) |
-| `vpn-tunnel-watch` | Dead-peer recovery (root, in `/usr/local/lib/protonvpn-manager/`): follows each OpenVPN session and reconnects one that stops passing traffic (#379, #381) |
+| `vpn-tunnel-watch` | Dead-peer recovery (root, in `/usr/local/lib/protonvpn-manager/`): follows each OpenVPN session, and a WireGuard one too (#387; nothing starts it for WireGuard until the follow-up PR), and reconnects one that stops passing traffic (#379, #381) |
 | `vpn-validators` | Input validation before anything runs with privileges |
 | `vpn-dns-update` | OpenVPN up/down helper: the VPN's DNS through resolvconf (root-owned) |
 | `vpn-doctor` | `vpn doctor`: health checks |
@@ -233,7 +233,8 @@ Result ← vpn-connector ← Optimal server selection ← scoring + cache
 
 ```text
 vpn-connector (OpenVPN up) → sudo -n vpn-tunnel-watch start → one watcher per machine
-     every 15 s: tun0 counters → probe through the tunnel when nothing comes back
+     every 15 s: tun0/wgproton0 counters → probe through the tunnel when nothing comes back
+     WireGuard: keepalives only = idle; dead also needs a handshake older than 150 s
      90 s dead → vpn-recovery: cleanup + reconnect (kill switch kept if on)
      state → /run/protonvpn-manager-watch/state → vpn status, vpn doctor
 vpn connect/disconnect/cleanup/... → vpn-tunnel-watch stop (before anything else)

@@ -1283,12 +1283,16 @@ watch_state_current() {
         ${WATCH_STATE[session]:-} == "$started" ]]
 }
 
-# The started= value of this tool's OpenVPN session record, or nothing
-openvpn_session_started() {
+# The started= value of this tool's VPN session record (OpenVPN or
+# WireGuard, #387), or nothing
+vpn_session_started() {
     session_record_load "${VPN_SESSION_DIR:-/run/protonvpn-manager-session}" || return 0
-    [[ ${SESSION_RECORD[protocol]:-} == openvpn ]] || return 0
+    [[ ${SESSION_RECORD[protocol]:-} == openvpn || ${SESSION_RECORD[protocol]:-} == wireguard ]] || return 0
     printf '%s\n' "${SESSION_RECORD[started]:-}"
 }
+
+# The name before #387, for a vpn-manager or vpn-doctor installed earlier
+openvpn_session_started() { vpn_session_started; }
 
 # The uplink's interface: the device of the default route, or nothing
 uplink_device() {
