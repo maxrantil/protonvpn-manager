@@ -71,7 +71,17 @@ printf '#!/bin/bash\nexit 1\n' > "$FAKES/pgrep"
 # openvpn: only for the dependency check (Ubuntu keeps it in /usr/sbin,
 # outside this test's PATH)
 printf '#!/bin/bash\nexit 0\n' > "$FAKES/openvpn"
-printf '#!/bin/bash\nexit 0\n' > "$FAKES/resolvconf"
+# resolvconf: -i lists the entries in $STATE/dns_entries; -d removes one
+# (recorded in the log); anything else succeeds
+cat > "$FAKES/resolvconf" << 'EOF'
+#!/bin/bash
+case $1 in
+    -i) cat "$STATE/dns_entries" 2> /dev/null ;;
+    -f) [[ $2 == -d ]] && echo "resolvconf -d $3" >> "$LOG" && sed -i "/^$3\$/d" "$STATE/dns_entries" 2> /dev/null ;;
+esac
+exit 0
+EOF
+chmod +x "$FAKES/resolvconf"
 # ip: $STATE/link = wgproton0 exists; $STATE/foreign = another program's
 # wireguard link wg0 exists; routes in $STATE/routes
 cat > "$FAKES/ip" << 'EOF'
@@ -292,6 +302,26 @@ connect > /dev/null
 out=$(in_env "source '$SRC/vpn-manager' > /dev/null 2>&1; set +e; hierarchical_process_cleanup() { return 0; }; full_cleanup")
 check "vpn cleanup after a crash also removes the endpoint route the record names" "$(cat "$STATE/routes") | $(grep 'route' "$LOG" | tr '\n' ' ')" \
     bash -c '[[ ! -s $0/routes && ! -e $0/link && ! -e $1/vpn.state ]]' "$STATE" "$SESSION"
+# The dead-peer watcher's reconnect runs vpn cleanup first: a WireGuard
+# session's DNS entry must go with it (#387, PDR-WIREGUARD-DEAD-PEER D5)
+reset
+connect > /dev/null
+echo wgproton0.protonvpn > "$STATE/dns_entries"
+: > "$LOG"
+out=$(in_env "source '$SRC/vpn-manager' > /dev/null 2>&1; set +e; hierarchical_process_cleanup() { return 0; }; full_cleanup")
+check "vpn cleanup on a WireGuard session removes its DNS entry (wgproton0.protonvpn) (#387)" \
+    "$(grep -E 'resolvconf|dns' "$LOG" | tr '\n' ' ') entries: $(cat "$STATE/dns_entries")" \
+    bash -c '[[ ! -s $0/dns_entries && ! -e $0/link && ! -e $1/vpn.state ]]' "$STATE" "$SESSION"
+# After a network change the endpoint route a teardown restores can be
+# stale: the next connect (the watcher's reconnect) replaces it with one
+# through the current gateway (ip route replace; the fake ip appends) (#387)
+reset
+echo "149.50.216.205/32 via 192.0.2.77 dev eth9" > "$STATE/routes"
+: > "$LOG"
+out=$(connect)
+check "a stale endpoint route from before does not stop the next connect, which replaces it (#387)" \
+    "$out | $(grep 'route replace 149' "$LOG")" \
+    bash -c '[[ $0 == *rc=0* ]] && grep -qx "ip -4 route replace 149.50.216.205/32 via 192.0.2.1 dev wlan0" "$1"' "$out" "$LOG"
 reset
 touch "$STATE/link" "$STATE/not_wg"
 : > "$LOG"
