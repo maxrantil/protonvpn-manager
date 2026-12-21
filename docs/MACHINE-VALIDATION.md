@@ -244,7 +244,7 @@ seconds (default 90; #308).
 ```bash
 sudo install -o root -g root -m 755 etc/elogind/system-sleep/50-vpn-sleep /lib/elogind/system-sleep/
 sudo install -o root -g root -m 755 etc/NetworkManager/dispatcher.d/50-vpn-reconnect /etc/NetworkManager/dispatcher.d/
-vpn-manager config auto-reconnect on      # requires the kill switch to be enabled
+vpn config auto-reconnect on      # requires the kill switch to be enabled
 ```
 
 - [ ] Suspend and resume while connected with `--kill-switch`: it reconnects.

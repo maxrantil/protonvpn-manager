@@ -150,9 +150,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   blocked. `vpn status` shows the watcher's state (including the fallback,
   in red), `vpn doctor` warns when it is not running, and
   `vpn config dead-peer-recovery on|off|status` sets it (on by default).
-  `vpn config` now reaches the settings (it was only `vpn-manager config`).
   If `50-vpn-reconnect` is installed, reinstall it by hand after
-  `./install.sh`: it now loads `/usr/local/bin/vpn-recovery`.
+  `./install.sh` (README, dead-peer recovery).
+- **`vpn config`** (#381) reaches the settings from the `vpn` command; they
+  were only reachable as `vpn-manager config`.
 - **WireGuard** (#223, #361): `vpn custom <profile>.conf` connects a Proton
   WireGuard profile. The tool sets up `wgproton0` itself (no `wg-quick`, no
   policy rules, so Tailscale DNS keeps working), and status, doctor,
