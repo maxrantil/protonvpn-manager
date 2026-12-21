@@ -190,6 +190,13 @@ remove_vpn_directory() {
 			fi
 		fi
 	done
+	# The dead-peer watcher (#379): stopped, then removed
+	if [[ -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch ]]; then
+		sudo /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop 2>/dev/null || true
+		if sudo rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch; then
+			removed=$((removed + 1))
+		fi
+	fi
 	if [[ -f /usr/local/lib/protonvpn-manager/vpn-dns-update ]]; then
 		if sudo rm -f /usr/local/lib/protonvpn-manager/vpn-dns-update; then
 			removed=$((removed + 1))
