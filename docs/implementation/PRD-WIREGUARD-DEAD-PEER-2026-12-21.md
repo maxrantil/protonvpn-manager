@@ -1,9 +1,9 @@
 # PRD: Recover from a dead WireGuard peer, as for OpenVPN
 
-**Document Version**: 0.2 (revised after agent review)
+**Document Version**: 0.2 (revised after agent review; approved)
 **Date**: 2026-12-21
 **Author**: Doctor Hubert (with Claude Code assistance)
-**Status**: Draft, awaiting Doctor Hubert's approval
+**Status**: Approved 2026-12-21 by Doctor Hubert (v0.2), with the recommended answers to all four open questions
 **Related**: #373 (OpenVPN dead-peer recovery, done), PRD/PDR-DEAD-PEER-RECOVERY-2026-12-20, PRD/PDR-WIREGUARD-2026-12-16
 
 ---
@@ -207,7 +207,7 @@ OpenVPN, decided for #373:
 - **Tailscale DNS:** WireGuard sessions have disturbed Tailscale's DNS
   before. W8's checks cover it.
 
-### Open Questions for Doctor Hubert
+### Open Questions for Doctor Hubert (answered 2026-12-21: all as recommended)
 
 1. **Detection:** option B, the OpenVPN rule plus a handshake older than 150 s
    (about 90–150 s to detect)? Recommended: yes.
