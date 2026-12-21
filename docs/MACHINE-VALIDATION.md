@@ -651,22 +651,25 @@ no server address. To keep the session for the checks below, `touch
 > covered by the namespace lab (a wrong server key times out and rolls back);
 > not yet run live.
 
-## 14. Dead-peer recovery (#373, #383)
+## 14. Dead-peer recovery (#373, #383, #390)
 
-Needs an OpenVPN session of this tool with the dead-peer watcher running
-(`vpn status` shows `Dead-peer recovery: watching`; `vpn reconnect` starts
-it). Run each case in a terminal of its own: the "on" case blocks all
-traffic, this session's too, until the VPN is back.
+Needs an OpenVPN or WireGuard session of this tool with the dead-peer
+watcher running (`vpn status` shows `Dead-peer recovery: watching`; a fresh
+connect starts it). Run each case in a terminal of its own: the "on" case
+blocks all traffic, this session's too, until the VPN is back.
 
 ```bash
-./install.sh && vpn reconnect
+./install.sh && vpn reconnect      # or: vpn custom <WireGuard profile>
 tests/live/dead-peer-gate.sh off   # the kill switch must be off
 tests/live/dead-peer-gate.sh on    # turns the kill switch on for the run
+tests/live/dead-peer-gate.sh idle  # 10 min, nothing dropped: no false alarm
 ```
 
-The gate drops the replies from every server address of the connected
-profile (one tagged iptables INPUT rule each: packets still go out, nothing
-comes back, as with a dead server). A root watchdog, armed first, removes
+The gate reads the session's protocol from its record. It drops the replies
+from every server address (OpenVPN: the profile's `remote` lines;
+WireGuard: the record's endpoint, never the profile with its key), one
+tagged iptables INPUT rule each: packets still go out, nothing comes back,
+as with a dead server. `idle` changes nothing. A root watchdog, armed first, removes
 those rules and puts the kill switch back after 15 minutes whatever happens;
 it leaves as soon as the run is done. It prints only the server addresses.
 
@@ -677,6 +680,11 @@ it leaves as soon as the run is done. It prints only the server addresses.
 - [ ] `on`: reconnecting, never a fallback; no IPv4, IPv6 or DNS out while
       reconnecting; `vpn status` says RECONNECTING; the VPN comes back by
       itself and the kill switch is off again.
+- [ ] `idle`: 10 minutes with no false alarm; for WireGuard the largest
+      handshake age seen stays under 150 s.
+- [ ] WireGuard: `off`, `on` and `idle` as above, and a day of normal use
+      with no "the peer is dead" line in `reconnect.log` without a real
+      outage.
 
 > **2026-12-21** (se-au-01, five server addresses, phone hotspot, Tailscale
 > running, OpenVPN with DCO):

@@ -142,6 +142,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Dead-peer recovery for WireGuard** (#387, #390): the watcher now also
+  follows WireGuard sessions. A WireGuard tunnel counts as dead after 90 s
+  of failed probes and a last handshake older than 150 s; keepalives alone
+  count as idle. Recovery, status and the setting are the same as for
+  OpenVPN. `tests/live/dead-peer-gate.sh` gains WireGuard and an `idle`
+  mode.
 - **Dead-peer recovery** (#373, #376, #379, #381): when the OpenVPN server
   stops answering and the tunnel passes nothing for 90 s, a root watcher
   (`vpn-tunnel-watch`, installed by `install.sh`) reconnects, with or

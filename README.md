@@ -1183,18 +1183,23 @@ needs no restart).
 
 If the VPN server stops answering, your internet can freeze while the VPN
 still looks connected (#373). Dead-peer recovery notices and reconnects: a
-small root watcher, `vpn-tunnel-watch`, follows every OpenVPN session. It is
-on by default, needs no kill switch and no `AUTO_RECONNECT`, and does not run
-for WireGuard.
+small root watcher, `vpn-tunnel-watch`, follows every OpenVPN and WireGuard
+session (#390). It is on by default and needs no kill switch and no
+`AUTO_RECONNECT`.
 
 - **Detection:** every 15 s it looks at the tunnel's packet counters. When
   packets go out and nothing comes back it pings the VPN gateway through the
   tunnel. After 90 s of failed probes (OpenVPN's own restart gets its 60 s
-  first), the tunnel counts as dead.
+  first), the tunnel counts as dead. A WireGuard tunnel also needs its last
+  handshake to be older than 150 s (a live one renews it every 2 minutes);
+  WireGuard's keepalives alone (nothing coming back) count as idle, not as
+  a failure.
 - **Recovery:** it reconnects to the same profile, as auto-reconnect does,
   retrying after 1, 2 and 5 minutes, then every 5 minutes. Right after
   `41-vpn-server-route` restored the server route it waits 30 s first,
-  giving OpenVPN a chance to recover by itself.
+  giving OpenVPN a chance to recover by itself (41 doesn't run for
+  WireGuard, so a WireGuard reconnect starts at once). A WireGuard profile
+  has one server: while that server stays dead, so does every reconnect.
 - **Kill switch off:** your traffic is **NOT protected** until a reconnect
   succeeds. The reconnect takes the dead tunnel's routes down at once, so
   traffic bypasses the VPN through the wifi or wired link. `vpn status` says
@@ -1210,8 +1215,8 @@ for WireGuard.
 - `NOT CONNECTED, traffic NOT protected: it bypasses the VPN through wlan0 (reconnecting, attempt 2, next try at 14:05)`
 - `Dead-peer recovery: off (...)`
 
-With an OpenVPN session and no watcher it says `Dead-peer recovery is not
-running`, and `vpn doctor` warns. `vpn reconnect` starts it again. The
+With an OpenVPN or WireGuard session and no watcher it says `Dead-peer
+recovery is not running`, and `vpn doctor` warns. `vpn reconnect` starts it again. The
 watcher logs to `~/.local/state/vpn/reconnect.log` (lines starting
 `Dead-peer watch:`).
 
@@ -1221,11 +1226,12 @@ vpn config dead-peer-recovery off      # stops before its next reconnect attempt
 vpn config dead-peer-recovery on       # from the next connect
 ```
 
-The live check (both kill switch cases, with the results) is in
+The live check (both kill switch cases and an idle run, for OpenVPN and
+WireGuard, with the results) is in
 [docs/MACHINE-VALIDATION.md](docs/MACHINE-VALIDATION.md) §14.
 
-`vpn-connector` starts the watcher with the same `sudo` that starts
-OpenVPN (`sudo -n`, no new prompt), and every `vpn` command that connects or
+`vpn-connector` starts the watcher after an OpenVPN or WireGuard connect,
+with the same `sudo` the connect used (`sudo -n`, no new prompt), and every `vpn` command that connects or
 disconnects stops it first. If your sudo is limited to named commands, allow
 the watcher too, for example in `/etc/sudoers.d/protonvpn-manager`:
 
