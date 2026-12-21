@@ -1192,7 +1192,9 @@ for WireGuard.
   tunnel. After 90 s of failed probes (OpenVPN's own restart gets its 60 s
   first), the tunnel counts as dead.
 - **Recovery:** it reconnects to the same profile, as auto-reconnect does,
-  retrying after 1, 2 and 5 minutes, then every 5 minutes.
+  retrying after 1, 2 and 5 minutes, then every 5 minutes. Right after
+  `41-vpn-server-route` restored the server route it waits 30 s first,
+  giving OpenVPN a chance to recover by itself.
 - **Kill switch off:** your traffic is **NOT protected** until a reconnect
   succeeds. The reconnect takes the dead tunnel's routes down at once, so
   traffic bypasses the VPN through the wifi or wired link. `vpn status` says
