@@ -156,7 +156,7 @@ On a dead tunnel, the watcher does this at each attempt:
    - a speedtest running (`speedtest_running`);
    - a `pending` setup;
    - 41's lock and its grace period (`wait_for_server_route`,
-     `in_restore_grace`);
+     `in_restore_grace`), 30 s for the watcher (X2);
    - its own backoff.
 
    If any of them blocks, it waits for the next pass. 50's `AUTO_RECONNECT` and
@@ -471,6 +471,16 @@ release.
     attempt, even when the next connect would have succeeded. The user chose
     availability over protection by turning the kill switch off.
   - **Alternative not taken:** hold off the `cleanup` until 120 s.
+- **X2 (asked for by Doctor Hubert, 2026-12-21, #385).** The watcher waits
+  30 s after a server route restore by `41-vpn-server-route`, not 41's 90 s
+  (`50-vpn-reconnect` keeps 90 s).
+  - **Found live (#383):** during a dead peer, NetworkManager's connectivity
+    check fails and 41 restores the routes. With 90 s, the recovery started
+    at about 195 s in two of four runs, close to PRD criterion 1 (240 s).
+  - **Why 30 s is enough:** the watcher acts only after 90 s of failures,
+    after a resume too (detection starts over), so 41's resume grace has
+    mostly run out by then. During a dead peer the restore is a reaction to
+    the dead tunnel, not its cure.
 
 ## 9. Requirement trace
 

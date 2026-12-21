@@ -48,6 +48,12 @@ SUSPEND_GAP=45
 # No session for this long, with nothing reconnecting: someone else
 # stopped the VPN (a reconnect's cleanup leaves a short gap)
 NONE_GRACE=30
+# After 41-vpn-server-route restores the server route, a reconnect waits
+# this long for OpenVPN to recover by itself (#385). Shorter than
+# 50-vpn-reconnect's 90 s: the watcher acts only after DEAD_AFTER seconds of
+# failures (after a resume too, as detection starts over), and during a dead
+# peer the restore is NetworkManager reacting to the dead tunnel, not a cure
+TW_GRACE=30
 STABLE_RESET=600
 BACKOFF=(60 120 300)
 TW_STOP_WAIT=10
@@ -603,8 +609,8 @@ tw_setup() {
     RESTORED_FILE="$RUN_DIR/server-route.restored"
     # shellcheck disable=SC2034  # read by vpn-recovery
     USER_RUNTIME_BASE="/run/user"
-    # shellcheck disable=SC2034  # read by vpn-recovery
-    GRACE=90
+    # shellcheck disable=SC2034  # read by vpn-recovery (in_restore_grace)
+    GRACE=$TW_GRACE
     # shellcheck disable=SC2034  # read by openvpn_is_ours
     VPN_SESSION_PROFILE="$SESSION_DIR/profile.ovpn"
     # shellcheck disable=SC2034  # read by vpn_is_healthy
