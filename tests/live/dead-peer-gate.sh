@@ -1,19 +1,26 @@
 #!/bin/bash
-# ABOUTME: Live dead-peer gate (#383, PDR-DEAD-PEER-RECOVERY §6): drop the VPN server's replies, watch the watcher recover
+# ABOUTME: Live dead-peer gate (#383, #390): drop the VPN server's replies (OpenVPN or WireGuard), watch the watcher recover
 # ABOUTME: Run by hand only, while connected; a root watchdog removes the drop and restores the kill switch whatever happens
 
-# Usage: tests/live/dead-peer-gate.sh off|on
-#   off  with the kill switch off: expect "not passing traffic", then the
-#        fallback (traffic NOT protected, through the uplink) within 240 s
-#   on   with the kill switch on (turned on for the run, back off after):
-#        expect "reconnecting" and nothing leaving outside the tunnel
-# Then the drop is removed and the VPN must come back by itself.
+# Usage: tests/live/dead-peer-gate.sh off|on|idle
+#   off   with the kill switch off: expect "not passing traffic", then the
+#         fallback (traffic NOT protected, through the uplink) within 240 s
+#   on    with the kill switch on (turned on for the run, back off after):
+#         expect "reconnecting" and nothing leaving outside the tunnel
+#   idle  10 minutes on a healthy session, nothing dropped: the watcher must
+#         never report a problem; for WireGuard, the largest handshake age
+#         seen must stay under the watcher's 150 s
+# For off and on the drop is then removed and the VPN must come back by
+# itself.
 #
-# What it changes, all undone at the end and by the watchdog: one iptables
-# INPUT rule per server address of the connected profile, dropping that
-# address's replies (packets still go out, nothing comes back: a dead
-# peer), and, for "on", the kill switch. It reads only the profile's
-# `remote` lines and prints only the server addresses.
+# What off and on change, all undone at the end and by the watchdog: one
+# iptables INPUT rule per server address, dropping that address's replies
+# (packets still go out, nothing comes back: a dead peer), and, for "on",
+# the kill switch. The session record (root's, readable by the user's
+# group) says OpenVPN or WireGuard. OpenVPN: the addresses are the
+# profile's `remote` lines. WireGuard: the record's endpoint; the
+# WireGuard profile, which holds the private key, is never read. Only the
+# server addresses are printed.
 
 set -u
 
@@ -23,7 +30,12 @@ RUN_TAG="dead-peer-gate-$$"
 DONE_FLAG=/run/protonvpn-manager-dead-peer-gate.$$.done
 WATCHDOG_SECONDS=900
 STATE_FILE=/run/protonvpn-manager-watch/state
-SESSION_LOG=/run/protonvpn-manager-session/openvpn.log
+SESSION_DIR=/run/protonvpn-manager-session
+SESSION_LOG=$SESSION_DIR/openvpn.log
+RECORD=$SESSION_DIR/vpn.state
+# idle: how long, and the watcher's WireGuard handshake limit
+IDLE_SECONDS=600
+WG_DEAD_HANDSHAKE=150
 # PRD criterion 1: working internet again within 4 minutes
 FALLBACK_DEADLINE=240
 # After the drop is removed: the next try may be 5 minutes away, and a
@@ -49,8 +61,8 @@ watch_session() {
     sed -n 's/^session=//p' "$STATE_FILE" 2> /dev/null | head -1
 }
 
-if [[ $CASE != off && $CASE != on ]]; then
-    echo "Usage: $0 off|on   (the kill switch during the run)" >&2
+if [[ $CASE != off && $CASE != on && $CASE != idle ]]; then
+    echo "Usage: $0 off|on|idle   (off/on: the kill switch during a drop; idle: no drop)" >&2
     exit 2
 fi
 VPN=$(command -v vpn) || {
@@ -70,10 +82,28 @@ if pgrep -f 'dead-peer-gate [0-9]' > /dev/null 2>&1; then
     echo "Another gate's watchdog is still waiting: try again later" >&2
     exit 2
 fi
-if ! pgrep -f '(^|/)openvpn .*--config' > /dev/null 2>&1; then
-    echo "No OpenVPN session: 'vpn connect' first" >&2
-    exit 2
-fi
+# The session: its record says which protocol
+proto=$(sed -n 's/^protocol=//p' "$RECORD" 2> /dev/null | head -1)
+case $proto in
+    openvpn)
+        tunnel_if=tun0
+        if ! pgrep -f '(^|/)openvpn .*--config' > /dev/null 2>&1; then
+            echo "The OpenVPN session is not running: 'vpn connect' first" >&2
+            exit 2
+        fi
+        ;;
+    wireguard)
+        tunnel_if=wgproton0
+        if ! ip link show wgproton0 > /dev/null 2>&1; then
+            echo "The WireGuard session has no wgproton0: connect first" >&2
+            exit 2
+        fi
+        ;;
+    *)
+        echo "No VPN session of this tool: connect first" >&2
+        exit 2
+        ;;
+esac
 if [[ $(watch_state) != connected ]]; then
     echo "The dead-peer watcher is not watching (vpn status): 'vpn reconnect' first" >&2
     exit 2
@@ -83,22 +113,85 @@ if [[ $("$VPN" config dead-peer-recovery status 2> /dev/null) != *ON* ]]; then
     exit 2
 fi
 
-# The server addresses: the profile's remote lines (IPv4 only), or the
-# address OpenVPN talks to now
-profile=$(head -1 "$HOME/.local/state/vpn/last_profile" 2> /dev/null)
-mapfile -t servers < <(grep -E '^remote [0-9.]+ ' "$profile" 2> /dev/null | awk '{print $2}' | sort -u |
-    grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$')
-if ((${#servers[@]} == 0)); then
-    mapfile -t servers < <(grep -oE 'link remote: \[AF_INET\][0-9.]+' "$SESSION_LOG" 2> /dev/null | tail -1 | grep -oE '[0-9.]+$')
+# idle: watch a healthy session for IDLE_SECONDS; nothing changes, so no
+# watchdog and no rule. For WireGuard the handshake age is read as root
+# (latest-handshakes: a public key and a time, never a private key)
+run_idle() {
+    local t0=$SECONDS st epoch now age max_age=0 problem=""
+    echo "Dead-peer live gate, idle ($proto): watching for $((IDLE_SECONDS / 60)) min, nothing dropped"
+    if [[ $proto == wireguard ]]; then
+        sudo -v || return 2
+    fi
+    while ((SECONDS - t0 < IDLE_SECONDS)); do
+        st=$(watch_state)
+        if [[ $st != connected && -z $problem ]]; then
+            problem="$st at +$((SECONDS - t0)) s"
+            info "+$((SECONDS - t0)) s: $st"
+        fi
+        if [[ $proto == wireguard ]]; then
+            epoch=$(sudo -n wg show wgproton0 latest-handshakes 2> /dev/null | awk 'NR == 1 { print $2 }')
+            if [[ $epoch =~ ^[1-9][0-9]{0,11}$ ]]; then
+                printf -v now '%(%s)T' -1
+                age=$((now - epoch))
+                ((age > max_age)) && max_age=$age
+            fi
+        fi
+        sleep 5
+    done
+    if [[ -z $problem ]]; then
+        pass "no false alarm in $((IDLE_SECONDS / 60)) min (the watcher stayed 'connected')"
+    else
+        fail "the watcher reported a problem on a healthy session: $problem"
+    fi
+    if [[ $proto == wireguard ]]; then
+        if ((max_age > 0 && max_age < WG_DEAD_HANDSHAKE)); then
+            pass "largest WireGuard handshake age seen: ${max_age} s (the watcher's limit: ${WG_DEAD_HANDSHAKE} s)"
+        else
+            fail "largest WireGuard handshake age seen: ${max_age} s (the watcher's limit: ${WG_DEAD_HANDSHAKE} s)"
+        fi
+    fi
+    echo
+    if ((failures == 0)); then
+        echo "Dead-peer live gate (idle, $proto): all checks passed"
+    else
+        echo "Dead-peer live gate (idle, $proto): $failures check(s) failed"
+    fi
+    ((failures == 0))
+}
+if [[ $CASE == idle ]]; then
+    run_idle
+    exit $?
+fi
+
+# The server addresses and the VPN's DNS server (for the fallback check)
+if [[ $proto == wireguard ]]; then
+    # The record's endpoint, only as a public IPv4 address (vpn-utils)
+    # shellcheck source=src/vpn-utils
+    source /usr/local/bin/vpn-utils
+    endpoint=$(sed -n 's/^endpoint=//p' "$RECORD" 2> /dev/null | head -1)
+    if ! ipv4_public "$endpoint"; then
+        echo "The session record's endpoint is not a public IPv4 address" >&2
+        exit 2
+    fi
+    servers=("$endpoint")
+    gw=$(sed -n 's/^dns=//p' "$RECORD" 2> /dev/null | head -1)
+else
+    # The profile's remote lines (IPv4 only), or the address OpenVPN talks to now
+    profile=$(head -1 "$HOME/.local/state/vpn/last_profile" 2> /dev/null)
+    mapfile -t servers < <(grep -E '^remote [0-9.]+ ' "$profile" 2> /dev/null | awk '{print $2}' | sort -u |
+        grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$')
+    if ((${#servers[@]} == 0)); then
+        mapfile -t servers < <(grep -oE 'link remote: \[AF_INET\][0-9.]+' "$SESSION_LOG" 2> /dev/null | tail -1 | grep -oE '[0-9.]+$')
+    fi
+    gw=$(ip -4 route show 0.0.0.0/1 2> /dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "via") print $(i + 1)}' | head -1)
 fi
 if ((${#servers[@]} == 0)); then
     echo "Could not tell the VPN server's address" >&2
     exit 2
 fi
-gw=$(ip -4 route show 0.0.0.0/1 2> /dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "via") print $(i + 1)}' | head -1)
 session_before=$(watch_session)
 
-echo "Dead-peer live gate, kill switch $CASE: dropping replies from ${servers[*]}"
+echo "Dead-peer live gate ($proto), kill switch $CASE: dropping replies from ${servers[*]}"
 sudo -v || exit 2
 # The run takes up to about 12 minutes: keep sudo's timestamp fresh, so
 # removing the drop never waits on a password prompt
@@ -290,7 +383,7 @@ while ((SECONDS - t1 < RECOVER_DEADLINE)); do
 done
 if [[ -n $back ]]; then
     pass "reconnected by itself ${back} s after the server answered again"
-    if [[ $(ip route get 1.1.1.1 2> /dev/null) == *"dev tun"* ]]; then
+    if [[ $(ip route get 1.1.1.1 2> /dev/null) == *"dev $tunnel_if"* ]]; then
         pass "traffic goes through the tunnel again"
     else
         fail "traffic does not go through the tunnel"
@@ -317,8 +410,8 @@ fi
 
 echo
 if ((failures == 0)); then
-    echo "Dead-peer live gate ($CASE): all checks passed"
+    echo "Dead-peer live gate ($CASE, $proto): all checks passed"
 else
-    echo "Dead-peer live gate ($CASE): $failures check(s) failed"
+    echo "Dead-peer live gate ($CASE, $proto): $failures check(s) failed"
 fi
 ((failures == 0))

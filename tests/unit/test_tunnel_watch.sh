@@ -1295,6 +1295,18 @@ check "it reads only the profile's remote lines, never prints the profile" "" \
     bash -c '! grep -qE "cat [^|]*(profile|PROFILE)" "$0" && grep -qE "\^remote" "$0"' "$GATE"
 check "it is registered as by-hand only (never run by the suite)" "" \
     grep -q "live/dead-peer-gate.sh" "$PROJECT_ROOT/tests/unit/test_suite_safety.sh"
+# WireGuard and idle (#390)
+check "the gate takes off, on and idle" "" grep -q 'off|on|idle' "$GATE"
+check "the gate reads the session's protocol from its record" "" grep -q 's/^protocol=//p' "$GATE"
+endpoint_check=$(grep -n 'ipv4_public' "$GATE" | head -1 | cut -d: -f1)
+check "a WireGuard endpoint passes ipv4_public before the first drop rule" "check $endpoint_check, drop $drop_line" \
+    bash -c '[[ -n $0 && -n $1 ]] && (($0 < $1))' "$endpoint_check" "$drop_line"
+check "the WireGuard endpoint comes from the session record, never the profile (no key read)" "" \
+    bash -c 'wg=$(sed -n "/^if \[\[ \$proto == wireguard \]\]; then\$/,/^else\$/p" "$0"); [[ -n $wg ]] && grep -q "s/^endpoint=//p" <<< "$wg" && ! grep -q "profile" <<< "$wg" && ! grep -qi privatekey "$0"' "$GATE"
+idle_exit=$(grep -n 'exit_idle\|^    run_idle' "$GATE" | head -1 | cut -d: -f1)
+check "idle runs before the watchdog and the drop, and adds no rule" "idle $idle_exit, watchdog $watch_line, drop $drop_line" \
+    bash -c '[[ -n $0 && -n $1 ]] && (($0 < $1 && $0 < $2)) && ! sed -n "/^run_idle() {\$/,/^}\$/p" "$3" | grep -q iptables' "$idle_exit" "$watch_line" "$drop_line" "$GATE"
+check "the route check after the return uses the session's own interface" "" bash -c '! grep -q "\"dev tun\"" "$0"' "$GATE"
 
 echo -e "${T_BLUE}The watcher's grace after a server route restore (#385)${T_NC}"
 W=$(new_world)
