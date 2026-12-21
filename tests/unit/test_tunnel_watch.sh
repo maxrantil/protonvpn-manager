@@ -1071,6 +1071,7 @@ MANAGER="$PROJECT_ROOT/src/vpn-manager"
 # status_says <plain|accessible> <openvpn yes|no> <state|none|stale> [setting]
 status_says() {
     env -i PATH=/usr/bin:/bin MANAGER="$MANAGER" UTILS="$UTILS" MODE="$1" OPENVPN="$2" ST="$3" \
+        VPN_TUNNEL_WATCH_PID="$WORK/no-watch.pid" \
         SETTING="${4:-true}" "$BASH" -c '
         # shellcheck disable=SC1090
         source "$UTILS"
@@ -1131,7 +1132,8 @@ ln -s "$PROJECT_ROOT/tests/fakes/fake-stat-root" "$E2E/bin/stat"
 real_status() {
     env -i PATH="$E2E/bin:/usr/bin:/bin" STATE="$E2E" E2E="$E2E" MANAGER="$MANAGER" UTILS="$UTILS" \
         COLORS="$PROJECT_ROOT/src/vpn-colors" RUNNING="$2" NO_COLOR=1 TZ=UTC \
-        VPN_WATCH_STATE_FILE="$E2E/state" VPN_SESSION_DIR="$E2E/session" "$BASH" -c '
+        VPN_WATCH_STATE_FILE="$E2E/state" VPN_SESSION_DIR="$E2E/session" \
+        VPN_TUNNEL_WATCH_PID="${VPN_TUNNEL_WATCH_PID:-$E2E/no-watch.pid}" "$BASH" -c '
         # shellcheck disable=SC1090
         source "$COLORS"
         # shellcheck disable=SC1090
@@ -1186,7 +1188,8 @@ check "show_status and show_status_accessible show the watcher's state (OpenVPN,
 echo -e "${T_BLUE}vpn doctor and vpn config (#381, PDR D6, D7)${T_NC}"
 DOCTOR="$PROJECT_ROOT/src/vpn-doctor"
 doctor_says() {
-    env -i PATH=/usr/bin:/bin DOCTOR="$DOCTOR" UTILS="$UTILS" ST="$1" SETTING="${2:-true}" WG="${3:-}" "$BASH" -c '
+    env -i PATH=/usr/bin:/bin DOCTOR="$DOCTOR" UTILS="$UTILS" ST="$1" SETTING="${2:-true}" WG="${3:-}" \
+        VPN_TUNNEL_WATCH_PID="$WORK/no-watch.pid" "$BASH" -c '
         # shellcheck disable=SC1090
         source "$UTILS"
         # shellcheck disable=SC1090
@@ -1219,6 +1222,22 @@ check "accessible vpn status, a watched WireGuard session: recovery is watching"
 printf 'version=1\nstate=connected\nsince=1797400000\nattempt=0\nnext=\nsession=1797300000\nupdated=%s\n' "$(($(cut -d. -f1 /proc/uptime) - 60))" > "$E2E/state"
 out=$(real_status show_status wg)
 check "vpn status, a WireGuard session with no current watcher: recovery is not running" "$out" has "$out" "Dead-peer recovery is not running"
+# Right after a connect the watcher runs but has not written its state yet
+# (#390, seen live): "starting", not "not running"
+mkdir -p "$E2E/fakewatch"
+printf '#!/bin/bash\nsleep 30\n' > "$E2E/fakewatch/vpn-tunnel-watch"
+chmod +x "$E2E/fakewatch/vpn-tunnel-watch"
+"$BASH" "$E2E/fakewatch/vpn-tunnel-watch" run &
+fake_watch=$!
+echo "$fake_watch" > "$E2E/watch.pid"
+rm -f "$E2E/state"
+out=$(VPN_TUNNEL_WATCH_PID="$E2E/watch.pid" real_status show_status wg)
+check "vpn status right after a connect (the watcher runs, no state yet): starting, not 'not running'" "$out" \
+    bash -c '[[ $0 == *"Dead-peer recovery: starting"* && $0 != *"not running"* ]]' "$out"
+kill "$fake_watch" 2> /dev/null
+wait "$fake_watch" 2> /dev/null
+out=$(VPN_TUNNEL_WATCH_PID="$E2E/watch.pid" real_status show_status wg)
+check "a PID file whose watcher is gone: not running" "$out" has "$out" "Dead-peer recovery is not running"
 out=$(doctor_says none true yes)
 check "doctor: a WireGuard session, no watcher: WARN, recovery is not running" "$out" \
     bash -c '[[ $0 == WARN\|* && $0 == *"Dead-peer recovery is not running"* ]]' "$out"
