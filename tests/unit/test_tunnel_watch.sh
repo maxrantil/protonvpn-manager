@@ -790,7 +790,16 @@ good='version=1\nstate=fallback\nsince=1797400000\nattempt=2\nnext=1797400300\ns
 printf '%b' "$good" > "$W/state"
 check "a valid, fresh state is read" "$(reader_says)" test "$(reader_says)" = "current fallback"
 check "a matching session: current" "$(reader_says 1797300000)" test "$(reader_says 1797300000)" = "current fallback"
-check "another session: stale" "$(reader_says 1797999999)" test "$(reader_says 1797999999)" = stale
+check "recovering (fallback) while the reconnect's new session starts: still current (#383)" "$(reader_says 1797999999)" \
+    test "$(reader_says 1797999999)" = "current fallback"
+printf '%b' "${good/state=fallback/state=reconnecting}" > "$W/state"
+check "recovering (reconnecting) while the reconnect's new session starts: still current (#383)" "$(reader_says 1797999999)" \
+    test "$(reader_says 1797999999)" = "current reconnecting"
+printf '%b' "${good/state=fallback/state=connected}" > "$W/state"
+check "connected, but for another session: stale" "$(reader_says 1797999999)" test "$(reader_says 1797999999)" = stale
+printf '%b' "${good/state=fallback/state=not-passing}" > "$W/state"
+check "not passing, but for another session: stale" "$(reader_says 1797999999)" test "$(reader_says 1797999999)" = stale
+printf '%b' "$good" > "$W/state"
 printf '%b' "${good/updated=990/updated=954}" > "$W/state"
 check "updated 46 s ago: stale (the watcher is not running)" "$(reader_says)" test "$(reader_says)" = stale
 printf '%b' "${good/updated=990/updated=955}" > "$W/state"

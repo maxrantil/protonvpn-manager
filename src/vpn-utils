@@ -1267,7 +1267,9 @@ watch_state_parse() {
 # Is the watcher's state current? Loads it, then: not "stopped" or "off"
 # (a watcher that ended; "off" is shown from the user's setting), refreshed
 # within WATCH_STALE_AFTER seconds of /proc/uptime, and, given a session
-# (its record's started= value), for that session.
+# (its record's started= value), for that session. While the watcher is
+# recovering (reconnecting, fallback) its state is about the session it is
+# replacing: the reconnect's new session is not compared (#383).
 # Args: $1 = the current session's started value, or "" (no session)
 watch_state_current() {
     local started=${1:-} up=""
@@ -1277,7 +1279,8 @@ watch_state_current() {
     up=${up%.*}
     [[ $up =~ ^[0-9]+$ ]] || return 1
     ((up - WATCH_STATE[updated] <= WATCH_STALE_AFTER && WATCH_STATE[updated] <= up + 5)) || return 1
-    [[ -z $started || ${WATCH_STATE[session]:-} == "$started" ]]
+    [[ -z $started || ${WATCH_STATE[state]} == reconnecting || ${WATCH_STATE[state]} == fallback ||
+        ${WATCH_STATE[session]:-} == "$started" ]]
 }
 
 # The started= value of this tool's OpenVPN session record, or nothing
