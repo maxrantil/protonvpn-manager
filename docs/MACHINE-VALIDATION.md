@@ -697,8 +697,12 @@ it leaves as soon as the run is done. It prints only the server addresses.
 >   DNS out while reconnecting, back 12 s after the drop was removed, the
 >   kill switch off again, Tailscale DNS answering. `vpn status` did not say
 >   RECONNECTING: the reconnect's new session hid the watcher's state.
->   Fixed in #383; the live re-check is the `on` case again after
->   installing it.
+>   Fixed in #383.
+> - `on` again, with the fix installed: all checks passed. Not passing
+>   after 30 s, reconnecting at 193 s (41's grace again: a server route
+>   restore during the drop), `vpn status` said RECONNECTING, nothing out
+>   over IPv4, IPv6 or DNS, back 9 s after the drop was removed, the kill
+>   switch off again.
 
 ## Running the test suite on this machine
 
