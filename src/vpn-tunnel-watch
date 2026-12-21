@@ -347,7 +347,9 @@ recover_attempt() {
     fi
     W_ATTEMPT=$((W_ATTEMPT + 1))
     tw_reconnect || rc=$?
+    # The attempt takes minutes: the clock for the suspend check restarts
     tw_now
+    W_LAST_PASS=$W_NOW
     case $rc in
         0)
             W_NEXT_TRY=0
@@ -466,7 +468,8 @@ tw_run() {
     # Nothing inherited beyond stdin, stdout and stderr
     for fd in "/proc/$$/fd"/*; do
         fd=${fd##*/}
-        if [[ $fd =~ ^[0-9]+$ ]] && ((fd > 2)); then
+        # 255: bash's own descriptor for reading this script
+        if [[ $fd =~ ^[0-9]+$ ]] && ((fd > 2 && fd != 255)); then
             eval "exec $fd>&-" 2> /dev/null || true
         fi
     done
@@ -538,6 +541,10 @@ tw_run() {
     exec {TW_SLEEP_FD}<> "$fifo"
     rm -f "$fifo"
 
+    if ! tw_setting_enabled; then
+        tw_log INFO "off (DEAD_PEER_RECOVERY=false); not started"
+        return 0
+    fi
     tw_log INFO "started (pid $$)"
     tw_loop
     tw_log INFO "stopped"

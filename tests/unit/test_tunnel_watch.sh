@@ -242,6 +242,14 @@ for gate in setting_off speedtest route_busy grace; do
     fi
 done
 
+# A reconnect takes minutes (the connector's attempts): the next pass must
+# not take that for a suspend
+W=$(new_world)
+out=$(recover "$W" 'pass 0 10 10 > /dev/null; W_RECOVERING=1; W_STATE=not-passing
+    tw_reconnect() { trace reconnect; echo "$((W_NOW + 130)).00 0.00" > "$W/uptime"; return 1; }
+    attempt 100; echo "after=$W_LAST_PASS"; pass 240 10 20 1; echo "idx=$W_BACKOFF_IDX"')
+check "a reconnect that took 130 s is not a suspend: the backoff is kept" "$out" bash -c '[[ $0 == *"idx=1"* ]] && ! grep -q "resumed" "$1"' "$out" "$W/trace"
+
 W=$(new_world)
 echo 75 > "$W/reconnect_rc"
 out=$(recover "$W" 'attempt 100')
