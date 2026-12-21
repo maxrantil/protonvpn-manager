@@ -50,19 +50,24 @@ STATE_DIR="$REAL_HOME/.local/state/vpn"
 CONFIG_DIR="$REAL_HOME/.config/vpn"
 CONFIG_FILE="$CONFIG_DIR/config"
 LOG_FILE="$STATE_DIR/reconnect.log"
+# shellcheck disable=SC2034  # read by vpn-recovery
 LAST_PROFILE="$STATE_DIR/last_profile"
 # The hash only catches a profile edited by accident: the user can rewrite
 # it too. The path checks in validate_profile, and reading the profile as
 # the user, are what keep root to the user's own files
+# shellcheck disable=SC2034  # read by vpn-recovery
 LAST_PROFILE_HASH="$STATE_DIR/last_profile.sha256"
 
 # Root-private runtime state for locking and rate limiting
 RUN_DIR="/run/protonvpn-manager"
 LOCK_FILE="$RUN_DIR/reconnect.lock"
 # 41-vpn-server-route's lock and its restore record (#308)
+# shellcheck disable=SC2034  # read by vpn-recovery
 SERVER_ROUTE_LOCK="$RUN_DIR/server-route.lock"
+# shellcheck disable=SC2034  # read by vpn-recovery
 RESTORED_FILE="$RUN_DIR/server-route.restored"
 # Users' runtime dirs (a speedtest's lock lives there, #297)
+# shellcheck disable=SC2034  # read by vpn-recovery
 USER_RUNTIME_BASE="/run/user"
 ATTEMPTS_FILE="$RUN_DIR/reconnect.attempts"
 
@@ -79,7 +84,9 @@ VPN_TUNNEL_INTERFACE="tun0"
 VPN_PROC_DIR="/proc"
 
 KILL_SWITCH="$VPN_DIR/vpn-kill-switch"
+# shellcheck disable=SC2034  # read by vpn-recovery
 VPN_MANAGER="$VPN_DIR/vpn-manager"
+# shellcheck disable=SC2034  # read by vpn-recovery
 VPN_CONNECTOR="$VPN_DIR/vpn-connector"
 
 # Without vpn-recovery (a partial install) this hook cannot reconnect. It
