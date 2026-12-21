@@ -158,11 +158,13 @@ tw_set_state() {
         connected) tw_log INFO "$W_IF is passing traffic" ;;
         not-passing) tw_log INFO "$W_IF is not passing traffic (probe failed)" ;;
         reconnecting) tw_log INFO "reconnecting; the kill switch is on, traffic stays blocked" ;;
-        fallback) tw_log WARN "reconnecting with the kill switch off: the tunnel routes go down, traffic is NOT protected until a reconnect succeeds" ;;
+        fallback) tw_log WARN "reconnecting with the kill switch off: the tunnel routes go down, traffic bypasses the VPN, NOT protected, until a reconnect succeeds" ;;
     esac
+    # The file first: the bar redraws from it
+    tw_write_state
     tw_bar_refresh
     if [[ $1 == fallback ]]; then
-        tw_notify_user "The VPN server stopped answering. Reconnecting; until then traffic is NOT protected."
+        tw_notify_user "The VPN server stopped answering. Your traffic is NOT protected: it bypasses the VPN until a reconnect succeeds. Reconnecting now."
     fi
 }
 
@@ -192,7 +194,7 @@ tw_notify_user() {
     uid=$(id -u "$REAL_USER" 2> /dev/null) || return 0
     bus="$USER_RUNTIME_BASE/$uid/bus"
     [[ -S $bus ]] && command -v notify-send > /dev/null 2>&1 || return 0
-    as_user env DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" timeout 5 \
+    as_user env -i PATH="$PATH" HOME="${REAL_HOME:-/}" DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" timeout 5 \
         notify-send -u critical -a vpn "VPN not connected" "$1" > /dev/null 2>&1 9>&- 200>&- || true
 }
 
@@ -684,9 +686,9 @@ tw_run() {
 }
 
 tw_main() {
-    local cmd=${1:-}
-    (($# == 1)) || cmd=""
-    case $cmd in
+    local subcommand=${1:-}
+    (($# == 1)) || subcommand=""
+    case $subcommand in
         start) tw_start ;;
         run) tw_run ;;
         stop)

@@ -357,17 +357,17 @@ show_dns_state() {
     done
 }
 
-# `vpn status`: connection, interface, addresses, DNS state, kill switch
-# and the external IP (last, as it may take a moment). With
-# VPN_ACCESSIBLE_MODE or SCREEN_READER set, the plain-text report is used
 # The dead-peer watcher's state (#381, PDR-DEAD-PEER-RECOVERY D6), under
-# the connection lines. Args: $1 = plain | accessible, $2 = yes when this
-# tool's OpenVPN runs (the watcher follows OpenVPN sessions only)
+# the connection lines. "Off" comes from the user's setting. With a vpn-utils
+# older than the watcher, nothing is shown.
+# Args: $1 = plain | accessible, $2 = yes when this tool's OpenVPN runs (the
+# watcher follows OpenVPN sessions only)
 show_watch_state() {
-    local mode=$1 openvpn=$2 started="" since="" next="" uplink
+    local mode=$1 openvpn=$2 started="" since="" next="" uplink attempt
+    declare -F watch_state_current > /dev/null || return 0
     if [[ $openvpn == yes ]]; then
         if [[ $(get_config_value DEAD_PEER_RECOVERY true) == false ]]; then
-            echo "  Dead-peer recovery: off"
+            echo "  Dead-peer recovery: off (if the VPN server stops answering, the VPN is not reconnected)"
             return 0
         fi
         started=$(openvpn_session_started)
@@ -375,46 +375,47 @@ show_watch_state() {
     if ! watch_state_current "$started"; then
         [[ $openvpn == yes ]] || return 0
         if [[ $mode == accessible ]]; then
-            echo "  Warning: dead-peer recovery is not running. If the VPN server stops answering, the tunnel will not be recovered. vpn reconnect starts it."
+            echo "  Warning: dead-peer recovery is not running. If the VPN server stops answering, the VPN will not be reconnected. vpn reconnect starts it."
         else
-            echo -e "${YELLOW}⚠ Dead-peer recovery is not running${NC} (vpn reconnect starts it)"
+            echo -e "${YELLOW}${BOLD}[WARN]${NC} ${YELLOW}⚠ Dead-peer recovery is not running: if the VPN server stops answering, the VPN will not be reconnected (vpn reconnect starts it)${NC}"
         fi
         return 0
     fi
+    attempt=${WATCH_STATE[attempt]:-0}
     [[ -n ${WATCH_STATE[since]:-} ]] && printf -v since '%(%H:%M)T' "${WATCH_STATE[since]}"
     [[ -n ${WATCH_STATE[next]:-} ]] && printf -v next '%(%H:%M)T' "${WATCH_STATE[next]}"
-    case ${WATCH_STATE[state]} in
+    case ${WATCH_STATE[state]:-} in
         connected)
             echo "  Dead-peer recovery: watching"
             ;;
-        off)
-            echo "  Dead-peer recovery: off"
-            ;;
         not-passing)
             if [[ $mode == accessible ]]; then
-                echo "  Warning: connected, but the tunnel has not passed traffic since $since."
+                echo "  Warning: connected, but the tunnel has passed no traffic since $since. If this goes on, the VPN is reconnected."
             else
                 echo -e "${YELLOW}${BOLD}[WARN]${NC} ${YELLOW}⚠ VPN Status: CONNECTED, NOT PASSING TRAFFIC (since $since)${NC}"
             fi
             ;;
         reconnecting)
             if [[ $mode == accessible ]]; then
-                echo "  Status: reconnecting, attempt ${WATCH_STATE[attempt]}. The kill switch is on: traffic is blocked until the VPN is back."
+                echo "  Status: reconnecting, attempt $attempt. The kill switch blocks all traffic until the VPN is back."
             else
-                echo -e "${YELLOW}${BOLD}[WARN]${NC} ${YELLOW}⚠ VPN Status: RECONNECTING (attempt ${WATCH_STATE[attempt]}, kill switch on, traffic blocked)${NC}"
+                echo -e "${YELLOW}${BOLD}[WARN]${NC} ${YELLOW}⚠ VPN Status: RECONNECTING (attempt $attempt; the kill switch blocks traffic until the VPN is back)${NC}"
             fi
             ;;
         fallback)
             uplink=$(uplink_device)
             if [[ $mode == accessible ]]; then
-                echo "  Warning: not connected. Traffic is NOT protected: it goes out through ${uplink:-the uplink}. Reconnecting, attempt ${WATCH_STATE[attempt]}${next:+, next try at $next}."
+                echo "  Warning: the VPN is not connected and your traffic is NOT protected. It bypasses the VPN through ${uplink:-the network connection}. Reconnecting, attempt $attempt${next:+; next try at $next}."
             else
-                echo -e "${RED}${BOLD}[ERROR]${NC} ${RED}✗ VPN Status: NOT CONNECTED, traffic NOT protected (using ${uplink:-the uplink}; reconnecting, attempt ${WATCH_STATE[attempt]}${next:+, next try $next})${NC}"
+                echo -e "${RED}${BOLD}[ERROR]${NC} ${RED}✗ VPN Status: NOT CONNECTED, traffic NOT protected: it bypasses the VPN through ${uplink:-the network connection} (reconnecting, attempt $attempt${next:+, next try at $next})${NC}"
             fi
             ;;
     esac
 }
 
+# `vpn status`: connection, interface, addresses, DNS state, kill switch
+# and the external IP (last, as it may take a moment). With
+# VPN_ACCESSIBLE_MODE or SCREEN_READER set, the plain-text report is used
 show_status() {
     # Check for accessibility mode first
     if [[ -n ${VPN_ACCESSIBLE_MODE:-} ]] || [[ -n ${SCREEN_READER:-} ]]; then
@@ -1284,18 +1285,24 @@ handle_config_dead_peer_recovery() {
         off | false | disable)
             set_config_value "DEAD_PEER_RECOVERY" "false"
             echo -e "\033[1;32m✓ Dead-peer recovery disabled\033[0m"
-            echo "  A watcher already running stops before its next reconnect attempt."
+            echo "  If the VPN server stops answering, the VPN is no longer reconnected."
+            echo "  A recovery watcher already running stops before its next reconnect attempt."
             ;;
         status | "")
             if [[ $(get_config_value "DEAD_PEER_RECOVERY" "true") == false ]]; then
-                echo -e "Dead-peer recovery: \033[1;33mOFF\033[0m"
+                echo -e "Dead-peer recovery: \033[1;33mOFF\033[0m (if the VPN server stops answering, the VPN is not reconnected)"
             else
-                echo -e "Dead-peer recovery: \033[1;32mON\033[0m"
-                if watch_state_current "$(openvpn_session_started)"; then
-                    echo "Watcher: running (${WATCH_STATE[state]})"
-                else
-                    echo "Watcher: not running (it starts with the next OpenVPN connect)"
+                echo -e "Dead-peer recovery: \033[1;32mON\033[0m (reconnects when the VPN server stops answering)"
+                local words="not running (it starts with the next OpenVPN connect)"
+                if declare -F watch_state_current > /dev/null && watch_state_current "$(openvpn_session_started)"; then
+                    case ${WATCH_STATE[state]:-} in
+                        connected) words="running, the VPN passes traffic" ;;
+                        not-passing) words="running, the VPN is not passing traffic" ;;
+                        reconnecting) words="running, reconnecting (the kill switch blocks traffic)" ;;
+                        fallback) words="running, reconnecting; traffic is NOT protected meanwhile" ;;
+                    esac
                 fi
+                echo "Recovery watcher: $words"
             fi
             ;;
         *)

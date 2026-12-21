@@ -370,7 +370,7 @@ check_process_health() {
                 [[ $(vpn_config_value DEAD_PEER_RECOVERY true "$CONFIG_DIR") != false ]] &&
                 ! watch_state_current "$(openvpn_session_started)"; then
                 status="WARN"
-                details+="\nDead-peer recovery is not running: if the VPN server stops answering, the tunnel will not be recovered\nFix: vpn reconnect (it starts the watcher)"
+                details+="\nDead-peer recovery is not running: if the VPN server stops answering, the VPN will not be reconnected\nFix: vpn reconnect (it starts the recovery watcher)"
             fi
             ;;
         *)
