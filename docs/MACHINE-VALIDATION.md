@@ -711,6 +711,13 @@ it leaves as soon as the run is done. It prints only the server addresses.
 >   restore during the drop), `vpn status` said RECONNECTING, nothing out
 >   over IPv4, IPv6 or DNS, back 9 s after the drop was removed, the kill
 >   switch off again.
+>
+> **2026-12-21, WireGuard** (wg-SE-174, phone hotspot, Tailscale running):
+>
+> - `idle`: all checks passed. 10 minutes with no false alarm; the largest
+>   handshake age seen was 120 s, under the watcher's 150 s. Right after the
+>   connect, `vpn status` said "not running" for a moment (the watcher had
+>   not written its first state yet); it now says "starting".
 
 ## Running the test suite on this machine
 
