@@ -358,10 +358,10 @@ show_dns_state() {
 }
 
 # The dead-peer watcher's state (#381, PDR-DEAD-PEER-RECOVERY D6), under
-# the connection lines. "Off" comes from the user's setting. With a vpn-utils
+# the connection lines, for an OpenVPN or WireGuard session (#387). "Off" comes from the user's setting. With a vpn-utils
 # older than the watcher, nothing is shown.
-# Args: $1 = plain | accessible, $2 = yes when this tool's OpenVPN runs (the
-# watcher follows OpenVPN sessions only)
+# Args: $1 = plain | accessible, $2 = yes when this tool's VPN (OpenVPN or
+# WireGuard) runs
 show_watch_state() {
     local mode=$1 openvpn=$2 started="" since="" next="" uplink attempt
     declare -F watch_state_current > /dev/null || return 0
@@ -370,7 +370,7 @@ show_watch_state() {
             echo "  Dead-peer recovery: off (if the VPN server stops answering, the VPN is not reconnected)"
             return 0
         fi
-        started=$(openvpn_session_started)
+        started=$(vpn_session_started)
     fi
     if ! watch_state_current "$started"; then
         [[ $openvpn == yes ]] || return 0
@@ -442,6 +442,7 @@ show_status() {
     if wireguard_session_up; then
         running=yes
         show_wireguard_status
+        show_watch_state plain yes
     elif is_vpn_running; then
         running=yes
         local pid interface external_ip
@@ -1102,6 +1103,7 @@ show_status_accessible() {
         else
             echo "  Last handshake: none. No traffic got through: the key may be expired, or UDP blocked."
         fi
+        show_watch_state accessible yes
     elif is_vpn_running; then
         running=yes
         local pid interface vpn_ip uptime
@@ -1294,7 +1296,7 @@ handle_config_dead_peer_recovery() {
             else
                 echo -e "Dead-peer recovery: \033[1;32mON\033[0m (reconnects when the VPN server stops answering)"
                 local words="not running (it starts with the next OpenVPN connect)"
-                if declare -F watch_state_current > /dev/null && watch_state_current "$(openvpn_session_started)"; then
+                if declare -F watch_state_current > /dev/null && watch_state_current "$(vpn_session_started)"; then
                     case ${WATCH_STATE[state]:-} in
                         connected) words="running, the VPN passes traffic" ;;
                         not-passing) words="running, the VPN is not passing traffic" ;;

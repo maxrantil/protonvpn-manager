@@ -329,6 +329,16 @@ check_network() {
 }
 
 # Check VPN process health
+# Dead-peer recovery (#381, #387): a watcher should follow this tool's
+# OpenVPN or WireGuard session, unless the user turned it off. True when it
+# should but doesn't
+DEAD_PEER_MISSING_NOTE="Dead-peer recovery is not running: if the VPN server stops answering, the VPN will not be reconnected\nFix: vpn reconnect (it starts the recovery watcher)"
+dead_peer_watch_missing() {
+    declare -F watch_state_current vpn_session_started > /dev/null || return 1
+    [[ $(vpn_config_value DEAD_PEER_RECOVERY true "$CONFIG_DIR") != false ]] || return 1
+    ! watch_state_current "$(vpn_session_started)"
+}
+
 check_process_health() {
     local status="PASS"
     local details=""
@@ -350,10 +360,17 @@ check_process_health() {
         fi
         age=$(wg_handshake_age 2> /dev/null || true)
         if [[ -n $age ]]; then
-            store_check_result "process_health" "PASS" "WireGuard session up (wgproton0), last handshake ${age}s ago"
+            status="PASS"
+            details="WireGuard session up (wgproton0), last handshake ${age}s ago"
         else
-            store_check_result "process_health" "WARN" "WireGuard session up (wgproton0), but no handshake: the key may be expired or revoked, the server wrong, or UDP ${SESSION_RECORD[port]} blocked\nFix: download a fresh config, or vpn reconnect"
+            status="WARN"
+            details="WireGuard session up (wgproton0), but no handshake: the key may be expired or revoked, the server wrong, or UDP ${SESSION_RECORD[port]:-} blocked\nFix: download a fresh config, or vpn reconnect"
         fi
+        if dead_peer_watch_missing; then
+            status="WARN"
+            details+="\n$DEAD_PEER_MISSING_NOTE"
+        fi
+        store_check_result "process_health" "$status" "$details"
         return
     fi
 
@@ -364,13 +381,9 @@ check_process_health() {
             ;;
         1)
             details="Single VPN process running (healthy)"
-            # Dead-peer recovery (#381): its watcher should follow this
-            # session, unless the user turned it off
-            if declare -F watch_state_current > /dev/null &&
-                [[ $(vpn_config_value DEAD_PEER_RECOVERY true "$CONFIG_DIR") != false ]] &&
-                ! watch_state_current "$(openvpn_session_started)"; then
+            if dead_peer_watch_missing; then
                 status="WARN"
-                details+="\nDead-peer recovery is not running: if the VPN server stops answering, the VPN will not be reconnected\nFix: vpn reconnect (it starts the recovery watcher)"
+                details+="\n$DEAD_PEER_MISSING_NOTE"
             fi
             ;;
         *)
