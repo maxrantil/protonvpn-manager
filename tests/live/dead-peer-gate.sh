@@ -106,6 +106,11 @@ case $proto in
         exit 2
         ;;
 esac
+# Right after a connect the watcher needs a moment for its first state
+for ((i = 0; i < 20; i++)); do
+    [[ $(watch_state) == connected ]] && break
+    sleep 1
+done
 if [[ $(watch_state) != connected ]]; then
     echo "The dead-peer watcher is not watching (vpn status): connect again first" >&2
     echo "  (OpenVPN: vpn reconnect; WireGuard: vpn disconnect, then vpn custom <profile>)" >&2
