@@ -43,6 +43,8 @@ FALLBACK_DEADLINE=240
 RECOVER_DEADLINE=480
 # During the fallback: how long the uplink may take to carry traffic
 UPLINK_SETTLE=30
+# During the fallback: how long a reconnect attempt may hold tunnel routes
+ROUTES_SETTLE=20
 DNS_NAME=proton.me
 failures=0
 
@@ -291,10 +293,21 @@ fi
 if [[ $CASE == off ]]; then
     if [[ -n ${first_seen["fallback"]:-} ]]; then
         pass "fallback after ${first_seen["fallback"]} s (PRD: internet back within ${FALLBACK_DEADLINE} s)"
-        if [[ -z $(ip -4 route show 0.0.0.0/1 2> /dev/null) ]]; then
-            pass "the dead tunnel's routes are gone"
+        # The reconnect's cleanup takes them down; a WireGuard reconnect
+        # attempt puts routes back while it waits (up to 10 s) for a
+        # handshake, then rolls back: give them ROUTES_SETTLE seconds
+        routes_gone=""
+        for ((i = 0; i < ROUTES_SETTLE; i++)); do
+            if [[ -z $(ip -4 route show 0.0.0.0/1 2> /dev/null) ]]; then
+                routes_gone=$i
+                break
+            fi
+            sleep 1
+        done
+        if [[ -n $routes_gone ]]; then
+            pass "the dead tunnel's routes are gone (after ${routes_gone} s)"
         else
-            fail "a tunnel route is still there"
+            fail "a tunnel route is still there ${ROUTES_SETTLE} s after the fallback"
         fi
         if [[ -n $gw ]] && grep -qE "^nameserver[[:space:]]+${gw//./\\.}([[:space:]]|$)" /etc/resolv.conf; then
             fail "resolv.conf still names the VPN's DNS ($gw)"
