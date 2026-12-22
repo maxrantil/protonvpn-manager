@@ -1,9 +1,9 @@
 # PRD: Faster WireGuard recovery after a suspend (stale handshake)
 
-**Document Version**: 0.2 (revised after agent review)
+**Document Version**: 0.2 (revised after agent review; approved)
 **Date**: 2026-12-22
 **Author**: Doctor Hubert (with Claude Code assistance)
-**Status**: Draft, awaiting Doctor Hubert's approval
+**Status**: Approved 2026-12-22 by Doctor Hubert (v0.2), with the recommended answers to all six open questions
 **Issue**: #392
 **Related**: PRD/PDR-WIREGUARD-DEAD-PEER-2026-12-21 (X3), #390 (PR #391), PRD/PDR-DEAD-PEER-RECOVERY-2026-12-20
 
@@ -260,7 +260,7 @@ after a resume.
   handshake, so the fast rule fires. That is the right outcome: the
   reconnect rebuilds the route.
 
-### Open Questions for Doctor Hubert
+### Open Questions for Doctor Hubert (answered 2026-12-22: all as recommended)
 
 1. **Threshold 180 s** (WireGuard's own REJECT_AFTER_TIME), fixed?
    Recommended: yes.
