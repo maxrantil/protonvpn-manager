@@ -147,7 +147,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of failed probes and a last handshake older than 150 s; keepalives alone
   count as idle. Recovery, status and the setting are the same as for
   OpenVPN. `tests/live/dead-peer-gate.sh` gains WireGuard and an `idle`
-  mode.
+  mode. When auto-reconnect (`50-vpn-reconnect`) takes the session down
+  to reconnect and fails, the watcher takes over the recovery instead of
+  exiting as if you had stopped the VPN (found live with the kill switch
+  on). `vpn status` says "starting" in the first seconds after a connect.
 - **Dead-peer recovery** (#373, #376, #379, #381): when the OpenVPN server
   stops answering and the tunnel passes nothing for 90 s, a root watcher
   (`vpn-tunnel-watch`, installed by `install.sh`) reconnects, with or
