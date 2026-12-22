@@ -651,7 +651,7 @@ no server address. To keep the session for the checks below, `touch
 > covered by the namespace lab (a wrong server key times out and rolls back);
 > not yet run live.
 
-## 14. Dead-peer recovery (#373, #383, #390)
+## 14. Dead-peer recovery (#373, #383, #390, #392)
 
 Needs an OpenVPN or WireGuard session of this tool with the dead-peer
 watcher running (`vpn status` shows `Dead-peer recovery: watching`; a fresh
@@ -663,6 +663,8 @@ blocks all traffic, this session's too, until the VPN is back.
 tests/live/dead-peer-gate.sh off   # the kill switch must be off
 tests/live/dead-peer-gate.sh on    # turns the kill switch on for the run
 tests/live/dead-peer-gate.sh idle  # 10 min, nothing dropped: no false alarm
+tests/live/dead-peer-gate.sh resume          # WireGuard, kill switch off: suspends 240 s
+tests/live/dead-peer-gate.sh resume-healthy  # WireGuard: suspends 600 s, nothing dropped
 ```
 
 The gate reads the session's protocol from its record. It drops the replies
@@ -672,6 +674,25 @@ tagged iptables INPUT rule each: packets still go out, nothing comes back,
 as with a dead server. `idle` changes nothing. A root watchdog, armed first, removes
 those rules and puts the kill switch back after 15 minutes whatever happens;
 it leaves as soon as the run is done. It prints only the server addresses.
+
+The resume modes (#392) **suspend the machine** with `rtcwake` and wake it
+by themselves; the gate says so, with the time, before it suspends. Close
+what shouldn't sleep first. They run the drop, the suspend, the
+measurements and the clean-up in one root process started before the
+suspend, so nothing after the wake asks for a sudo password. The watchdog
+counts suspended time (`/proc/uptime`): 15 minutes for `resume`, 20 for
+`resume-healthy`. Times are uptime seconds: `T0` is when the uplink's
+gateway first answers after the wake.
+
+If the machine doesn't wake by itself, press the power button: the runner
+goes on and cleans up. If anything is left over:
+
+```bash
+sudo iptables -S INPUT | grep dead-peer-gate   # leftover drop rules
+sudo iptables -S INPUT | grep -F -- '--comment dead-peer-gate' | sed 's/^-A /-D /' |
+    while read -r -a spec; do sudo iptables "${spec[@]}"; done
+sudo rtcwake -m disable                         # a leftover wake alarm
+```
 
 - [ ] `off`: not passing traffic noticed, then the fallback within 240 s;
       the tunnel routes and the VPN's DNS gone; the uplink carries traffic;
@@ -685,6 +706,12 @@ it leaves as soon as the run is done. It prints only the server addresses.
 - [ ] WireGuard: `off`, `on` and `idle` as above, and a day of normal use
       with no "the peer is dead" line in `reconnect.log` without a real
       outage.
+- [ ] `resume` (WireGuard, kill switch off): the fast rule fires; HTTPS over
+      the uplink within 60 s of `T0`; after the drop is removed the VPN
+      comes back by itself, traffic through the tunnel, DNS resolving.
+- [ ] `resume-healthy` (WireGuard): the endpoint's route intact, no false
+      alarm and no reconnect in the 3 minutes after the wake (a lost
+      endpoint route, X3, is reported and needs the tunnel back instead).
 
 > **2026-12-21** (se-au-01, five server addresses, phone hotspot, Tailscale
 > running, OpenVPN with DCO):

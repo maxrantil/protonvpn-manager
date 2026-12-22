@@ -1194,6 +1194,13 @@ session (#390). It is on by default and needs no kill switch and no
   handshake to be older than 150 s (a live one renews it every 2 minutes);
   WireGuard's keepalives alone (nothing coming back) count as idle, not as
   a failure.
+- **After a suspend (WireGuard):** the watcher probes the tunnel at once.
+  Two failed probes 15 s apart, each with a handshake older than 180 s
+  (WireGuard itself refuses keys that old) and the router answering a ping,
+  count as dead straight away (#392). So a tunnel that died while the
+  laptop slept is reconnected, or falls back, within about a minute of the
+  wifi working again. If the router doesn't answer pings, the 90 s rule
+  applies.
 - **Recovery:** it reconnects to the same profile, as auto-reconnect does,
   retrying after 1, 2 and 5 minutes, then every 5 minutes. Right after
   `41-vpn-server-route` restored the server route it waits 30 s first,
