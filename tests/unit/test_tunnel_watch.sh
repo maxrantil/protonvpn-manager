@@ -107,6 +107,7 @@ steps() {
         SYS_NET=$W/sys
         UPTIME_FILE=$W/uptime
         RECONNECT_LOCK=$W/run/reconnect.lock
+        ATTEMPTS_FILE=$W/run/reconnect.attempts
         STATE_FILE=$W/watch/state
         trace() { echo "$*" >> "$W/trace"; }
         tw_gateway() { [[ ! -e $W/gw ]] || { read -r gw < "$W/gw" && echo "$gw"; }; }
@@ -213,6 +214,22 @@ check "no session for 30 s, nothing reconnecting: someone else stopped the VPN, 
 W=$(new_world)
 out=$(steps "$W" 'pass 0 10 10; pass 15 20 20 0 none; pass 30 20 20 0 s1; pass 45 30 30 0 none; pass 60 30 30 0 none')
 check "a session seen again restarts the 30 s" "$out" has "$out" "60:none:"
+# Seen live (#390): 50-vpn-reconnect tore the session down to reconnect,
+# failed, and left no session; the watcher must take over, not exit
+W=$(new_world)
+printf '%s:failed\n' "$(($(date +%s) - 10))" > "$W/run/reconnect.attempts"
+out=$(steps "$W" 'pass 0 10 10; pass 15 20 20 0 none')
+check "the session gone right after a failed reconnect by 50: the watcher takes over the recovery" "$out" \
+    has "$out" "15:recover:"
+check "taking over is logged" "$(cat "$W/trace")" grep -q "^log INFO .*another reconnect failed" "$W/trace"
+W=$(new_world)
+printf '%s:failed\n' "$(($(date +%s) - 600))" > "$W/run/reconnect.attempts"
+out=$(steps "$W" 'pass 0 10 10; pass 15 20 20 0 none; pass 30 20 20 0 none; pass 45 20 20 0 none')
+check "a failed reconnect long ago: the session gone is someone else's stop (exit after 30 s)" "$out" has "$out" "45:exit:"
+W=$(new_world)
+printf '%s:success\n' "$(($(date +%s) - 10))" > "$W/run/reconnect.attempts"
+out=$(steps "$W" 'pass 0 10 10; pass 15 20 20 0 none')
+check "a recent successful reconnect is not a failure to take over" "$out" has "$out" "15:none:"
 W=$(new_world)
 (
     exec 7> "$W/run/reconnect.lock"

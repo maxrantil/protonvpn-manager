@@ -29,6 +29,8 @@ TW_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN_DIR=/run/protonvpn-manager
 LOCK_FILE=$RUN_DIR/tunnel-watch.lock
 RECONNECT_LOCK=$RUN_DIR/reconnect.lock
+# Every reconnect attempt, by 50-vpn-reconnect or the watcher ("<epoch>:success|failed")
+ATTEMPTS_FILE=$RUN_DIR/reconnect.attempts
 # Readable by the user: the PID file and the state vpn status shows
 WATCH_DIR=/run/protonvpn-manager-watch
 PID_FILE=$WATCH_DIR/pid
@@ -48,6 +50,9 @@ SUSPEND_GAP=45
 # No session for this long, with nothing reconnecting: someone else
 # stopped the VPN (a reconnect's cleanup leaves a short gap)
 NONE_GRACE=30
+# No session, and a reconnect (50-vpn-reconnect's) failed this recently: the
+# session went away in that attempt, so the watcher takes over (#390)
+TAKEOVER_WINDOW=120
 # After 41-vpn-server-route restores the server route, a reconnect waits
 # this long for OpenVPN to recover by itself (#385). Shorter than
 # 50-vpn-reconnect's 90 s: the watcher acts only after DEAD_AFTER seconds of
@@ -341,6 +346,14 @@ watch_step() {
                 W_ACTION=recover
                 return 0
             fi
+            # 50-vpn-reconnect tore the session down and failed to bring it
+            # back: recover it (seen live, #390), don't take it for a stop
+            if tw_failed_reconnect_recent; then
+                tw_log INFO "the session went away while another reconnect failed (50-vpn-reconnect): taking over the recovery"
+                W_RECOVERING=1
+                W_ACTION=recover
+                return 0
+            fi
             # Gone for NONE_GRACE seconds, and nobody reconnecting (50
             # holds the reconnect lock through its cleanup and connect)
             [[ -n $W_NONE_SINCE ]] || W_NONE_SINCE=$W_NOW
@@ -474,6 +487,19 @@ tw_handshake_age() {
     [[ -n $key && $epoch =~ ^[1-9][0-9]{0,11}$ ]] || return 0
     printf -v now '%(%s)T' -1
     echo $((now - epoch < 0 ? 0 : now - epoch))
+}
+
+# Did the last reconnect attempt (the attempts file's last line) fail less
+# than TAKEOVER_WINDOW seconds ago? Builtins only
+tw_failed_reconnect_recent() {
+    local line="" last="" now
+    [[ -f $ATTEMPTS_FILE && ! -L $ATTEMPTS_FILE ]] || return 1
+    while IFS= read -r line; do
+        [[ -n $line ]] && last=$line
+    done < "$ATTEMPTS_FILE" 2> /dev/null
+    [[ $last =~ ^([1-9][0-9]{0,11}):failed ]] || return 1
+    printf -v now '%(%s)T' -1
+    ((now - BASH_REMATCH[1] >= 0 && now - BASH_REMATCH[1] <= TAKEOVER_WINDOW))
 }
 
 # Is a reconnect running (50-vpn-reconnect or this watcher holds the lock)?
