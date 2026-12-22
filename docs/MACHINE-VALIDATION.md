@@ -735,6 +735,10 @@ it leaves as soon as the run is done. It prints only the server addresses.
 >   held, the next succeeded after the 60 s backoff: back 75 s after the
 >   drop was removed. Reconnecting at 97 s, nothing out over IPv4, IPv6 or
 >   DNS, `vpn status` said RECONNECTING, the kill switch off again.
+> - `off` again, with the route check fixed (2026-12-22): all checks passed.
+>   Not passing after 31 s, fallback at 151 s (the 150 s handshake rule
+>   sets the pace for WireGuard), the routes gone and the uplink working at
+>   once, back 9 s after the drop was removed, Tailscale DNS answering.
 
 ## Running the test suite on this machine
 
