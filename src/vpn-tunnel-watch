@@ -58,7 +58,8 @@ TAKEOVER_WINDOW=600
 # After 41-vpn-server-route restores the server route, a reconnect waits
 # this long for OpenVPN to recover by itself (#385). Shorter than
 # 50-vpn-reconnect's 90 s: the watcher acts only after DEAD_AFTER seconds of
-# failures (after a resume too, as detection starts over), and during a dead
+# failures (after a resume too, as detection starts over; for WireGuard it
+# counts from the resume pass, which probes at once, #392), and during a dead
 # peer the restore is NetworkManager reacting to the dead tunnel, not a cure
 TW_GRACE=30
 # WireGuard (#387, PDR-WIREGUARD-DEAD-PEER D2): a pass with nothing received
@@ -68,6 +69,12 @@ TW_WG_IDLE_TX=2
 # A live WireGuard tunnel renews its handshake after 120 s, at the next
 # packet (a keepalive within 25 s): older than this, the peer is gone
 TW_WG_DEAD_HANDSHAKE=150
+# The fast rule (#392, PDR-WIREGUARD-RESUME D1): WireGuard refuses keys
+# older than this (REJECT_AFTER_TIME). Two failed probes one pass apart,
+# each with a handshake this old and the uplink working, mean dead at once:
+# after a suspend every handshake is that old, and a live peer answers the
+# probe's handshake (retried every 5 s) well within a pass
+TW_WG_FAST_AGE=180
 STABLE_RESET=600
 BACKOFF=(60 120 300)
 TW_STOP_WAIT=10
@@ -84,6 +91,11 @@ W_TX=0
 W_TX_PASS=0
 W_AGE_READ=""
 W_AGE_UNKNOWN=0
+W_AGE=""       # the last handshake age read (empty: unknown)
+W_AGE_PASS=""  # the pass it was read in
+W_AGE_WARNED=0 # the "age unknown" warning given in this incident
+W_PASS=0       # passes so far (one age read per pass)
+W_FAST_AT=""   # uptime of the last fast-eligible failure in a row
 W_IFINDEX=""
 W_NOW=0
 W_LAST_PASS=""
@@ -264,6 +276,10 @@ tw_clear_failures() {
     W_RX_AT_FAIL=""
     W_AGE_READ=""
     W_AGE_UNKNOWN=0
+    W_AGE=""
+    W_AGE_PASS=""
+    W_AGE_WARNED=0
+    W_FAST_AT=""
 }
 
 # Take the counters as the new baseline (a new tunnel or a new session)
@@ -325,11 +341,15 @@ tw_gateway() {
 # Sets W_ACTION: none | recover | exit
 watch_step() {
     W_ACTION=none
+    W_PASS=$((W_PASS + 1))
     tw_now
     if [[ -n $W_LAST_PASS ]] && ((W_NOW - W_LAST_PASS > SUSPEND_GAP)); then
         tw_log INFO "resumed after $((W_NOW - W_LAST_PASS)) s (suspend): detection and the backoff start over"
         tw_clear_failures
         W_LAST_PROBE=$W_NOW
+        # WireGuard: probe in this pass even if it looks idle (the counters
+        # froze while suspended), so a dead peer is found at once (#392)
+        [[ $W_PROTO != wireguard ]] || W_LAST_PROBE=$((W_NOW - IDLE_PROBE_EVERY))
         W_BACKOFF_IDX=0
         W_NEXT_TRY=0
     fi
@@ -382,6 +402,7 @@ watch_step() {
             W_ACTION=recover
             return 0
         fi
+        W_FAST_AT=""
         tw_count_failure
         tw_check_dead no-link
         return 0
@@ -437,9 +458,66 @@ watch_step() {
             tw_clear_failures
             tw_set_state connected
             ;;
-        1) tw_count_failure ;;
+        1)
+            tw_count_failure
+            if [[ $W_PROTO == wireguard ]]; then
+                tw_fast_check
+                [[ $W_ACTION != recover ]] || return 0
+            fi
+            ;;
+        2) W_FAST_AT="" ;;
     esac
     tw_check_dead
+}
+
+# The fast rule (#392, PDR-WIREGUARD-RESUME D1): a WireGuard peer is dead
+# at the second fast-eligible failure in a row, at least one pass after the
+# first. Anything else between them (a probe that answers or can't run,
+# packets received, a resume) has cleared W_FAST_AT. Always returns 0
+tw_fast_check() {
+    if ! tw_fast_eligible; then
+        W_FAST_AT=""
+        return 0
+    fi
+    if [[ -z $W_FAST_AT ]]; then
+        W_FAST_AT=$W_NOW
+    elif ((W_NOW - W_FAST_AT >= TW_INTERVAL)); then
+        tw_log WARN "$W_IF passes nothing and its handshake is $((10#$W_AGE)) s old ($W_FAILS failed checks, the uplink answering): the peer is dead (fast rule)"
+        W_RECOVERING=1
+        W_ACTION=recover
+    fi
+    return 0
+}
+
+# A failed probe counts for the fast rule when the uplink works and the
+# handshake is known, older than TW_WG_FAST_AGE and no older than the
+# machine has been up (/proc/uptime counts time suspended: an older one
+# means the wall clock moved). The cheap checks first
+tw_fast_eligible() {
+    tw_uplink_ok || return 1
+    tw_age_cached
+    [[ -n $W_AGE ]] || return 1
+    ((10#$W_AGE > TW_WG_FAST_AGE && 10#$W_AGE <= W_NOW))
+}
+
+# Does the uplink work? The default route has a gateway on a device that
+# isn't the tunnel, and the gateway answers one ping through that device
+# (PDR-WIREGUARD-RESUME X1: after a resume NetworkManager may keep the old
+# route while Wi-Fi associates)
+tw_uplink_ok() {
+    local -a tok=()
+    local i gw="" dev=""
+    read -ra tok < <(ip -4 -o route show default 2> /dev/null 9>&- 200>&-) || true
+    for ((i = 0; i < ${#tok[@]} - 1; i++)); do
+        case ${tok[i]} in
+            via) gw=${tok[i + 1]} ;;
+            dev) dev=${tok[i + 1]} ;;
+        esac
+    done
+    [[ -n $gw && -n $dev && $dev != "$W_IF" ]] || return 1
+    [[ $dev =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ ]] || return 1
+    is_unicast_ipv4 "$gw" || return 1
+    timeout 2 ping -n -c1 -W1 -I "$dev" -- "$gw" > /dev/null 2>&1 9>&- 8>&- 200>&-
 }
 
 tw_count_failure() {
@@ -458,7 +536,11 @@ tw_check_dead() {
         if [[ $W_PROTO == wireguard && ${1:-} != no-link ]] && ! tw_handshake_stale; then
             return 0
         fi
-        tw_log WARN "$W_IF has not been passing traffic for $((W_NOW - W_FIRST_FAIL)) s ($W_FAILS failed checks): the peer is dead"
+        local age_note=""
+        if [[ $W_PROTO == wireguard && ${1:-} != no-link && $W_AGE_PASS == "$W_PASS" && -n $W_AGE ]]; then
+            age_note=", handshake $((10#$W_AGE)) s old"
+        fi
+        tw_log WARN "$W_IF has not been passing traffic for $((W_NOW - W_FIRST_FAIL)) s ($W_FAILS failed checks$age_note): the peer is dead"
         W_RECOVERING=1
         W_ACTION=recover
     fi
@@ -468,19 +550,36 @@ tw_check_dead() {
 # can't be read is unknown, never stale: logged once per incident, read
 # again at most every IDLE_PROBE_EVERY seconds
 tw_handshake_stale() {
-    local age
-    if ((W_AGE_UNKNOWN)) && [[ -n $W_AGE_READ ]] && ((W_NOW - W_AGE_READ < IDLE_PROBE_EVERY)); then
+    tw_age_cached
+    if [[ -z $W_AGE ]]; then
+        ((W_AGE_WARNED)) || tw_log WARN "$W_IF passes nothing, but its WireGuard handshake age is unknown (wg show failed): not reconnecting on that alone"
+        W_AGE_WARNED=1
         return 1
     fi
+    ((10#$W_AGE > TW_WG_DEAD_HANDSHAKE))
+}
+
+# W_AGE: the handshake age, read at most once per pass (both rules share
+# it). An unknown age is read again at most every IDLE_PROBE_EVERY seconds.
+# Logs nothing: only tw_handshake_stale warns
+tw_age_cached() {
+    local age
+    [[ $W_AGE_PASS != "$W_PASS" ]] || return 0
+    if ((W_AGE_UNKNOWN)) && [[ -n $W_AGE_READ ]] && ((W_NOW - W_AGE_READ < IDLE_PROBE_EVERY)); then
+        W_AGE=""
+        return 0
+    fi
+    W_AGE_PASS=$W_PASS
     W_AGE_READ=$W_NOW
     age=$(tw_handshake_age 2> /dev/null) || age=""
-    if [[ ! $age =~ ^[0-9]{1,12}$ ]]; then
-        ((W_AGE_UNKNOWN)) || tw_log WARN "$W_IF passes nothing, but its WireGuard handshake age is unknown (wg show failed): not reconnecting on that alone"
+    if [[ $age =~ ^[0-9]{1,12}$ ]]; then
+        W_AGE=$age
+        W_AGE_UNKNOWN=0
+    else
+        W_AGE=""
         W_AGE_UNKNOWN=1
-        return 1
     fi
-    W_AGE_UNKNOWN=0
-    ((10#$age > TW_WG_DEAD_HANDSHAKE))
+    return 0
 }
 
 # The age in seconds of W_IF's latest WireGuard handshake, or nothing (no
