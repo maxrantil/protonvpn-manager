@@ -651,22 +651,25 @@ no server address. To keep the session for the checks below, `touch
 > covered by the namespace lab (a wrong server key times out and rolls back);
 > not yet run live.
 
-## 14. Dead-peer recovery (#373, #383)
+## 14. Dead-peer recovery (#373, #383, #390)
 
-Needs an OpenVPN session of this tool with the dead-peer watcher running
-(`vpn status` shows `Dead-peer recovery: watching`; `vpn reconnect` starts
-it). Run each case in a terminal of its own: the "on" case blocks all
-traffic, this session's too, until the VPN is back.
+Needs an OpenVPN or WireGuard session of this tool with the dead-peer
+watcher running (`vpn status` shows `Dead-peer recovery: watching`; a fresh
+connect starts it). Run each case in a terminal of its own: the "on" case
+blocks all traffic, this session's too, until the VPN is back.
 
 ```bash
-./install.sh && vpn reconnect
+./install.sh && vpn reconnect      # or: vpn custom <WireGuard profile>
 tests/live/dead-peer-gate.sh off   # the kill switch must be off
 tests/live/dead-peer-gate.sh on    # turns the kill switch on for the run
+tests/live/dead-peer-gate.sh idle  # 10 min, nothing dropped: no false alarm
 ```
 
-The gate drops the replies from every server address of the connected
-profile (one tagged iptables INPUT rule each: packets still go out, nothing
-comes back, as with a dead server). A root watchdog, armed first, removes
+The gate reads the session's protocol from its record. It drops the replies
+from every server address (OpenVPN: the profile's `remote` lines;
+WireGuard: the record's endpoint, never the profile with its key), one
+tagged iptables INPUT rule each: packets still go out, nothing comes back,
+as with a dead server. `idle` changes nothing. A root watchdog, armed first, removes
 those rules and puts the kill switch back after 15 minutes whatever happens;
 it leaves as soon as the run is done. It prints only the server addresses.
 
@@ -677,6 +680,11 @@ it leaves as soon as the run is done. It prints only the server addresses.
 - [ ] `on`: reconnecting, never a fallback; no IPv4, IPv6 or DNS out while
       reconnecting; `vpn status` says RECONNECTING; the VPN comes back by
       itself and the kill switch is off again.
+- [ ] `idle`: 10 minutes with no false alarm; for WireGuard the largest
+      handshake age seen stays under 150 s.
+- [ ] WireGuard: `off`, `on` and `idle` as above, and a day of normal use
+      with no "the peer is dead" line in `reconnect.log` without a real
+      outage.
 
 > **2026-12-21** (se-au-01, five server addresses, phone hotspot, Tailscale
 > running, OpenVPN with DCO):
@@ -703,6 +711,34 @@ it leaves as soon as the run is done. It prints only the server addresses.
 >   restore during the drop), `vpn status` said RECONNECTING, nothing out
 >   over IPv4, IPv6 or DNS, back 9 s after the drop was removed, the kill
 >   switch off again.
+>
+> **2026-12-21, WireGuard** (wg-SE-174, phone hotspot, Tailscale running):
+>
+> - `idle`: all checks passed. 10 minutes with no false alarm; the largest
+>   handshake age seen was 120 s, under the watcher's 150 s. Right after the
+>   connect, `vpn status` said "not running" for a moment (the watcher had
+>   not written its first state yet); it now says "starting".
+> - `off` (2026-12-22): not passing after 27 s, fallback at 132 s, the uplink
+>   working 1 s later (133 s after the drop), back 6 s after the drop was
+>   removed, Tailscale DNS answering. One check failed: the tunnel routes
+>   were seen during the first reconnect attempt, which puts them back while
+>   it waits up to 10 s for a handshake. The gate now gives them 20 s.
+> - `on` (2026-12-22): not passing after 21 s, then the watcher stopped at
+>   124 s and nothing reconnected. With the kill switch on, 50-vpn-reconnect
+>   (auto-reconnect on) acted on a NetworkManager event, took the session
+>   down, failed while the drop held, and gave up; the watcher, not yet
+>   recovering, took the missing session for a stop and exited. Fixed in
+>   #390: after a failed reconnect by 50 the watcher takes over.
+> - `on` again, with that fix (2026-12-22): all checks passed. Not passing
+>   after 21 s; 50-vpn-reconnect acted again and failed (16:57:02), the
+>   watcher took over (16:57:05), its first attempt failed while the drop
+>   held, the next succeeded after the 60 s backoff: back 75 s after the
+>   drop was removed. Reconnecting at 97 s, nothing out over IPv4, IPv6 or
+>   DNS, `vpn status` said RECONNECTING, the kill switch off again.
+> - `off` again, with the route check fixed (2026-12-22): all checks passed.
+>   Not passing after 31 s, fallback at 151 s (the 150 s handshake rule
+>   sets the pace for WireGuard), the routes gone and the uplink working at
+>   once, back 9 s after the drop was removed, Tailscale DNS answering.
 
 ## Running the test suite on this machine
 

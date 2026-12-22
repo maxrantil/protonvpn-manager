@@ -107,6 +107,7 @@ steps() {
         SYS_NET=$W/sys
         UPTIME_FILE=$W/uptime
         RECONNECT_LOCK=$W/run/reconnect.lock
+        ATTEMPTS_FILE=$W/run/reconnect.attempts
         STATE_FILE=$W/watch/state
         trace() { echo "$*" >> "$W/trace"; }
         tw_gateway() { [[ ! -e $W/gw ]] || { read -r gw < "$W/gw" && echo "$gw"; }; }
@@ -213,6 +214,39 @@ check "no session for 30 s, nothing reconnecting: someone else stopped the VPN, 
 W=$(new_world)
 out=$(steps "$W" 'pass 0 10 10; pass 15 20 20 0 none; pass 30 20 20 0 s1; pass 45 30 30 0 none; pass 60 30 30 0 none')
 check "a session seen again restarts the 30 s" "$out" has "$out" "60:none:"
+# Seen live (#390): 50-vpn-reconnect tore the session down to reconnect,
+# failed, and left no session; the watcher must take over, not exit
+# The failed attempt must have started after the watcher last saw the
+# session: then its cleanup is what took the session away
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10 > /dev/null; printf "%s:failed\n" "$(date +%s)" > "$W/run/reconnect.attempts"; pass 15 20 20 0 none')
+check "the session gone right after a failed reconnect by 50: the watcher takes over the recovery" "$out" \
+    has "$out" "15:recover:"
+check "taking over is logged" "$(cat "$W/trace")" grep -q "^log INFO .*another reconnect failed" "$W/trace"
+W=$(new_world)
+printf '%s:failed\n' "$(($(date +%s) - 60))" > "$W/run/reconnect.attempts"
+out=$(steps "$W" 'pass 0 10 10; pass 15 20 20 0 none; pass 30 20 20 0 none; pass 45 20 20 0 none')
+check "a failure from before the session was last seen, then a stop: no take-over (exit after 30 s)" "$out" has "$out" "45:exit:"
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10 > /dev/null; now=$(date +%s); printf "%s:failed\n%s:success\n" "$now" "$now" > "$W/run/reconnect.attempts"; pass 15 20 20 0 none')
+check "the last line decides: failed, then success: no take-over" "$out" has "$out" "15:none:"
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10 > /dev/null; now=$(date +%s); printf "%s:success\n%s:failed\n" "$now" "$now" > "$W/run/reconnect.attempts"; pass 15 20 20 0 none')
+check "the last line decides: success, then failed: take-over" "$out" has "$out" "15:recover:"
+for case in "600:recover" "601:none"; do
+    W=$(new_world)
+    age=${case%%:*}
+    out=$(steps "$W" 'pass 0 10 10 > /dev/null; now=$(date +%s); W_SEEN_WALL=$((now - 700)); printf "%s:failed\n" "$((now - '"$age"'))" > "$W/run/reconnect.attempts"; pass 15 20 20 0 none')
+    check "a failed attempt $age s old: ${case##*:} (the window is 600 s)" "$out" has "$out" "15:${case##*:}:"
+done
+for line in "abc:failed" "FUTURE:failed"; do
+    W=$(new_world)
+    out=$(steps "$W" 'pass 0 10 10 > /dev/null; l='"'$line'"'; printf "%s\n" "${l/FUTURE/$(($(date +%s) + 300))}" > "$W/run/reconnect.attempts"; pass 15 20 20 0 none')
+    check "a malformed or future-dated line ($line): no take-over" "$out" has "$out" "15:none:"
+done
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10 > /dev/null; printf "%s:failed\n" "$(date +%s)" > "$W/real"; ln -s "$W/real" "$W/run/reconnect.attempts"; pass 15 20 20 0 none')
+check "a symlinked attempts file: no take-over" "$out" has "$out" "15:none:"
 W=$(new_world)
 (
     exec 7> "$W/run/reconnect.lock"
@@ -813,8 +847,8 @@ check "no trusted kill switch program: run logs why and exits" "$(cat "$W/trace"
 echo -e "${T_BLUE}Who starts and stops it${T_NC}"
 check "vpn-connector starts the watcher after a successful OpenVPN connect" "" \
     bash -c 'sed -n "/^handle_connection_success() {\$/,/^}\$/p" "$0" | grep -q "start_tunnel_watch"' "$CONNECTOR"
-check "vpn-connector never starts it for WireGuard" "" \
-    bash -c '! sed -n "/^connect_wireguard_profile() {\$/,/^}\$/p" "$0" | grep -q "start_tunnel_watch"' "$CONNECTOR"
+check "vpn-connector starts it after a WireGuard connect too (#390)" "" \
+    bash -c 'sed -n "/^connect_wireguard_profile() {\$/,/^}\$/p" "$0" | grep -q "start_tunnel_watch"' "$CONNECTOR"
 # The vpn commands, run for real in a copy of src/ with fake vpn-manager,
 # vpn-connector, sudo and stat: the watcher is stopped before anything else
 FRONT="$WORK/front"
@@ -1071,6 +1105,7 @@ MANAGER="$PROJECT_ROOT/src/vpn-manager"
 # status_says <plain|accessible> <openvpn yes|no> <state|none|stale> [setting]
 status_says() {
     env -i PATH=/usr/bin:/bin MANAGER="$MANAGER" UTILS="$UTILS" MODE="$1" OPENVPN="$2" ST="$3" \
+        VPN_TUNNEL_WATCH_PID="$WORK/no-watch.pid" \
         SETTING="${4:-true}" "$BASH" -c '
         # shellcheck disable=SC1090
         source "$UTILS"
@@ -1131,7 +1166,8 @@ ln -s "$PROJECT_ROOT/tests/fakes/fake-stat-root" "$E2E/bin/stat"
 real_status() {
     env -i PATH="$E2E/bin:/usr/bin:/bin" STATE="$E2E" E2E="$E2E" MANAGER="$MANAGER" UTILS="$UTILS" \
         COLORS="$PROJECT_ROOT/src/vpn-colors" RUNNING="$2" NO_COLOR=1 TZ=UTC \
-        VPN_WATCH_STATE_FILE="$E2E/state" VPN_SESSION_DIR="$E2E/session" "$BASH" -c '
+        VPN_WATCH_STATE_FILE="$E2E/state" VPN_SESSION_DIR="$E2E/session" \
+        VPN_TUNNEL_WATCH_PID="${VPN_TUNNEL_WATCH_PID:-$E2E/no-watch.pid}" "$BASH" -c '
         # shellcheck disable=SC1090
         source "$COLORS"
         # shellcheck disable=SC1090
@@ -1186,7 +1222,8 @@ check "show_status and show_status_accessible show the watcher's state (OpenVPN,
 echo -e "${T_BLUE}vpn doctor and vpn config (#381, PDR D6, D7)${T_NC}"
 DOCTOR="$PROJECT_ROOT/src/vpn-doctor"
 doctor_says() {
-    env -i PATH=/usr/bin:/bin DOCTOR="$DOCTOR" UTILS="$UTILS" ST="$1" SETTING="${2:-true}" WG="${3:-}" "$BASH" -c '
+    env -i PATH=/usr/bin:/bin DOCTOR="$DOCTOR" UTILS="$UTILS" ST="$1" SETTING="${2:-true}" WG="${3:-}" \
+        VPN_TUNNEL_WATCH_PID="$WORK/no-watch.pid" "$BASH" -c '
         # shellcheck disable=SC1090
         source "$UTILS"
         # shellcheck disable=SC1090
@@ -1219,6 +1256,47 @@ check "accessible vpn status, a watched WireGuard session: recovery is watching"
 printf 'version=1\nstate=connected\nsince=1797400000\nattempt=0\nnext=\nsession=1797300000\nupdated=%s\n' "$(($(cut -d. -f1 /proc/uptime) - 60))" > "$E2E/state"
 out=$(real_status show_status wg)
 check "vpn status, a WireGuard session with no current watcher: recovery is not running" "$out" has "$out" "Dead-peer recovery is not running"
+# Right after a connect the watcher runs but has not written its state yet
+# (#390, seen live): "starting", not "not running"
+mkdir -p "$E2E/fakewatch"
+printf '#!/bin/bash\nsleep 30\n' > "$E2E/fakewatch/vpn-tunnel-watch"
+chmod +x "$E2E/fakewatch/vpn-tunnel-watch"
+"$BASH" "$E2E/fakewatch/vpn-tunnel-watch" run &
+fake_watch=$!
+echo "$fake_watch" > "$E2E/watch.pid"
+rm -f "$E2E/state"
+out=$(VPN_TUNNEL_WATCH_PID="$E2E/watch.pid" real_status show_status wg)
+check "vpn status right after a connect (the watcher runs, no state yet): starting, not 'not running'" "$out" \
+    bash -c '[[ $0 == *"Dead-peer recovery: starting"* && $0 != *"not running"* ]]' "$out"
+kill "$fake_watch" 2> /dev/null
+wait "$fake_watch" 2> /dev/null
+out=$(VPN_TUNNEL_WATCH_PID="$E2E/watch.pid" real_status show_status wg)
+check "a PID file whose watcher is gone: not running" "$out" has "$out" "Dead-peer recovery is not running"
+sleep 30 &
+other=$!
+echo "$other" > "$E2E/watch.pid"
+out=$(VPN_TUNNEL_WATCH_PID="$E2E/watch.pid" real_status show_status wg)
+check "a PID file naming another live program (a reused PID): not running" "$out" has "$out" "Dead-peer recovery is not running"
+kill "$other" 2> /dev/null
+wait "$other" 2> /dev/null
+echo "junk" > "$E2E/watch.pid"
+out=$(VPN_TUNNEL_WATCH_PID="$E2E/watch.pid" real_status show_status wg)
+check "a PID file with no number: not running" "$out" has "$out" "Dead-peer recovery is not running"
+"$BASH" "$E2E/fakewatch/vpn-tunnel-watch" run &
+fake_watch=$!
+echo "$fake_watch" > "$E2E/real.pid"
+rm -f "$E2E/watch.pid"
+ln -s "$E2E/real.pid" "$E2E/watch.pid"
+out=$(VPN_TUNNEL_WATCH_PID="$E2E/watch.pid" real_status show_status wg)
+check "a symlinked PID file is not followed: not running" "$out" has "$out" "Dead-peer recovery is not running"
+rm -f "$E2E/watch.pid"
+echo "$fake_watch" > "$E2E/watch.pid"
+echo "/proc/$fake_watch" > "$E2E/not_root"
+out=$(VPN_TUNNEL_WATCH_PID="$E2E/watch.pid" real_status show_status wg)
+check "a watcher-like process not owned by root: not running" "$out" has "$out" "Dead-peer recovery is not running"
+rm -f "$E2E/not_root"
+kill "$fake_watch" 2> /dev/null
+wait "$fake_watch" 2> /dev/null
 out=$(doctor_says none true yes)
 check "doctor: a WireGuard session, no watcher: WARN, recovery is not running" "$out" \
     bash -c '[[ $0 == WARN\|* && $0 == *"Dead-peer recovery is not running"* ]]' "$out"
@@ -1295,6 +1373,24 @@ check "it reads only the profile's remote lines, never prints the profile" "" \
     bash -c '! grep -qE "cat [^|]*(profile|PROFILE)" "$0" && grep -qE "\^remote" "$0"' "$GATE"
 check "it is registered as by-hand only (never run by the suite)" "" \
     grep -q "live/dead-peer-gate.sh" "$PROJECT_ROOT/tests/unit/test_suite_safety.sh"
+# WireGuard and idle (#390)
+check "the gate takes off, on and idle" "" grep -q 'off|on|idle' "$GATE"
+check "the gate reads the session's protocol from its record" "" grep -q 's/^protocol=//p' "$GATE"
+endpoint_check=$(grep -n 'ipv4_public' "$GATE" | head -1 | cut -d: -f1)
+check "a WireGuard endpoint passes ipv4_public before the first drop rule" "check $endpoint_check, drop $drop_line" \
+    bash -c '[[ -n $0 && -n $1 ]] && (($0 < $1))' "$endpoint_check" "$drop_line"
+check "the WireGuard endpoint comes from the session record, never the profile (no key read)" "" \
+    bash -c 'wg=$(sed -n "/^if \[\[ \$proto == wireguard \]\]; then\$/,/^else\$/p" "$0"); [[ -n $wg ]] && grep -q "s/^endpoint=//p" <<< "$wg" && ! grep -q "profile" <<< "$wg" && ! grep -qi privatekey "$0"' "$GATE"
+idle_exit=$(grep -n 'exit_idle\|^    run_idle' "$GATE" | head -1 | cut -d: -f1)
+check "idle runs before the watchdog and the drop, and adds no rule" "idle $idle_exit, watchdog $watch_line, drop $drop_line" \
+    bash -c '[[ -n $0 && -n $1 ]] && (($0 < $1 && $0 < $2)) && ! sed -n "/^run_idle() {\$/,/^}\$/p" "$3" | grep -q iptables' "$idle_exit" "$watch_line" "$drop_line" "$GATE"
+check "the route check after the return uses the session's own interface" "" bash -c '! grep -q "\"dev tun\"" "$0"' "$GATE"
+check "idle reads the handshake of the session's interface, not a fixed name" "" \
+    bash -c 'sed -n "/^run_idle() {\$/,/^}\$/p" "$0" | grep -q "wg show \"\$tunnel_if\""' "$GATE"
+check "idle says so when it can't read the handshake" "" \
+    bash -c 'sed -n "/^run_idle() {\$/,/^}\$/p" "$0" | grep -q "could not read"' "$GATE"
+check "the gate never prints or lists the session directory" "" \
+    bash -c '! grep -qE "(cat|ls|find|tail|head)[^|]*\\\$SESSION_DIR([^/]|\$)" "$0"' "$GATE"
 
 echo -e "${T_BLUE}The watcher's grace after a server route restore (#385)${T_NC}"
 W=$(new_world)

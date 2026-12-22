@@ -117,6 +117,7 @@ run_doctor() {
 		FAKE_OPENVPN_PIDS="$pids" FAKE_PGREP_BROKEN="${FAKE_PGREP_BROKEN:-}" \
 		FAKE_DNS_GUARD="${FAKE_DNS_GUARD:-}" FAKE_TUN0="${FAKE_TUN0:-}" NO_COLOR=1 \
 		VPN_WATCH_STATE_FILE="$WORK/watch-state" VPN_SESSION_DIR="$WORK/session" STATE="$WORK" \
+		VPN_TUNNEL_WATCH_PID="$WORK/no-watch.pid" \
 		bash "$DOCTOR" --no-network "$@" 2>&1 < /dev/null)
 	RC=$?
 }

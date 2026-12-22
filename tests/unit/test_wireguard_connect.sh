@@ -182,6 +182,7 @@ connect() {
             return 0
         }
         dns_helper_usable() { return 0; }
+        start_tunnel_watch() { echo watch-start >> \"\$LOG\"; }
         ${1:-}
         rc=0; connect_wireguard_profile '$LOC/wg-SE-67.conf' 1 || rc=\$?; echo rc=\$rc"
 }
@@ -212,6 +213,8 @@ check "the key file was written root-only, group root" "$(grep 'sudo install' "$
 check "DNS goes through the DNS helper for wgproton0" "$(grep '^dns' "$LOG")" grep -q '^dns up wgproton0 dhcp-option DNS 10.2.0.1$' "$LOG"
 check "leak protection and the reconnect state follow, as for OpenVPN" "" \
     bash -c 'grep -q leak-protection "$0" && grep -q "reconnect-state $1" "$0"' "$LOG" "$LOC/wg-SE-67.conf"
+check "a WireGuard connect starts the dead-peer watcher, after the kill switch step (#390)" "$(tr '\n' '|' < "$LOG")" \
+    bash -c 'grep -q "^watch-start" "$0" && [[ $(grep -nE "^(kill-switch|watch-start)" "$0" | tail -1) == *watch-start ]]' "$LOG"
 check "the private key is in no log or record" "" bash -c '! grep -rqF "$0" "$1" "$2" "$3/home/.local/state"' "$PRIV" "$LOG" "$SESSION/vpn.state" "$WORK"
 
 reset
@@ -249,6 +252,7 @@ rm -f "$STATE/handshake"
 out=$(connect)
 check "no handshake: rolled back, DNS put back, no record, no link" "$out | $(grep -E '^(dns|ip link)' "$LOG" | tr '\n' ' ')" \
     bash -c '[[ $0 != *rc=0* ]] && grep -q "^dns down wgproton0" "$1" && [[ ! -e $2/vpn.state && ! -e $3/link ]]' "$out" "$LOG" "$SESSION" "$STATE"
+check "no handshake: the dead-peer watcher is not started (#390)" "$(cat "$LOG")" bash -c '! grep -q "^watch-start" "$0"' "$LOG"
 
 reset
 out=$(connect 'VPN_KILL_SWITCH=1')

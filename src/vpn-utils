@@ -1213,6 +1213,7 @@ export -f restore_record_update
 # elsewhere, as tests do)
 WATCH_STATE_FILE="${VPN_WATCH_STATE_FILE:-/run/protonvpn-manager-watch/state}"
 WATCH_UPTIME_FILE=/proc/uptime
+WATCH_PID_FILE="${VPN_TUNNEL_WATCH_PID:-/run/protonvpn-manager-watch/pid}"
 # A watcher refreshes `updated` every pass (15 s): older than this, it is
 # not running
 WATCH_STALE_AFTER=45
@@ -1281,6 +1282,24 @@ watch_state_current() {
     ((up - WATCH_STATE[updated] <= WATCH_STALE_AFTER && WATCH_STATE[updated] <= up + 5)) || return 1
     [[ -z $started || ${WATCH_STATE[state]} == reconnecting || ${WATCH_STATE[state]} == fallback ||
         ${WATCH_STATE[session]:-} == "$started" ]]
+}
+
+# Is the watcher's process running? Right after a connect it runs before
+# it has written its state (#390). The PID file must name a live process
+# whose command line is the watcher's: a root process whose script (its
+# second argument, after the shell) is vpn-tunnel-watch. For display only:
+# nothing is granted on it.
+watch_running() {
+    local pid="" arg n=0 found=""
+    [[ -f $WATCH_PID_FILE && ! -L $WATCH_PID_FILE ]] || return 1
+    read -r pid < "$WATCH_PID_FILE" 2> /dev/null || return 1
+    [[ $pid =~ ^[1-9][0-9]{0,9}$ && -r /proc/$pid/cmdline ]] || return 1
+    [[ $(stat -c '%u %a' -- "/proc/$pid" 2> /dev/null) == "0 "* ]] || return 1
+    while IFS= read -r -d '' arg; do
+        n=$((n + 1))
+        ((n == 2)) && [[ $arg == */vpn-tunnel-watch ]] && found=1
+    done < "/proc/$pid/cmdline" 2> /dev/null
+    [[ -n $found ]]
 }
 
 # The started= value of this tool's VPN session record (OpenVPN or

@@ -29,6 +29,8 @@ TW_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN_DIR=/run/protonvpn-manager
 LOCK_FILE=$RUN_DIR/tunnel-watch.lock
 RECONNECT_LOCK=$RUN_DIR/reconnect.lock
+# Every reconnect attempt, by 50-vpn-reconnect or the watcher ("<epoch>:success|failed")
+ATTEMPTS_FILE=$RUN_DIR/reconnect.attempts
 # Readable by the user: the PID file and the state vpn status shows
 WATCH_DIR=/run/protonvpn-manager-watch
 PID_FILE=$WATCH_DIR/pid
@@ -48,6 +50,11 @@ SUSPEND_GAP=45
 # No session for this long, with nothing reconnecting: someone else
 # stopped the VPN (a reconnect's cleanup leaves a short gap)
 NONE_GRACE=30
+# No session, and a reconnect (50-vpn-reconnect's) that started after the
+# watcher last saw the session failed within this long: the session went
+# away in that attempt, so the watcher takes over (#390). Generous: an
+# OpenVPN attempt alone can take about 2 minutes
+TAKEOVER_WINDOW=600
 # After 41-vpn-server-route restores the server route, a reconnect waits
 # this long for OpenVPN to recover by itself (#385). Shorter than
 # 50-vpn-reconnect's 90 s: the watcher acts only after DEAD_AFTER seconds of
@@ -93,6 +100,7 @@ W_BACKOFF_IDX=0
 W_CONNECTED_SINCE=0
 W_ACTION=none
 W_NONE_SINCE=""
+W_SEEN_WALL="" # wall-clock time the session was last seen (the take-over rule)
 TW_SLEEP_FIFO=""
 # The session record (vpn-utils' session_record_load fills it); declared
 # here too, so the watcher's functions work before vpn-utils is loaded
@@ -329,6 +337,9 @@ watch_step() {
 
     tw_session
     [[ $TW_SID == none ]] || W_NONE_SINCE=""
+    if [[ $TW_SID != none && $TW_SID != other ]]; then
+        printf -v W_SEEN_WALL '%(%s)T' -1
+    fi
     case $TW_SID in
         other)
             # While recovering, a pending record left by a reconnect that was
@@ -338,6 +349,14 @@ watch_step() {
             ;;
         none)
             if ((W_RECOVERING)); then
+                W_ACTION=recover
+                return 0
+            fi
+            # 50-vpn-reconnect tore the session down and failed to bring it
+            # back: recover it (seen live, #390), don't take it for a stop
+            if tw_failed_reconnect_recent; then
+                tw_log INFO "the session went away while another reconnect failed (50-vpn-reconnect): taking over the recovery"
+                W_RECOVERING=1
                 W_ACTION=recover
                 return 0
             fi
@@ -474,6 +493,24 @@ tw_handshake_age() {
     [[ -n $key && $epoch =~ ^[1-9][0-9]{0,11}$ ]] || return 0
     printf -v now '%(%s)T' -1
     echo $((now - epoch < 0 ? 0 : now - epoch))
+}
+
+# Did the last reconnect attempt (the attempts file's last line) fail, and
+# start after the watcher last saw the session (W_SEEN_WALL), within
+# TAKEOVER_WINDOW seconds? Then its cleanup took the session away; a
+# failure from before that is history, and a stop since is the user's.
+# Builtins only
+tw_failed_reconnect_recent() {
+    local line="" last="" now started
+    [[ -f $ATTEMPTS_FILE && ! -L $ATTEMPTS_FILE ]] || return 1
+    while IFS= read -r line; do
+        [[ -n $line ]] && last=$line
+    done < "$ATTEMPTS_FILE" 2> /dev/null
+    [[ $last =~ ^([1-9][0-9]{0,11}):failed ]] || return 1
+    started=${BASH_REMATCH[1]}
+    [[ -n $W_SEEN_WALL ]] && ((started >= W_SEEN_WALL)) || return 1
+    printf -v now '%(%s)T' -1
+    ((now - started >= 0 && now - started <= TAKEOVER_WINDOW))
 }
 
 # Is a reconnect running (50-vpn-reconnect or this watcher holds the lock)?

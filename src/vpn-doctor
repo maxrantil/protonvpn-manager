@@ -332,11 +332,13 @@ check_network() {
 # Dead-peer recovery (#381, #387): a watcher should follow this tool's
 # OpenVPN or WireGuard session, unless the user turned it off. True when it
 # should but doesn't
-DEAD_PEER_MISSING_NOTE="Dead-peer recovery is not running: if the VPN server stops answering, the VPN will not be reconnected\nFix: vpn reconnect (it starts the recovery watcher)"
+DEAD_PEER_MISSING_NOTE="Dead-peer recovery is not running: if the VPN server stops answering, the VPN will not be reconnected\nFix: connect again (vpn reconnect for OpenVPN; for WireGuard, vpn disconnect, then vpn custom <profile>)"
 dead_peer_watch_missing() {
     declare -F watch_state_current vpn_session_started > /dev/null || return 1
     [[ $(vpn_config_value DEAD_PEER_RECOVERY true "$CONFIG_DIR") != false ]] || return 1
-    ! watch_state_current "$(vpn_session_started)"
+    watch_state_current "$(vpn_session_started)" && return 1
+    # Just started: its state follows within seconds
+    ! { declare -F watch_running > /dev/null && watch_running; }
 }
 
 check_process_health() {
