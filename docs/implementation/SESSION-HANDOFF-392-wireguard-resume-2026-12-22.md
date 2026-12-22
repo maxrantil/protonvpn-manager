@@ -21,19 +21,20 @@
 
 ## 🎯 Current Project State
 
-**Tests**: ✅ `test_tunnel_watch` 322/322 (57 new or changed). ShellCheck 0.12 `-S warning` and shfmt clean.
+**Tests**: ✅ `test_tunnel_watch` 327/327 (62 new or changed). ShellCheck 0.12 `-S warning` and shfmt clean.
 **Live**: not run yet. Needs `./install.sh` from this branch first.
 **Branch**: pushed and rebased on master (PRD/PDR included).
 
 ### Agent Validation Status
 
-- [ ] code-quality-analyzer, security-validator, test-automation-qa: running
+- [x] code-quality-analyzer: 4.5/5, no must-fix. Applied: the eligibility comment (the uplink is checked first on purpose); the runner's uplink check excludes the tunnel; the endpoint route read before and after the suspend; the watchdog clears the RTC alarm only for the resume modes. Not applied: "one new attempt line" as a pass condition (the first attempt may still be running at T2; the count is printed).
+- [x] security-validator: 4.3/5, no must-fix. Applied: the done flag also marked if sudo never starts the runner; the runner validates the gateway and device; HTTPS as the user (`runuser`). Accepted: `rtcwake -m disable` clears any alarm (resume modes only); a hostile Wi-Fi gateway answering pings can only cause what the 90 s rule already allows.
+- [x] test-automation-qa: 4/5. Applied: the "age equal to the uptime" false green; an idle pass between the failures; already recovering; the unknown-age test asserts every pass. Static gate checks stay string checks (a live gate can't run in the suite).
 
 ## 🚀 Next Session Priorities
 
-1. Apply the agent findings.
-2. Doctor Hubert: `./install.sh`, then `vpn custom <profile>.conf`, then the §14 runs: `resume`, `resume-healthy`, `idle`, `off`. The resume modes suspend the machine.
-3. Record the runs in §14, then mark the PR ready.
+1. Doctor Hubert: `./install.sh`, then `vpn custom <profile>.conf`, then the §14 runs: `resume`, `resume-healthy`, `idle`, `off`. The resume modes suspend the machine.
+2. Record the runs in §14, then mark the PR ready.
 
 ## 📝 Startup Prompt for Next Session
 
