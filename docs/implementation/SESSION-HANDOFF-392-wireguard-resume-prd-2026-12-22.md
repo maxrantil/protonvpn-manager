@@ -38,7 +38,7 @@
 
 ## 🚀 Next Session Priorities
 
-1. Doctor Hubert: approve the PDR v0.2, including X1.
+1. Done: PDR v0.2 approved 2026-12-22, including X1.
 2. Then mark PR #393 ready and merge it when green (docs only), and implement #392 on a new branch with TDD in the order of PDR §6.
 3. Deferred: the OpenVPN `off` gate run for #385.
 

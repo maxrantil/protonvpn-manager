@@ -1,9 +1,9 @@
 # PDR: Faster WireGuard recovery after a suspend (stale handshake)
 
-**Document Version**: 0.2 (revised after the six-agent review)
+**Document Version**: 0.2 (revised after the six-agent review; approved)
 **Date**: 2026-12-22
 **Author**: Doctor Hubert (with Claude Code assistance)
-**Status**: Draft, awaiting Doctor Hubert's approval (one deviation, X1)
+**Status**: Approved 2026-12-22 by Doctor Hubert (v0.2), with deviation X1
 **PRD**: `docs/implementation/PRD-WIREGUARD-RESUME-2026-12-22.md` (approved 2026-12-22, v0.2)
 **Issue**: #392
 **Builds on**: PDR-WIREGUARD-DEAD-PEER-2026-12-21 (D2, D3, D7, X3), PDR-DEAD-PEER-RECOVERY-2026-12-20
@@ -533,4 +533,4 @@ for WireGuard, so `in_restore_grace` never holds (X3).
 
 ## 11. Approval
 
-Pending Doctor Hubert's approval, including X1.
+Approved 2026-12-22 by Doctor Hubert (v0.2), including X1.
