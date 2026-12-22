@@ -729,6 +729,12 @@ it leaves as soon as the run is done. It prints only the server addresses.
 >   down, failed while the drop held, and gave up; the watcher, not yet
 >   recovering, took the missing session for a stop and exited. Fixed in
 >   #390: after a failed reconnect by 50 the watcher takes over.
+> - `on` again, with that fix (2026-12-22): all checks passed. Not passing
+>   after 21 s; 50-vpn-reconnect acted again and failed (16:57:02), the
+>   watcher took over (16:57:05), its first attempt failed while the drop
+>   held, the next succeeded after the 60 s backoff: back 75 s after the
+>   drop was removed. Reconnecting at 97 s, nothing out over IPv4, IPv6 or
+>   DNS, `vpn status` said RECONNECTING, the kill switch off again.
 
 ## Running the test suite on this machine
 
