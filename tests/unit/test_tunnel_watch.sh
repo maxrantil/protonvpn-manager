@@ -686,6 +686,13 @@ W=$(new_world)
 out=$(fast_run "$W" 181 'fail 1015; pass 1030 10 1030 0; fail 1045')
 check "fast: a probe that answers between the failures starts over" "$out" has "$out" "1045:none:not-passing:1"
 W=$(new_world)
+out=$(fast_run "$W" 181 'fail 1015; pass 1030 10 1015 0; fail 1045')
+check "fast: an idle pass (nothing sent) whose probe answers between the failures starts over" "$out" has "$out" "1045:none:not-passing:1"
+W=$(new_world)
+out=$(fast_run "$W" 181 'W_RECOVERING=1; fail 1015; fail 1030')
+check "fast: already recovering: no fast rule, no second log line" "$out" \
+    bash -c '[[ $0 == *"1030:recover:"* && $(grep -c "fast rule" "$1") == 0 ]]' "$out" "$W/trace"
+W=$(new_world)
 out=$(fast_run "$W" 181 'fail 1015; pass 1030 10 1030 2; fail 1045; fail 1060')
 check "fast: a probe that can't run (no gateway) between the failures starts over" "$out" \
     bash -c '[[ $0 == *"1045:none:"* && $0 == *"1060:recover:"* ]]' "$out"
@@ -698,13 +705,13 @@ check "fast: eligible, a fresh handshake, eligible: starts over (the age is read
 W=$(new_world)
 out=$(fast_run "$W" "" 'fail 1015; echo 181 > "$W/hs_age"; for t in 1030 1045 1060 1075 1090; do fail $t; done')
 check "fast: an unknown age blocks it until it is read again a minute later" "$out" \
-    bash -c '[[ $0 == *"1060:none:"* && $0 == *"1075:none:"* && $0 == *"1090:recover:"* ]]' "$out"
+    bash -c '[[ $0 == *"1030:none:"* && $0 == *"1045:none:"* && $0 == *"1060:none:"* && $0 == *"1075:none:"* && $0 == *"1090:recover:"* ]]' "$out"
 W=$(new_world)
 out=$(fast_run "$W" 181 'fail 1015; : > "$W/hs_age"; fail 1030')
 check "fast: an unknown age at the second failure: not dead" "$out" has "$out" "1030:none:"
 W=$(new_world)
-out=$(fast_run "$W" 0 'fail 1015; echo 1030 > "$W/hs_age"; fail 1030')
-check "fast: an age equal to the uptime is plausible" "$out" bash -c '[[ $0 == *"1030:none:"* ]]' "$out"
+out=$(fast_run "$W" 181 'fail 1015; echo 1030 > "$W/hs_age"; fail 1030')
+check "fast: an age equal to the uptime is plausible (the second failure counts)" "$out" has "$out" "1030:recover:"
 W=$(new_world)
 out=$(fast_run "$W" 1015 'fail 1015; echo 1030 > "$W/hs_age"; fail 1030')
 check "fast: ages equal to the uptime at both failures: dead" "$out" has "$out" "1030:recover:"
@@ -1622,6 +1629,12 @@ check "the root runner's EXIT trap removes the drop, clears the RTC alarm and ma
 check "after the wake nothing asks sudo: the runner is one root process started before the suspend" "" \
     bash -c 'r=$(sed -n "/^resume_runner() {\$/,/^}\$/p" "$0"); [[ -n $r ]] && ! grep -q sudo <<< "$r" && grep -q "sudo bash -c" "$0"' "$GATE"
 check "resume-healthy gets a longer watchdog (600 s asleep)" "" grep -q 'WATCHDOG_SECONDS=1200' "$GATE"
+check "the runner's HTTPS check runs as the user, not as root" "" \
+    bash -c 'sed -n "/^resume_runner() {\$/,/^}\$/p" "$0" | grep "curl" | grep -q "runuser -u"' "$GATE"
+check "the runner checks the uplink's gateway and device as the watcher does (never the tunnel)" "" \
+    bash -c 'sed -n "/^resume_runner() {\$/,/^}\$/p" "$0" | grep -q "\$dev != \"\$tunnel_if\""' "$GATE"
+check "the watchdog clears the RTC alarm only for the resume modes" "" \
+    bash -c 'sed -n "/setsid -f bash -c/,/dead-peer-gate \"\\$WATCHDOG_SECONDS\"/p" "$0" | grep -q "\[\[ \$7 == resume\* \]\] && rtcwake -m disable"' "$GATE"
 
 echo -e "${T_BLUE}The watcher's grace after a server route restore (#385)${T_NC}"
 W=$(new_world)

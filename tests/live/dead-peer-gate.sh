@@ -36,6 +36,8 @@ CASE=${1:-}
 # Per run: an older run's watchdog can neither disarm nor touch this one
 RUN_TAG="dead-peer-gate-$$"
 DONE_FLAG=/run/protonvpn-manager-dead-peer-gate.$$.done
+# (resume's worst case is longer, about 16 min, but its drop is gone by
+# then: the runner removes it at most 6 min after the wake)
 WATCHDOG_SECONDS=900
 # The resume modes (#392): how long the machine sleeps (fixed, never input)
 RESUME_SLEEP=240
@@ -275,11 +277,11 @@ sudo setsid -f bash -c '
         iptables -S INPUT 2> /dev/null | grep -F -- "--comment $3 " | sed "s/^-A /-D /" |
             while read -r -a spec; do iptables "${spec[@]}"; done
         [[ $4 == off ]] && HOME=$5 "$6" disable > /dev/null 2>&1
-        rtcwake -m disable > /dev/null 2>&1
+        [[ $7 == resume* ]] && rtcwake -m disable > /dev/null 2>&1
         logger -t dead-peer-gate "watchdog removed the drop rules ($3)" 2> /dev/null
     fi
     rm -f "$2"
-' dead-peer-gate "$WATCHDOG_SECONDS" "$DONE_FLAG" "$RUN_TAG" "$ks_before" "$HOME" "$KILL_SWITCH" \
+' dead-peer-gate "$WATCHDOG_SECONDS" "$DONE_FLAG" "$RUN_TAG" "$ks_before" "$HOME" "$KILL_SWITCH" "$CASE" \
     < /dev/null > /dev/null 2>&1
 pass "watchdog armed: removes the drop after $((WATCHDOG_SECONDS / 60)) min whatever happens"
 
@@ -296,6 +298,8 @@ restore() {
     trap - EXIT INT TERM HUP
     if [[ $runner_started == yes ]]; then
         kill "$keepalive" 2> /dev/null
+        # Normally the runner did it; if sudo never started it, no prompt
+        sudo -n touch "$DONE_FLAG" 2> /dev/null
         return 0
     fi
     remove_drop
@@ -345,10 +349,11 @@ resume_runner() {
     local mode=$1 secs=$5 recover_wait=$6
     # Globals, not locals: the EXIT trap runs after this function returns
     ip=$2 RUN_TAG=$3 done_flag=$4
-    local uplink_wait=$7 deadline=$8 healthy_watch=$9
+    local uplink_wait=$7 deadline=$8 healthy_watch=$9 tunnel_if=${10}
     local attempts=/run/protonvpn-manager/reconnect.attempts
     local state=/run/protonvpn-manager-watch/state
     local tw="" t0="" t1="" t2="" tback="" first_down=no problem="" st session_before
+    local route_before route_after
     local before after now gw dev i
     local -a tok=()
     up_s() {
@@ -368,6 +373,16 @@ resume_runner() {
     trap runner_cleanup EXIT
     trap 'exit 130' INT TERM HUP
     watched() { sed -n "s/^$1=//p" "$state" 2> /dev/null | head -1; }
+    # The device the endpoint's route uses
+    route_dev() {
+        local -a rt=()
+        local k
+        read -ra rt < <(ip -4 -o route get "$ip" 2> /dev/null) || rt=()
+        for ((k = 0; k < ${#rt[@]} - 1; k++)); do
+            [[ ${rt[k]} == dev ]] && echo "${rt[k + 1]}" && return 0
+        done
+    }
+    route_before=$(route_dev)
     session_before=$(watched session)
     before=$(grep -c "" "$attempts" 2> /dev/null) || before=0
     if [[ $mode == resume ]]; then
@@ -393,7 +408,9 @@ resume_runner() {
                 dev) dev=${tok[i + 1]} ;;
             esac
         done
-        if [[ -n $gw && -n $dev ]] && timeout 2 ping -n -c1 -W1 -I "$dev" -- "$gw" > /dev/null 2>&1; then
+        # As the watcher's check: a gateway on a device that isn't the tunnel
+        if [[ $gw =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ && $dev =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ && $dev != "$tunnel_if" ]] &&
+            timeout 2 ping -n -c1 -W1 -I "$dev" -- "$gw" > /dev/null 2>&1; then
             t0=$(up_s)
             break
         fi
@@ -405,7 +422,8 @@ resume_runner() {
         while (($(up_s) - t0 < 2 * deadline)); do
             st=$(watched state)
             [[ -n $t1 || $st != fallback ]] || t1=$(up_s)
-            if [[ -n $t1 ]] && timeout 5 curl -s -o /dev/null https://www.google.com; then
+            # HTTPS as the user who ran the gate, not as root
+            if [[ -n $t1 ]] && runuser -u "${SUDO_USER:-nobody}" -- timeout 5 curl -s -o /dev/null https://www.google.com; then
                 t2=$(up_s)
                 break
             fi
@@ -430,6 +448,7 @@ resume_runner() {
         done
     fi
     after=$(grep -c "" "$attempts" 2> /dev/null) || after=0
+    route_after=$(route_dev)
     echo "result=done"
     echo "tw=$tw"
     echo "t0=$t0"
@@ -439,17 +458,19 @@ resume_runner() {
     echo "tback=$tback"
     echo "attempts=$((after - before))"
     echo "problem=$problem"
+    echo "route_before=$route_before"
+    echo "route_after=$route_after"
 }
 
 # The resume modes, as the user: start the runner, then judge its numbers
 run_resume() {
-    local log=$HOME/.local/state/vpn/reconnect.log log_size new_log res line route
+    local log=$HOME/.local/state/vpn/reconnect.log log_size new_log res line
     local -A r=()
     log_size=$(stat -c %s "$log" 2> /dev/null) || log_size=0
     runner_started=yes
     res=$(sudo bash -c "$(declare -f resume_runner); resume_runner \"\$@\"" resume-runner \
         "$CASE" "${servers[0]}" "$RUN_TAG" "$DONE_FLAG" "$resume_secs" "$RECOVER_DEADLINE" \
-        "$UPLINK_WAIT" "$RESUME_DEADLINE" "$HEALTHY_WATCH" < /dev/null)
+        "$UPLINK_WAIT" "$RESUME_DEADLINE" "$HEALTHY_WATCH" "$tunnel_if" < /dev/null)
     while IFS= read -r line; do
         [[ $line == *=* ]] && r[${line%%=*}]=${line#*=}
     done <<< "$res"
@@ -496,9 +517,8 @@ run_resume() {
             fail "not reconnected within ${RECOVER_DEADLINE} s of the drop going (connect again by hand)"
         fi
     else
-        route=$(ip route get "${servers[0]}" 2> /dev/null | head -1)
-        if [[ $route != *"dev $tunnel_if"* ]]; then
-            pass "the endpoint's route still goes through the uplink"
+        if [[ -n ${r[route_after]} && ${r[route_after]} != "$tunnel_if" ]]; then
+            pass "the endpoint's route still goes through the uplink (${r[route_before]:-?} before the suspend, ${r[route_after]} after)"
             if [[ -z ${r[problem]} ]]; then
                 pass "no false alarm in ${HEALTHY_WATCH} s after the wake (the watcher stayed 'connected')"
             else

@@ -492,7 +492,8 @@ tw_fast_check() {
 # A failed probe counts for the fast rule when the uplink works and the
 # handshake is known, older than TW_WG_FAST_AGE and no older than the
 # machine has been up (/proc/uptime counts time suspended: an older one
-# means the wall clock moved). The cheap checks first
+# means the wall clock moved). The uplink first: while it is down no wg
+# process runs
 tw_fast_eligible() {
     tw_uplink_ok || return 1
     tw_age_cached
