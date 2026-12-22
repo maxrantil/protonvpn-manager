@@ -718,6 +718,17 @@ it leaves as soon as the run is done. It prints only the server addresses.
 >   handshake age seen was 120 s, under the watcher's 150 s. Right after the
 >   connect, `vpn status` said "not running" for a moment (the watcher had
 >   not written its first state yet); it now says "starting".
+> - `off` (2026-12-22): not passing after 27 s, fallback at 132 s, the uplink
+>   working 1 s later (133 s after the drop), back 6 s after the drop was
+>   removed, Tailscale DNS answering. One check failed: the tunnel routes
+>   were seen during the first reconnect attempt, which puts them back while
+>   it waits up to 10 s for a handshake. The gate now gives them 20 s.
+> - `on` (2026-12-22): not passing after 21 s, then the watcher stopped at
+>   124 s and nothing reconnected. With the kill switch on, 50-vpn-reconnect
+>   (auto-reconnect on) acted on a NetworkManager event, took the session
+>   down, failed while the drop held, and gave up; the watcher, not yet
+>   recovering, took the missing session for a stop and exited. Fixed in
+>   #390: after a failed reconnect by 50 the watcher takes over.
 
 ## Running the test suite on this machine
 
