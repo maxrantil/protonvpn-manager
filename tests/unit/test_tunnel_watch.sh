@@ -216,20 +216,37 @@ out=$(steps "$W" 'pass 0 10 10; pass 15 20 20 0 none; pass 30 20 20 0 s1; pass 4
 check "a session seen again restarts the 30 s" "$out" has "$out" "60:none:"
 # Seen live (#390): 50-vpn-reconnect tore the session down to reconnect,
 # failed, and left no session; the watcher must take over, not exit
+# The failed attempt must have started after the watcher last saw the
+# session: then its cleanup is what took the session away
 W=$(new_world)
-printf '%s:failed\n' "$(($(date +%s) - 10))" > "$W/run/reconnect.attempts"
-out=$(steps "$W" 'pass 0 10 10; pass 15 20 20 0 none')
+out=$(steps "$W" 'pass 0 10 10 > /dev/null; printf "%s:failed\n" "$(date +%s)" > "$W/run/reconnect.attempts"; pass 15 20 20 0 none')
 check "the session gone right after a failed reconnect by 50: the watcher takes over the recovery" "$out" \
     has "$out" "15:recover:"
 check "taking over is logged" "$(cat "$W/trace")" grep -q "^log INFO .*another reconnect failed" "$W/trace"
 W=$(new_world)
-printf '%s:failed\n' "$(($(date +%s) - 600))" > "$W/run/reconnect.attempts"
+printf '%s:failed\n' "$(($(date +%s) - 60))" > "$W/run/reconnect.attempts"
 out=$(steps "$W" 'pass 0 10 10; pass 15 20 20 0 none; pass 30 20 20 0 none; pass 45 20 20 0 none')
-check "a failed reconnect long ago: the session gone is someone else's stop (exit after 30 s)" "$out" has "$out" "45:exit:"
+check "a failure from before the session was last seen, then a stop: no take-over (exit after 30 s)" "$out" has "$out" "45:exit:"
 W=$(new_world)
-printf '%s:success\n' "$(($(date +%s) - 10))" > "$W/run/reconnect.attempts"
-out=$(steps "$W" 'pass 0 10 10; pass 15 20 20 0 none')
-check "a recent successful reconnect is not a failure to take over" "$out" has "$out" "15:none:"
+out=$(steps "$W" 'pass 0 10 10 > /dev/null; now=$(date +%s); printf "%s:failed\n%s:success\n" "$now" "$now" > "$W/run/reconnect.attempts"; pass 15 20 20 0 none')
+check "the last line decides: failed, then success: no take-over" "$out" has "$out" "15:none:"
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10 > /dev/null; now=$(date +%s); printf "%s:success\n%s:failed\n" "$now" "$now" > "$W/run/reconnect.attempts"; pass 15 20 20 0 none')
+check "the last line decides: success, then failed: take-over" "$out" has "$out" "15:recover:"
+for case in "600:recover" "601:none"; do
+    W=$(new_world)
+    age=${case%%:*}
+    out=$(steps "$W" 'pass 0 10 10 > /dev/null; now=$(date +%s); W_SEEN_WALL=$((now - 700)); printf "%s:failed\n" "$((now - '"$age"'))" > "$W/run/reconnect.attempts"; pass 15 20 20 0 none')
+    check "a failed attempt $age s old: ${case##*:} (the window is 600 s)" "$out" has "$out" "15:${case##*:}:"
+done
+for line in "abc:failed" "FUTURE:failed"; do
+    W=$(new_world)
+    out=$(steps "$W" 'pass 0 10 10 > /dev/null; l='"'$line'"'; printf "%s\n" "${l/FUTURE/$(($(date +%s) + 300))}" > "$W/run/reconnect.attempts"; pass 15 20 20 0 none')
+    check "a malformed or future-dated line ($line): no take-over" "$out" has "$out" "15:none:"
+done
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10 > /dev/null; printf "%s:failed\n" "$(date +%s)" > "$W/real"; ln -s "$W/real" "$W/run/reconnect.attempts"; pass 15 20 20 0 none')
+check "a symlinked attempts file: no take-over" "$out" has "$out" "15:none:"
 W=$(new_world)
 (
     exec 7> "$W/run/reconnect.lock"
@@ -1255,6 +1272,31 @@ kill "$fake_watch" 2> /dev/null
 wait "$fake_watch" 2> /dev/null
 out=$(VPN_TUNNEL_WATCH_PID="$E2E/watch.pid" real_status show_status wg)
 check "a PID file whose watcher is gone: not running" "$out" has "$out" "Dead-peer recovery is not running"
+sleep 30 &
+other=$!
+echo "$other" > "$E2E/watch.pid"
+out=$(VPN_TUNNEL_WATCH_PID="$E2E/watch.pid" real_status show_status wg)
+check "a PID file naming another live program (a reused PID): not running" "$out" has "$out" "Dead-peer recovery is not running"
+kill "$other" 2> /dev/null
+wait "$other" 2> /dev/null
+echo "junk" > "$E2E/watch.pid"
+out=$(VPN_TUNNEL_WATCH_PID="$E2E/watch.pid" real_status show_status wg)
+check "a PID file with no number: not running" "$out" has "$out" "Dead-peer recovery is not running"
+"$BASH" "$E2E/fakewatch/vpn-tunnel-watch" run &
+fake_watch=$!
+echo "$fake_watch" > "$E2E/real.pid"
+rm -f "$E2E/watch.pid"
+ln -s "$E2E/real.pid" "$E2E/watch.pid"
+out=$(VPN_TUNNEL_WATCH_PID="$E2E/watch.pid" real_status show_status wg)
+check "a symlinked PID file is not followed: not running" "$out" has "$out" "Dead-peer recovery is not running"
+rm -f "$E2E/watch.pid"
+echo "$fake_watch" > "$E2E/watch.pid"
+echo "/proc/$fake_watch" > "$E2E/not_root"
+out=$(VPN_TUNNEL_WATCH_PID="$E2E/watch.pid" real_status show_status wg)
+check "a watcher-like process not owned by root: not running" "$out" has "$out" "Dead-peer recovery is not running"
+rm -f "$E2E/not_root"
+kill "$fake_watch" 2> /dev/null
+wait "$fake_watch" 2> /dev/null
 out=$(doctor_says none true yes)
 check "doctor: a WireGuard session, no watcher: WARN, recovery is not running" "$out" \
     bash -c '[[ $0 == WARN\|* && $0 == *"Dead-peer recovery is not running"* ]]' "$out"
@@ -1343,6 +1385,12 @@ idle_exit=$(grep -n 'exit_idle\|^    run_idle' "$GATE" | head -1 | cut -d: -f1)
 check "idle runs before the watchdog and the drop, and adds no rule" "idle $idle_exit, watchdog $watch_line, drop $drop_line" \
     bash -c '[[ -n $0 && -n $1 ]] && (($0 < $1 && $0 < $2)) && ! sed -n "/^run_idle() {\$/,/^}\$/p" "$3" | grep -q iptables' "$idle_exit" "$watch_line" "$drop_line" "$GATE"
 check "the route check after the return uses the session's own interface" "" bash -c '! grep -q "\"dev tun\"" "$0"' "$GATE"
+check "idle reads the handshake of the session's interface, not a fixed name" "" \
+    bash -c 'sed -n "/^run_idle() {\$/,/^}\$/p" "$0" | grep -q "wg show \"\$tunnel_if\""' "$GATE"
+check "idle says so when it can't read the handshake" "" \
+    bash -c 'sed -n "/^run_idle() {\$/,/^}\$/p" "$0" | grep -q "could not read"' "$GATE"
+check "the gate never prints or lists the session directory" "" \
+    bash -c '! grep -qE "(cat|ls|find|tail|head)[^|]*\\\$SESSION_DIR([^/]|\$)" "$0"' "$GATE"
 
 echo -e "${T_BLUE}The watcher's grace after a server route restore (#385)${T_NC}"
 W=$(new_world)
