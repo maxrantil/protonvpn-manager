@@ -80,6 +80,11 @@ for prog in "$KILL_SWITCH" /usr/local/lib/protonvpn-manager/vpn-tunnel-watch; do
         exit 2
     fi
 done
+# A finished run's watchdog leaves within 5 s; a running one stays
+for ((i = 0; i < 10; i++)); do
+    pgrep -f 'dead-peer-gate [0-9]' > /dev/null 2>&1 || break
+    sleep 1
+done
 if pgrep -f 'dead-peer-gate [0-9]' > /dev/null 2>&1; then
     echo "Another gate's watchdog is still waiting: try again later" >&2
     exit 2
