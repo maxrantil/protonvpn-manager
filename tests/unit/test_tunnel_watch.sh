@@ -1601,6 +1601,28 @@ check "idle says so when it can't read the handshake" "" \
 check "the gate never prints or lists the session directory" "" \
     bash -c '! grep -qE "(cat|ls|find|tail|head)[^|]*\\\$SESSION_DIR([^/]|\$)" "$0"' "$GATE"
 
+# The resume modes (#392, PDR-WIREGUARD-RESUME D6, D7)
+check "the gate takes resume and resume-healthy" "" grep -q 'off|on|idle|resume|resume-healthy' "$GATE"
+check "resume modes refuse an OpenVPN session" "" grep -q 'resume modes need a WireGuard session' "$GATE"
+check "resume modes refuse a machine without suspend to RAM" "" \
+    bash -c 'grep -q "/sys/power/state" "$0" && grep -q "suspend to RAM" "$0"' "$GATE"
+check "resume refuses the kill switch on" "" grep -q "turn it off for the '\$CASE' case" "$GATE"
+warn_line=$(grep -n 'suspends for .* and wakes by itself' "$GATE" | head -1 | cut -d: -f1)
+rtc_line=$(grep -n 'rtcwake -m mem' "$GATE" | head -1 | cut -d: -f1)
+check "the suspend warning comes before rtcwake" "warning $warn_line, rtcwake $rtc_line" \
+    bash -c '[[ -n $0 && -n $1 ]] && (($0 < $1))' "$warn_line" "$rtc_line"
+check "the suspend times are fixed (240 and 600 s), no user input" "" \
+    bash -c 'grep -q "RESUME_SLEEP=240" "$0" && grep -q "RESUME_HEALTHY_SLEEP=600" "$0" && ! grep -qE "rtcwake[^#]*\\\$\{?[1-9]" "$0"' "$GATE"
+check "the watchdog counts /proc/uptime (time suspended included), not sleeps" "" \
+    bash -c 'w=$(sed -n "/setsid -f bash -c/,/dead-peer-gate \"\\\$WATCHDOG_SECONDS\"/p" "$0"); grep -q /proc/uptime <<< "$w" && ! grep -q "waited +=" <<< "$w"' "$GATE"
+check "the watchdog also clears the RTC alarm" "" \
+    bash -c 'sed -n "/setsid -f bash -c/,/dead-peer-gate \"\\\$WATCHDOG_SECONDS\"/p" "$0" | grep -q "rtcwake -m disable"' "$GATE"
+check "the root runner's EXIT trap removes the drop, clears the RTC alarm and marks the run done" "" \
+    bash -c 'r=$(sed -n "/^resume_runner() {\$/,/^}\$/p" "$0"); grep -q "trap runner_cleanup EXIT" <<< "$r" && grep -q "rtcwake -m disable" <<< "$r" && grep -q -- "-D " <<< "$r" && grep -q "touch \"\\\$done_flag\"" <<< "$r"' "$GATE"
+check "after the wake nothing asks sudo: the runner is one root process started before the suspend" "" \
+    bash -c 'r=$(sed -n "/^resume_runner() {\$/,/^}\$/p" "$0"); [[ -n $r ]] && ! grep -q sudo <<< "$r" && grep -q "sudo bash -c" "$0"' "$GATE"
+check "resume-healthy gets a longer watchdog (600 s asleep)" "" grep -q 'WATCHDOG_SECONDS=1200' "$GATE"
+
 echo -e "${T_BLUE}The watcher's grace after a server route restore (#385)${T_NC}"
 W=$(new_world)
 mkdir -p "$W/bin"
