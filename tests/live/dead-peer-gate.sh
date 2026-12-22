@@ -130,7 +130,7 @@ fi
 # watchdog and no rule. For WireGuard the handshake age is read as root
 # (latest-handshakes: a public key and a time, never a private key)
 run_idle() {
-    local t0=$SECONDS st epoch now age max_age=0 problem=""
+    local t0=$SECONDS st epoch now age max_age=0 problem="" read_ok=0
     echo "Dead-peer live gate, idle ($proto): watching for $((IDLE_SECONDS / 60)) min, nothing dropped"
     if [[ $proto == wireguard ]]; then
         sudo -v || return 2
@@ -142,11 +142,12 @@ run_idle() {
             info "+$((SECONDS - t0)) s: $st"
         fi
         if [[ $proto == wireguard ]]; then
-            epoch=$(sudo -n wg show wgproton0 latest-handshakes 2> /dev/null | awk 'NR == 1 { print $2 }')
+            epoch=$(sudo -n wg show "$tunnel_if" latest-handshakes 2> /dev/null | awk 'NR == 1 { print $2 }')
             if [[ $epoch =~ ^[1-9][0-9]{0,11}$ ]]; then
                 printf -v now '%(%s)T' -1
                 age=$((now - epoch))
                 ((age > max_age)) && max_age=$age
+                read_ok=1
             fi
         fi
         sleep 5
@@ -156,8 +157,10 @@ run_idle() {
     else
         fail "the watcher reported a problem on a healthy session: $problem"
     fi
-    if [[ $proto == wireguard ]]; then
-        if ((max_age > 0 && max_age < WG_DEAD_HANDSHAKE)); then
+    if [[ $proto == wireguard ]] && ((!read_ok)); then
+        fail "could not read the WireGuard handshake (sudo -n wg show failed)"
+    elif [[ $proto == wireguard ]]; then
+        if ((max_age < WG_DEAD_HANDSHAKE)); then
             pass "largest WireGuard handshake age seen: ${max_age} s (the watcher's limit: ${WG_DEAD_HANDSHAKE} s)"
         else
             fail "largest WireGuard handshake age seen: ${max_age} s (the watcher's limit: ${WG_DEAD_HANDSHAKE} s)"
