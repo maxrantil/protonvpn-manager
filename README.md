@@ -379,7 +379,35 @@ tried (one attempt each). Bad credentials stop immediately instead.
 ./src/vpn kill               # Force kill VPN processes
 ./src/vpn health             # Check system health
 ./src/vpn logs [lines]       # View recent log entries (default: 50)
+./src/vpn state              # The files the tool keeps, and their problems
 ```
+
+### Files the tool keeps
+
+`vpn state` lists everything the tool keeps on disk, grouped:
+
+- **Directories:** `~/.config/vpn`, `~/.local/state/vpn`, `~/.cache/vpn` and
+  `/run/user/$UID/vpn`, plus root's `/run/protonvpn-manager*` (listed only).
+- **Groups:** settings, connection state, history, logs, caches, locks,
+  leftovers of interrupted writes, older versions' files, and unknown files.
+- **Per file:** its size and age, and any problem with its fix (`chmod 600
+  <file>`, `vpn connect` to write `last_profile` again, and so on).
+
+```bash
+vpn state                         # list (exit status 1 when there's a problem)
+vpn state locations               # the directories, label<TAB>path
+vpn state clean --dry-run         # what clean would remove
+vpn state clean                   # the caches and leftovers
+vpn state clean --all             # also the logs and older versions' files (asks first; --yes to skip)
+```
+
+- **Never removed:** settings, credentials, profiles, connection state
+  (`last_profile`, the kill switch state, the Tailscale DNS record),
+  history (quarantine, speedtest results), locks, files the tool doesn't
+  know (your backups), and root's files.
+- **Never as root:** it refuses to run with `sudo`.
+- **`vpn cleanup` is different:** it stops VPN processes and routes, and
+  removes `~/.cache/vpn/*.cache`.
 
 ## Recent Enhancements
 

@@ -670,6 +670,31 @@ Re-review of v0.2:
 | code-quality-analyzer | 4.3 | `%n` compared per record, a rescan, a "changing" place; test 6 made consistent; `BASH_SOURCE`; `LC_ALL=C`; the guarded calls; the test hooks noted |
 | documentation-knowledge-manager | 4.5 | test 6; the doctor line as in PRD Q4; empty groups; each removal printed |
 
-## 11. Approval
+## 11. Implementation notes (2026-12-23)
+
+- **Process budget:** a stat per place plus one for the profile's size:
+  5, not the "4 + old directories + 2" of §6 item 16. `realpath` resolves
+  the profile and the locations directory in one call. The test counts
+  `stat`, `find`, `sha256sum` and `awk`.
+- **No bounded regex repeats:** bash compiles the regex at every match, and
+  `{0,199}` made classification 1.1 ms a name. Names are checked with an
+  unbounded class plus a length test, and suffixes with string operations.
+  On the worst input (§5), `list` went from 1.36 s to 0.6 s.
+- **`locations/`:** it needs no access for others (750 is fine), as `vpn
+  doctor`'s permission check says. 700 would have made list and the
+  doctor disagree.
+- **`state_problem_count --no-config`:** the doctor leaves out the config
+  directory and its files, which its own file-permissions check reports.
+  A config directory at 755 is then one warning, not two.
+- **The doctor's tests** expect 7 checks, and their sandbox now sets
+  `XDG_CACHE_HOME` and `XDG_RUNTIME_DIR`.
+- **On Doctor Hubert's machine:**
+  - `vpn state` takes 0.2 s;
+  - all ten older-version entries are found, and the two backups show as
+    unknown;
+  - it found one real problem: `reconnect.log` at 644, left by an older
+    version.
+
+## 12. Approval
 
 Approved 2026-12-23 by Doctor Hubert (v0.3), with deviations X1–X4.

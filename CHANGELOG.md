@@ -156,6 +156,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`vpn state`: see and clean the files the tool keeps** (#186).
+  - `vpn state` lists every file in the config, state, cache and runtime
+    directories, grouped:
+    - settings, connection state and history;
+    - logs, caches and locks;
+    - leftovers of interrupted writes, older versions' files, and unknown
+      files;
+    - root's `/run` directories.
+
+    Each file shows its size and age, and a problem (wrong mode or owner,
+    a symlink, a bad hash, a bad line) names its fix.
+  - `vpn state clean` removes the caches and leftovers.
+  - `clean --all` also removes the logs and a fixed list of older versions'
+    files, after asking.
+  - Never removed: settings, credentials, profiles, connection state,
+    history, locks, files the tool doesn't know, and anything as root.
+  - `vpn doctor` gets a "The Tool's Files" check.
 - **Dead-peer recovery retries as soon as the network returns** (#395):
   while recovering, the watcher checks the uplink every pass, and when the
   network has been seen down and works again, the next attempt starts at

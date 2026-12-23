@@ -854,6 +854,27 @@ echo s2idle | sudo tee /sys/power/mem_sleep     # only if it still says [deep]
 > - `on` wasn't run separately: `uplink-on` runs its leak checks with the
 >   kill switch on.
 
+## 15. vpn state (#186)
+
+No `sudo`; nothing here touches the VPN until step 5.
+
+1. [ ] `vpn state`:
+   - the older versions' files show under **Older versions**:
+     `openvpn.log`, `reconnect.attempts`, `reconnect.lock`, and in the cache
+     `credentials`, `sessions`, `locks`, `migration-backup`,
+     `totp-used-codes`, `rate-limit-*`;
+   - your backups in `~/.config/vpn` show under **Unknown**;
+   - a problem names its fix.
+2. [ ] `time vpn state`: under 1 s.
+3. [ ] `vpn state clean --all --dry-run`: the list, and nothing removed.
+4. [ ] `vpn state clean --all`, answering `y`. Then `vpn state` shows only
+   settings, connection state, history, locks and unknown files.
+5. [ ] The tool still works after the clean:
+   - `vpn connect` connects;
+   - `vpn disconnect` disconnects, with Tailscale DNS back (`tailscale
+     status`, and resolv.conf naming 100.100.100.100);
+   - with auto-reconnect on, a suspend and resume reconnects (§11).
+
 ## Running the test suite on this machine
 
 `cd tests && ./run_tests.sh` is safe while you work, also next to a running VPN:
