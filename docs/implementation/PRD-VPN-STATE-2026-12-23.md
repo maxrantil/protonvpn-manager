@@ -1,9 +1,9 @@
 # PRD: `vpn state`, see and clean what the tool keeps on disk
 
-**Document Version**: 0.2 (revised after agent review, for approval)
+**Document Version**: 0.2 (revised after agent review; approved)
 **Date**: 2026-12-23
 **Author**: Doctor Hubert (with Claude Code assistance)
-**Status**: Draft
+**Status**: Approved 2026-12-23 by Doctor Hubert (v0.2), with the recommended answers to all five open questions
 **Issue**: #186
 
 ---
@@ -192,7 +192,7 @@ file costs nothing.
 
 - Editing settings (that's `vpn config`) or the quarantine (that's
   `vpn profiles`).
-- Repairing problems. `list` names the fix. *Open question Q3.*
+- Repairing problems. `list` names the fix (Q3, decided: no `vpn state fix`).
 - Log rotation or size limits.
 - **Files outside the five places:**
   - the `/tmp` fallbacks: the temp registry, and the lock directory when
