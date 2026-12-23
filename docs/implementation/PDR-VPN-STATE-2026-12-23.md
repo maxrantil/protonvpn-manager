@@ -695,6 +695,27 @@ Re-review of v0.2:
   - it found one real problem: `reconnect.log` at 644, left by an older
     version.
 
+**Review of the code (2026-12-23):**
+
+| Agent | Score | Applied |
+| --- | --- | --- |
+| code-quality-analyzer | 4.0 | must-fix: an empty `speedtest.*` leftover failed at removal, because the glob options were restored after the scan (`_state_only_files` sets its own). Also: `cnt` no longer both scalar and array; a relative `last_profile` is refused; the lock is opened under `umask 077`; the cache header read takes a last line without newline |
+| security-validator | 4.0 | must-fix: only older versions' rows are removed as directories (a "log" that is a directory is never removed); a directory on another device than its place, or a mount point (read from `/proc/self/mountinfo`, no `mountpoint(1)` needed), is refused. Also: content reads capped at 1 MiB and 4096-byte lines; root refused in `state_clean` and `_state_remove_place` too; places must be absolute paths; the lock's open and busy failures say different things; pids without a leading zero |
+| test-automation-qa | 3.5 | must-fix: three tests couldn't fail (the lock check now uses a `flock` shim; the `last_profile` tests match the hash and assert their text; the table test takes its names from `src/` and `etc/`). Also: the holder `exec`s its `sleep`; the prompt tests assert the prompt; the unusual names are checked one by one and survive `clean --all`; a dead registry and empty or dotfile-only speedtest leftovers through `clean`; the hooks disarm themselves |
+
+Four mutants (the speedtest branch always taken, the outside-locations and
+1 MiB checks off, directories removable in any group) each now fail one
+test.
+
+Not applied:
+
+- **`LC_ALL=C` around the character classes:** bash ≥ 5 uses ASCII ranges
+  in globs (`globasciiranges`), and glibc ≥ 2.28 uses code-point ranges in
+  regexes.
+- **A FIFO swapped in between the type check and a content read:** the
+  read would block, but only your own `vpn state`, on a file you swapped
+  yourself.
+
 ## 12. Approval
 
 Approved 2026-12-23 by Doctor Hubert (v0.3), with deviations X1–X4.

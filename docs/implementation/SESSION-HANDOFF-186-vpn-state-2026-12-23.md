@@ -11,23 +11,25 @@
 - `src/vpn-throughput`: `throughput_count_invalid` (one awk pass, parity-tested against `throughput_valid_line`).
 - `src/vpn`: `vpn state`, help line. `src/vpn-doctor`: "The Tool's Files" check (`state_problem_count --no-config`).
 - `install.sh`, `uninstall.sh`: `vpn-state`.
-- Tests: `tests/unit/test_vpn_state.sh` (81), registered; `test_vpn_doctor.sh` expects 7 checks.
+- Tests: `tests/unit/test_vpn_state.sh` (88), registered; `test_vpn_doctor.sh` expects 7 checks.
 - Docs: README "Files the tool keeps", CHANGELOG Added, MACHINE-VALIDATION §15, PDR §11 implementation notes.
 
 ## 🎯 Current Project State
 
-**Tests**: ✅ test_vpn_state 81/81, test_vpn_doctor 39/39, test_throughput 19/19, test_speedtest 34/34, test_quarantine 38/38, test_install_nm_dns 140/140, test_suite_safety 131/131, test_error_handler 47/47. ShellCheck 0.12 and shfmt clean.
+**Tests**: ✅ test_vpn_state 88/88, test_vpn_doctor 39/39, test_throughput 19/19, test_speedtest 34/34, test_quarantine 38/38, test_install_nm_dns 140/140, test_suite_safety 131/131, test_error_handler 47/47. ShellCheck 0.12 and shfmt clean.
 **On this machine** (read-only): `vpn state` 0.2 s; the dry run lists the 18 items `clean --all` would remove.
 
 ### Agent Validation Status
 
-- [ ] code-quality-analyzer
-- [ ] security-validator
-- [ ] test-automation-qa
+- [x] code-quality-analyzer: 4.0. Must-fix applied: the empty `speedtest.*` leftover (glob options at removal).
+- [x] security-validator: 4.0. Must-fix applied: directories removable only as older versions' files; the device and mount checks without `mountpoint(1)`.
+- [x] test-automation-qa: 3.5. Must-fix applied: three tests that couldn't fail now do (verified with four mutants).
+
+Details and what wasn't applied: PDR §11.
 
 ## 🚀 Next Session Priorities
 
-1. Agent validation, then the PR.
+1. Re-review by test-automation-qa (3.5 before the fixes), then mark the PR ready.
 2. Doctor Hubert: MACHINE-VALIDATION §15 (`vpn state`, `clean --all`, then a connect, disconnect and auto-reconnect).
 
 ## 📝 Startup Prompt for Next Session
