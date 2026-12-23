@@ -766,6 +766,23 @@ sudo rtcwake -m disable                         # a leftover wake alarm
 >   Not passing after 31 s, fallback at 151 s (the 150 s handshake rule
 >   sets the pace for WireGuard), the routes gone and the uplink working at
 >   once, back 9 s after the drop was removed, Tailscale DNS answering.
+>
+> **2026-12-22, the resume modes** (#392, wg-SE-174, iPhone hotspot,
+> Tailscale running, `s2idle` suspend):
+>
+> - `resume`: invalid run. The machine woke at once instead of after 240 s:
+>   the watcher logged no resume, so the gap was under 45 s. It recovered
+>   by the 90 s rule (handshake 161 s old) just as the gate's 120 s wait
+>   ran out, so the gate reported no fallback. The gate now measures how
+>   long the machine slept and calls an early wake an invalid run.
+> - `resume-healthy`: no verdict on the watcher. It slept 621 s; afterwards
+>   the hotspot's gateway didn't answer for over 2 minutes (the phone's
+>   hotspot had switched itself off), so the fast rule correctly stayed off,
+>   and the 90 s rule fell back and retried. The internet stayed down until
+>   the hotspot was back: no default route, nothing the VPN held. Keep the
+>   phone's Personal Hotspot screen open during these runs.
+> - Nothing was left over: no drop rules, `rtcwake -m show` said
+>   "alarm: off".
 
 ## Running the test suite on this machine
 
