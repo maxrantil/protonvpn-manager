@@ -1618,8 +1618,8 @@ warn_line=$(grep -n 'suspends for .* and wakes by itself' "$GATE" | head -1 | cu
 rtc_line=$(grep -n 'rtcwake -m mem' "$GATE" | head -1 | cut -d: -f1)
 check "the suspend warning comes before rtcwake" "warning $warn_line, rtcwake $rtc_line" \
     bash -c '[[ -n $0 && -n $1 ]] && (($0 < $1))' "$warn_line" "$rtc_line"
-check "the suspend times are fixed (240 and 600 s), no user input" "" \
-    bash -c 'grep -q "RESUME_SLEEP=240" "$0" && grep -q "RESUME_HEALTHY_SLEEP=600" "$0" && ! grep -qE "rtcwake[^#]*\\\$\{?[1-9]" "$0"' "$GATE"
+check "the suspend times are fixed (240 s both, Doctor Hubert 2026-12-23), no user input" "" \
+    bash -c 'grep -q "RESUME_SLEEP=240" "$0" && grep -q "RESUME_HEALTHY_SLEEP=240" "$0" && ! grep -qE "rtcwake[^#]*\\\$\{?[1-9]" "$0"' "$GATE"
 check "the watchdog counts /proc/uptime (time suspended included), not sleeps" "" \
     bash -c 'w=$(sed -n "/setsid -f bash -c/,/dead-peer-gate \"\\\$WATCHDOG_SECONDS\"/p" "$0"); grep -q /proc/uptime <<< "$w" && ! grep -q "waited +=" <<< "$w"' "$GATE"
 check "the watchdog also clears the RTC alarm" "" \
@@ -1628,7 +1628,20 @@ check "the root runner's EXIT trap removes the drop, clears the RTC alarm and ma
     bash -c 'r=$(sed -n "/^resume_runner() {\$/,/^}\$/p" "$0"); grep -q "trap runner_cleanup EXIT" <<< "$r" && grep -q "rtcwake -m disable" <<< "$r" && grep -q -- "-D " <<< "$r" && grep -q "touch \"\\\$done_flag\"" <<< "$r"' "$GATE"
 check "after the wake nothing asks sudo: the runner is one root process started before the suspend" "" \
     bash -c 'r=$(sed -n "/^resume_runner() {\$/,/^}\$/p" "$0"); [[ -n $r ]] && ! grep -q sudo <<< "$r" && grep -q "sudo bash -c" "$0"' "$GATE"
-check "resume-healthy gets a longer watchdog (600 s asleep)" "" grep -q 'WATCHDOG_SECONDS=1200' "$GATE"
+check "both resume modes keep the 15 min watchdog (240 s asleep)" "" bash -c '! grep -q "WATCHDOG_SECONDS=1200" "$0"' "$GATE"
+check "resume modes refuse a machine without deep sleep" "" grep -q 'no deep sleep' "$GATE"
+check "the runner sleeps deep (s2idle wakes early) and puts the old mode back on exit" "" \
+    bash -c 'r=$(sed -n "/^resume_runner() {\$/,/^}\$/p" "$0"); c=$(sed -n "/^    runner_cleanup() {\$/,/^    }\$/p" "$0"); grep -q "echo deep > /sys/power/mem_sleep" <<< "$r" && grep -q "mem_before" <<< "$c" && grep -q "> /sys/power/mem_sleep" <<< "$c"' "$GATE"
+check "deep is set before the suspend" "" \
+    bash -c 'r=$(sed -n "/^resume_runner() {\$/,/^}\$/p" "$0"); d=$(grep -n "echo deep >" <<< "$r" | cut -d: -f1); w=$(grep -n "rtcwake -m mem" <<< "$r" | cut -d: -f1); [[ -n $d && -n $w ]] && ((d < w))' "$GATE"
+check "deep is set before the drop (a refusal changes nothing)" "" \
+    bash -c 'r=$(sed -n "/^resume_runner() {\$/,/^}\$/p" "$0"); d=$(grep -n "echo deep >" <<< "$r" | cut -d: -f1); i=$(grep -n "iptables -I" <<< "$r" | cut -d: -f1); [[ -n $d && -n $i ]] && ((d < i))' "$GATE"
+check "the watchdog puts the old sleep mode back too" "" \
+    bash -c 'sed -n "/setsid -f bash -c/,/dead-peer-gate \"\\\$WATCHDOG_SECONDS\"/p" "$0" | grep -q "/sys/power/mem_sleep"' "$GATE"
+check "before anything changes, the uplink must carry traffic (a bad network stops the run, not the watcher)" "" \
+    bash -c 'p=$(grep -n "the network is not usable" "$0" | head -1 | cut -d: -f1); w=$(grep -n "setsid -f bash -c" "$0" | head -1 | cut -d: -f1); [[ -n $p && -n $w ]] && ((p < w))' "$GATE"
+check "an uplink that never comes back after the wake is reported as the network's fault" "" \
+    grep -q "the network, not the watcher" "$GATE"
 check "the runner measures how long the machine really slept (s2idle can wake early)" "" \
     bash -c 'r=$(sed -n "/^resume_runner() {\$/,/^}\$/p" "$0"); grep -q "slept=" <<< "$r" && grep -q "pre=\$(up_s)" <<< "$r"' "$GATE"
 check "an early wake makes the run invalid, judged before any other check" "" \

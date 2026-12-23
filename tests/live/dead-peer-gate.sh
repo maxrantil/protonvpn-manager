@@ -41,7 +41,7 @@ DONE_FLAG=/run/protonvpn-manager-dead-peer-gate.$$.done
 WATCHDOG_SECONDS=900
 # The resume modes (#392): how long the machine sleeps (fixed, never input)
 RESUME_SLEEP=240
-RESUME_HEALTHY_SLEEP=600
+RESUME_HEALTHY_SLEEP=240
 # After the wake: how long the uplink may take, and the target from then
 UPLINK_WAIT=120
 RESUME_DEADLINE=60
@@ -90,7 +90,6 @@ case $CASE in
         exit 2
         ;;
 esac
-[[ $CASE != resume-healthy ]] || WATCHDOG_SECONDS=1200
 VPN=$(command -v vpn) || {
     echo "vpn is not installed (run ./install.sh)" >&2
     exit 2
@@ -146,6 +145,20 @@ if [[ $CASE == resume* ]]; then
     fi
     if ! command -v rtcwake > /dev/null 2>&1; then
         echo "rtcwake is missing (util-linux)" >&2
+        exit 2
+    fi
+    # s2idle wakes on interrupts (17 s instead of 240, 2026-12-23): the
+    # runner sleeps deep for the run, so the machine must offer it
+    if ! grep -qw deep /sys/power/mem_sleep 2> /dev/null; then
+        echo "This machine has no deep sleep (/sys/power/mem_sleep): s2idle wakes too early for a valid run" >&2
+        exit 2
+    fi
+    # A network that doesn't carry traffic now won't after a wake either:
+    # stop here, before anything changes, so the run judges the watcher
+    up_gw=$(ip -4 route show default 2> /dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "via") print $(i + 1)}' | head -1)
+    if [[ -z $up_gw ]] || ! timeout 4 ping -n -c1 -W2 "$up_gw" > /dev/null 2>&1 ||
+        ! timeout 10 curl -s -o /dev/null https://www.google.com; then
+        echo "the network is not usable now (the uplink's gateway or HTTPS fails): fix it or switch networks first" >&2
         exit 2
     fi
 fi
@@ -271,6 +284,8 @@ sudo rm -f "$DONE_FLAG"
 sudo setsid -f bash -c '
     read -r up _ < /proc/uptime
     start=${up%.*}
+    # The sleep mode before the run (the resume runner switches to deep)
+    ms=$(sed -n "s/.*\[\(.*\)\].*/\1/p" /sys/power/mem_sleep 2> /dev/null)
     while [[ ! -e $2 ]]; do
         read -r up _ < /proc/uptime
         ((${up%.*} - start >= $1)) && break
@@ -281,6 +296,7 @@ sudo setsid -f bash -c '
             while read -r -a spec; do iptables "${spec[@]}"; done
         [[ $4 == off ]] && HOME=$5 "$6" disable > /dev/null 2>&1
         [[ $7 == resume* ]] && rtcwake -m disable > /dev/null 2>&1
+        [[ $7 == resume* && -n $ms ]] && { echo "$ms" > /sys/power/mem_sleep; } 2> /dev/null
         logger -t dead-peer-gate "watchdog removed the drop rules ($3)" 2> /dev/null
     fi
     rm -f "$2"
@@ -352,6 +368,7 @@ resume_runner() {
     local mode=$1 secs=$5 recover_wait=$6
     # Globals, not locals: the EXIT trap runs after this function returns
     ip=$2 RUN_TAG=$3 done_flag=$4
+    mem_before=$(sed -n 's/.*\[\(.*\)\].*/\1/p' /sys/power/mem_sleep 2> /dev/null)
     local uplink_wait=$7 deadline=$8 healthy_watch=$9 tunnel_if=${10}
     local attempts=/run/protonvpn-manager/reconnect.attempts
     local state=/run/protonvpn-manager-watch/state
@@ -371,6 +388,8 @@ resume_runner() {
     runner_cleanup() {
         drop_off
         rtcwake -m disable > /dev/null 2>&1
+        # The sleep mode back as it was
+        [[ -z $mem_before ]] || { echo "$mem_before" > /sys/power/mem_sleep; } 2> /dev/null
         touch "$done_flag"
     }
     trap runner_cleanup EXIT
@@ -388,6 +407,12 @@ resume_runner() {
     route_before=$(route_dev)
     session_before=$(watched session)
     before=$(grep -c "" "$attempts" 2> /dev/null) || before=0
+    # Deep sleep, before any change: s2idle wakes on interrupts, often
+    # within seconds
+    if ! { echo deep > /sys/power/mem_sleep; } 2> /dev/null; then
+        echo "result=deep-failed"
+        exit 1
+    fi
     if [[ $mode == resume ]]; then
         iptables -I INPUT 1 -s "$ip" -m comment --comment "$RUN_TAG" -j DROP || {
             echo "result=drop-failed"
@@ -395,7 +420,7 @@ resume_runner() {
         }
         echo "  dropping replies from $ip" >&2
     fi
-    echo "  suspending now" >&2
+    echo "  suspending now (deep)" >&2
     pre=$(up_s)
     if ! rtcwake -m mem -s "$secs" > /dev/null 2>&1; then
         echo "result=rtcwake-failed"
@@ -493,7 +518,7 @@ run_resume() {
     fi
     info "slept ${r[slept]} s, woken at uptime ${r[tw]} s; the uplink's gateway answered at ${r[t0]:-never} (down at first: ${r[first_down]})"
     if [[ -z ${r[t0]} ]]; then
-        fail "the uplink's gateway never answered within ${UPLINK_WAIT} s of the wake"
+        fail "the uplink's gateway never answered within ${UPLINK_WAIT} s of the wake: the network, not the watcher (switch networks and run again)"
         return 1
     fi
     if [[ $CASE == resume ]]; then
