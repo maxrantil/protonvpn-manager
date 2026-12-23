@@ -1629,6 +1629,10 @@ check "the root runner's EXIT trap removes the drop, clears the RTC alarm and ma
 check "after the wake nothing asks sudo: the runner is one root process started before the suspend" "" \
     bash -c 'r=$(sed -n "/^resume_runner() {\$/,/^}\$/p" "$0"); [[ -n $r ]] && ! grep -q sudo <<< "$r" && grep -q "sudo bash -c" "$0"' "$GATE"
 check "resume-healthy gets a longer watchdog (600 s asleep)" "" grep -q 'WATCHDOG_SECONDS=1200' "$GATE"
+check "the runner measures how long the machine really slept (s2idle can wake early)" "" \
+    bash -c 'r=$(sed -n "/^resume_runner() {\$/,/^}\$/p" "$0"); grep -q "slept=" <<< "$r" && grep -q "pre=\$(up_s)" <<< "$r"' "$GATE"
+check "an early wake makes the run invalid, judged before any other check" "" \
+    bash -c 'f=$(sed -n "/^run_resume() {\$/,/^}\$/p" "$0"); e=$(grep -n "woke early" <<< "$f" | head -1 | cut -d: -f1); c=$(grep -n "uplink.s gateway never answered" <<< "$f" | head -1 | cut -d: -f1); [[ -n $e && -n $c ]] && ((e < c))' "$GATE"
 check "the runner's HTTPS check runs as the user, not as root" "" \
     bash -c 'sed -n "/^resume_runner() {\$/,/^}\$/p" "$0" | grep "curl" | grep -q "runuser -u"' "$GATE"
 check "the runner checks the uplink's gateway and device as the watcher does (never the tunnel)" "" \

@@ -46,6 +46,9 @@ RESUME_HEALTHY_SLEEP=600
 UPLINK_WAIT=120
 RESUME_DEADLINE=60
 HEALTHY_WATCH=180
+# A sleep shorter than the planned one by more than this is an early wake
+# (s2idle wakes on interrupts): the run measured nothing
+EARLY_WAKE_SLACK=30
 STATE_FILE=/run/protonvpn-manager-watch/state
 SESSION_DIR=/run/protonvpn-manager-session
 SESSION_LOG=$SESSION_DIR/openvpn.log
@@ -354,7 +357,7 @@ resume_runner() {
     local state=/run/protonvpn-manager-watch/state
     local tw="" t0="" t1="" t2="" tback="" first_down=no problem="" st session_before
     local route_before route_after
-    local before after now gw dev i
+    local before after now gw dev i pre slept
     local -a tok=()
     up_s() {
         local u _r
@@ -393,11 +396,15 @@ resume_runner() {
         echo "  dropping replies from $ip" >&2
     fi
     echo "  suspending now" >&2
+    pre=$(up_s)
     if ! rtcwake -m mem -s "$secs" > /dev/null 2>&1; then
         echo "result=rtcwake-failed"
         exit 1
     fi
     tw=$(up_s)
+    # /proc/uptime counts time suspended: this is how long it really slept
+    slept=$((tw - pre))
+    echo "  slept ${slept} s" >&2
     echo "  woken; waiting for the uplink's gateway to answer" >&2
     while (($(up_s) - tw < uplink_wait)); do
         gw="" dev=""
@@ -451,6 +458,7 @@ resume_runner() {
     route_after=$(route_dev)
     echo "result=done"
     echo "tw=$tw"
+    echo "slept=$slept"
     echo "t0=$t0"
     echo "first_down=$first_down"
     echo "t1=$t1"
@@ -479,7 +487,11 @@ run_resume() {
         fail "the root runner stopped: ${r[result]:-no result}"
         return 1
     fi
-    info "woken at uptime ${r[tw]} s; the uplink's gateway answered at ${r[t0]:-never} (down at first: ${r[first_down]})"
+    if ((${r[slept]:-0} < resume_secs - EARLY_WAKE_SLACK)); then
+        fail "the machine woke early, after ${r[slept]} of ${resume_secs} s (s2idle wakes on interrupts): this run measured nothing, run it again"
+        return 1
+    fi
+    info "slept ${r[slept]} s, woken at uptime ${r[tw]} s; the uplink's gateway answered at ${r[t0]:-never} (down at first: ${r[first_down]})"
     if [[ -z ${r[t0]} ]]; then
         fail "the uplink's gateway never answered within ${UPLINK_WAIT} s of the wake"
         return 1
