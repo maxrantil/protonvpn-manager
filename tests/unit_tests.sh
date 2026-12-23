@@ -234,6 +234,7 @@ run_unit_tests() {
         unit/test_server_route_hook.sh
         unit/test_status_output.sh
         unit/test_quarantine.sh
+        unit/test_vpn_state.sh
         unit/test_wireguard.sh
         unit/test_session_record.sh
         unit/test_wireguard_setup.sh
