@@ -501,6 +501,21 @@ modes and the docs. The PR stays draft until the live runs pass.
   - **Measuring:** criterion 1 is then measured from the uplink working,
     not from the route's return. That is the same moment or later.
 
+- **X2, live gate after the first runs (Doctor Hubert, 2026-12-23).** This
+  laptop suspends with s2idle, which woke after 17 s and 359 s instead of
+  240 and 600 s, and its phone hotspot stopped passing traffic after the
+  10-minute sleep.
+  - The resume modes sleep deep for the run (the root runner switches
+    `/sys/power/mem_sleep` and puts it back on every exit; the watchdog
+    does too) and refuse a machine without deep sleep.
+  - `resume-healthy` sleeps 240 s, not 600 s, and both modes keep the
+    15-minute watchdog. 240 s still ages the handshake past 180 s.
+  - Both refuse to start when the network doesn't carry traffic, and an
+    uplink that never returns after the wake is reported as the network's
+    fault.
+  - The runner measures how long the machine really slept and calls an
+    early wake an invalid run.
+
 ## 9. Requirement trace
 
 | PRD | PDR |

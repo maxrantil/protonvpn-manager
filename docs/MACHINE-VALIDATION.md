@@ -664,7 +664,7 @@ tests/live/dead-peer-gate.sh off   # the kill switch must be off
 tests/live/dead-peer-gate.sh on    # turns the kill switch on for the run
 tests/live/dead-peer-gate.sh idle  # 10 min, nothing dropped: no false alarm
 tests/live/dead-peer-gate.sh resume          # WireGuard, kill switch off: suspends 240 s
-tests/live/dead-peer-gate.sh resume-healthy  # WireGuard: suspends 600 s, nothing dropped
+tests/live/dead-peer-gate.sh resume-healthy  # WireGuard: suspends 240 s, nothing dropped
 ```
 
 The gate reads the session's protocol from its record. It drops the replies
@@ -677,11 +677,16 @@ it leaves as soon as the run is done. It prints only the server addresses.
 
 The resume modes (#392) **suspend the machine** with `rtcwake` and wake it
 by themselves; the gate says so, with the time, before it suspends. Close
-what shouldn't sleep first. They run the drop, the suspend, the
+what shouldn't sleep first. They need deep sleep (`/sys/power/mem_sleep`
+lists `deep`): the runner switches to it for the run and back afterwards,
+also on Ctrl-C or a failure, because s2idle wakes on interrupts (17 s
+instead of 240, 2026-12-23). They also refuse to start when the network
+doesn't carry traffic (the uplink's gateway or HTTPS failing): use a
+stable network, not a phone hotspot that sleeps. They run the drop, the suspend, the
 measurements and the clean-up in one root process started before the
 suspend, so nothing after the wake asks for a sudo password. The watchdog
-counts suspended time (`/proc/uptime`): 15 minutes for `resume`, 20 for
-`resume-healthy`. Times are uptime seconds: `T0` is when the uplink's
+counts suspended time (`/proc/uptime`): 15 minutes; it also puts the old
+sleep mode back. Times are uptime seconds: `T0` is when the uplink's
 gateway first answers after the wake.
 
 If the machine doesn't wake by itself, press the power button: the runner
@@ -692,6 +697,8 @@ sudo iptables -S INPUT | grep dead-peer-gate   # leftover drop rules
 sudo iptables -S INPUT | grep -F -- '--comment dead-peer-gate' | sed 's/^-A /-D /' |
     while read -r -a spec; do sudo iptables "${spec[@]}"; done
 sudo rtcwake -m disable                         # a leftover wake alarm
+cat /sys/power/mem_sleep                        # [s2idle] deep is this machine's normal
+echo s2idle | sudo tee /sys/power/mem_sleep     # only if it still says [deep]
 ```
 
 - [ ] `off`: not passing traffic noticed, then the fallback within 240 s;
