@@ -46,24 +46,10 @@ VPN_PID_FILE="${VPN_PID_FILE:-/var/run/openvpn.pid}"
 VPN_LOG_FILE="$LOG_DIR/vpn_manager.log"
 LOCK_FILE="$LOCK_DIR/vpn_manager.lock"
 
-# Security: Check for symlinks in log file path
-if [[ -L $VPN_LOG_FILE ]]; then
-    rm -f "$VPN_LOG_FILE"
-fi
-
-# Security: Ensure log file has secure permissions (600 - only owner can read/write)
-# noclobber creation + symlink check; chown -h never follows a symlink.
-if [[ ! -f $VPN_LOG_FILE ]]; then
-    (
-        set -o noclobber
-        umask 077
-        : > "$VPN_LOG_FILE"
-    ) 2> /dev/null || true
-fi
-if [[ -f $VPN_LOG_FILE && ! -L $VPN_LOG_FILE ]]; then
-    chmod 600 "$VPN_LOG_FILE" 2> /dev/null || true
-    give_to_real_user "$VPN_LOG_FILE"
-fi
+# Security: the log is a private (600) regular file, never a symlink; as the
+# user when root runs for one (#372). A log that can't be made safe isn't
+# fatal: log_vpn_event then writes to stderr.
+prepare_user_file "$VPN_LOG_FILE" 2> /dev/null || true
 
 # Source centralized utilities and color management
 # Note: vpn-colors must be sourced first as it defines color variables used by other modules
@@ -88,29 +74,13 @@ log_vpn_event() {
     local log_file="$VPN_LOG_FILE"
     local max_lines=1000
 
-    # Create log entry
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] [$level] $message" >> "$log_file" 2> /dev/null || {
-        # Fallback to stderr if log file not writable
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] [$level] $message" >&2
-        return 0
-    }
+    local entry
+    entry="[$(date '+%Y-%m-%d %H:%M:%S')] [$level] $message"
 
-    # Simple log rotation: keep last N lines
-    if [[ -f $log_file ]]; then
-        local line_count
-        line_count=$(wc -l < "$log_file" 2> /dev/null || echo 0)
-
-        if [[ $line_count -gt $max_lines ]]; then
-            # Keep last max_lines entries
-            local rotated
-            rotated=$(mktemp "${log_file}.XXXXXX" 2> /dev/null) || return 0
-            if tail -n "$max_lines" "$log_file" > "$rotated" 2> /dev/null; then
-                mv "$rotated" "$log_file" 2> /dev/null || rm -f "$rotated"
-            else
-                rm -f "$rotated"
-            fi
-        fi
-    fi
+    # Appended, and cut to the last max_lines entries, as the user when root
+    # runs for one (#372); stderr when the log can't be written
+    append_user_line "$log_file" "$entry" "$max_lines" 2> /dev/null || echo "$entry" >&2
+    return 0
 }
 
 # View recent log entries
@@ -148,6 +118,13 @@ get_cached_external_ip() {
     # Security: Use XDG cache directory with atomic writes (HIGH-3)
     local cache_file="$CACHE_DIR/external_ip.cache"
     local cache_age=30 # Cache for 30 seconds
+
+    # Root acting for a user (sudo) neither reads nor writes the user's
+    # cache by name: a symlink swapped in there would redirect it (#372)
+    if root_for_user; then
+        curl -s --max-time 5 https://ipinfo.io/ip 2> /dev/null || echo "Unable to determine"
+        return 0
+    fi
 
     # Use cache if it exists and is recent
     if [[ -f $cache_file ]]; then
@@ -207,7 +184,8 @@ validate_credentials() {
     file_perms=$(stat -c "%a" "$credentials_file" 2> /dev/null)
     if [[ $file_perms != "600" ]]; then
         log_message "WARNING: Fixing insecure credentials file permissions" "$VPN_LOG_FILE"
-        chmod 600 "$credentials_file"
+        # As the user when root runs for one (#372)
+        as_real_user chmod 600 -- "$credentials_file" 2> /dev/null || true
     fi
 
     # Check for basic credential structure (username and password lines)

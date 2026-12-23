@@ -284,7 +284,12 @@ validate_and_secure_credentials() {
         echo "Attempting to secure credentials file..." >&2
 
         # Attempt to fix
-        if ! chmod 600 "$cred_file" 2> /dev/null; then
+        # As the user when root runs for one: a symlink swapped in after
+        # the checks then reaches nothing the user couldn't (#372).
+        # as_real_user is vpn-utils'; without it (this file alone) as is.
+        local as_user=()
+        declare -F as_real_user > /dev/null && as_user=(as_real_user)
+        if ! "${as_user[@]}" chmod 600 -- "$cred_file" 2> /dev/null; then
             echo "FATAL: Cannot change credentials file permissions" >&2
             echo "  File: $cred_file" >&2
             echo "  Current permissions: $perms" >&2

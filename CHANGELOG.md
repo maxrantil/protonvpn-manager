@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Root acting for you (the sleep and network hooks, the dead-peer watcher,
+  `sudo vpn`) no longer writes, creates or chmods files in your
+  `~/.local/state/vpn`, `~/.cache/vpn` or credentials file by name (#372).
+  You own those directories, so a file there swapped for a symlink could send
+  root's write elsewhere. Log lines, log rotation, log setup, the private
+  directories and the credentials `chmod 600` now run as you. As root for a
+  user, the profile cache isn't rebuilt (a direct scan instead) and the
+  external IP isn't cached. Every log line is one line (control characters
+  become spaces), and a log file that isn't a regular file is refused, also
+  without root: the line goes to stderr instead.
 - An error log entry is always one line (#170): newlines and other control
   characters in a message become spaces, so text that reaches an error
   message can't write a forged-looking entry of its own.

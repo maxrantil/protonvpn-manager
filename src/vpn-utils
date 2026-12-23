@@ -29,8 +29,8 @@ log_message() {
         return 0
     fi
 
-    # Try to write to log file
-    if echo "$timestamp $message" >> "$log_file" 2> /dev/null; then
+    # Try to write to log file (as the user when root runs for one, #372)
+    if append_user_line "$log_file" "$timestamp $message" 2> /dev/null; then
         return 0
     else
         # Fallback to stderr if log file not writable
@@ -69,38 +69,38 @@ detect_real_user() {
 }
 
 # Create/verify a private per-user directory (700, not a symlink, owned by the
-# current user or by REAL_USER when running as root). chown -h never follows
-# symlinks, so root cannot be tricked into chowning another path.
+# current user or by REAL_USER when running as root). Created and chmodded as
+# the real user when root runs for one, so a path there swapped for a symlink
+# never sends root's mkdir or chmod elsewhere (#372); a root-owned leftover is
+# handed to the user first with chown -h, which never follows a symlink.
 # Args: $1 = directory
 # Returns: 0 if the directory is safe to use
 secure_user_dir() {
-    local dir="$1"
+    local dir="$1" rc=0 owner
     if [[ -L "$dir" ]]; then
         echo "ERROR: Refusing to use symlinked directory: $dir" >&2
         return 1
     fi
-    (umask 077 && mkdir -p "$dir") 2> /dev/null || return 1
-    if [[ -L "$dir" || ! -d "$dir" ]]; then
-        echo "ERROR: Refusing to use directory: $dir" >&2
-        return 1
+    if root_for_user && [[ -d $dir && ! -L $dir ]] &&
+        [[ $(stat -c %U "$dir" 2> /dev/null) == root ]]; then
+        chown -h "$REAL_USER:" "$dir" 2> /dev/null || true
     fi
-
-    local owner expected
-    owner=$(stat -c %U "$dir" 2> /dev/null)
-    expected=$(id -un)
-    if [[ $EUID -eq 0 && -n "${REAL_USER:-}" && "${REAL_USER}" != "root" ]]; then
-        expected="$REAL_USER"
-        if [[ "$owner" == "root" ]]; then
-            chown -h "$REAL_USER:" "$dir" 2> /dev/null || true
+    # shellcheck disable=SC2016  # expanded by the inner bash
+    as_real_user bash -c 'cd / || exit 1
+        umask 077
+        mkdir -p -- "$1" 2> /dev/null || exit 1
+        [[ -d $1 && ! -L $1 ]] || exit 2
+        [[ -O $1 ]] || exit 3
+        chmod 700 -- "$1" 2> /dev/null || true' secure_user_dir "$dir" || rc=$?
+    case $rc in
+        0) return 0 ;;
+        2) echo "ERROR: Refusing to use directory: $dir" >&2 ;;
+        3)
             owner=$(stat -c %U "$dir" 2> /dev/null)
-        fi
-    fi
-    if [[ "$owner" != "$expected" ]]; then
-        echo "ERROR: Directory $dir is owned by '$owner', expected '$expected'" >&2
-        return 1
-    fi
-    chmod 700 "$dir" 2> /dev/null || true
-    return 0
+            echo "ERROR: Directory $dir is owned by '$owner', expected '${REAL_USER:-$(id -un)}'" >&2
+            ;;
+    esac
+    return 1
 }
 
 # Remove the VPN's DNS entries from resolvconf: <dev>.protonvpn (added by
@@ -179,11 +179,73 @@ run_as_user() {
 # directories: the user can swap a path there for a symlink at any moment,
 # and as the user that reaches nothing they could not reach anyway (#370).
 as_real_user() {
-    if [[ $EUID -eq 0 && -n ${REAL_USER:-} && $REAL_USER != root ]]; then
+    if root_for_user; then
         run_as_user "$REAL_USER" "$@"
     else
         "$@"
     fi
+}
+
+# True when root runs for a known, non-root user (the sleep and network
+# hooks, the dead-peer watcher, sudo): files in that user's directories are
+# then handled as the user, never by name as root (#370, #372)
+root_for_user() {
+    [[ $EUID -eq 0 && -n ${REAL_USER:-} && $REAL_USER != root ]]
+}
+
+# Append one line to a file in the user's directories: private (600) when
+# created, never through a symlink or into anything but a regular file (also
+# unprivileged: the line then goes nowhere and the caller falls back). With
+# a maximum, the file is then cut to its last <max> lines (a temp file
+# renamed over it; a line another writer appends during that rename can be
+# lost, accepted). As the real user when root runs for one, in a single
+# switch: a path there swapped for a symlink after any check then reaches
+# nothing the user couldn't reach anyway (#372).
+# Args: $1 = file, $2 = the line, $3 = max lines (optional, 0 = no limit)
+# Returns: 1 when refused or the write fails
+append_user_line() {
+    [[ ${3:-0} =~ ^[0-9]{1,6}$ ]] || return 1
+    # One line is one entry: control characters (newlines, colour codes)
+    # become spaces, so no message can write an entry of its own
+    local line=${2//[[:cntrl:]]/ }
+    # A file swapped for a FIFO after the check would block the open: the
+    # write gets 5 s (the hooks must never hang on a user's file)
+    # shellcheck disable=SC2016  # expanded by the inner bash
+    as_real_user timeout 5 bash -c 'cd / || exit 1
+        umask 077
+        f=$1 max=$3
+        [[ -L $f || (-e $f && ! -f $f) ]] && exit 1
+        printf "%s\n" "$2" >> "$f" || exit 1
+        ((10#$max > 0)) || exit 0
+        n=$(wc -l < "$f") || exit 0
+        ((n > 10#$max)) || exit 0
+        tmp=$(mktemp "$f.XXXXXX") || exit 0
+        if tail -n "$((10#$max))" -- "$f" > "$tmp" && mv -f -T -- "$tmp" "$f"; then exit 0; fi
+        rm -f -- "$tmp"
+        exit 0' append_user_line "$1" "$line" "${3:-0}"
+}
+
+# Make a file in the user's directories a private (600) regular file of its
+# writer, keeping its content: a symlink, anything but a regular file, or a
+# file of someone else (a root hook's leftover) in its place is removed (the
+# directory is the user's) and an empty file created. As the real user when
+# root runs for one, so root never chmods or creates by name there (#372);
+# root for no user works on its own files the same way, as root.
+# Args: $1 = file. Returns: 1 when the file can't be made safe
+prepare_user_file() {
+    # 5 s, as in append_user_line: a FIFO in the file's place must not hang
+    # shellcheck disable=SC2016  # expanded by the inner bash
+    as_real_user timeout 5 bash -c 'cd / || exit 1
+        umask 077
+        f=$1
+        if [[ -L $f ]] || [[ -e $f && (! -f $f || ! -O $f) ]]; then
+            rm -f -- "$f" 2> /dev/null || exit 1
+        fi
+        if [[ ! -e $f ]]; then
+            (set -o noclobber && : > "$f") 2> /dev/null || exit 1
+        fi
+        [[ -f $f && ! -L $f && -O $f ]] || exit 1
+        chmod 600 -- "$f"' prepare_user_file "$1"
 }
 
 # Write stdin to a file in the user's directories: a private (600) temp file
@@ -1167,6 +1229,9 @@ export -f tailscale_dns_record
 export -f give_to_real_user
 export -f run_as_user
 export -f as_real_user
+export -f root_for_user
+export -f append_user_line
+export -f prepare_user_file
 export -f write_user_file
 export -f pause_tailscale_dns
 export -f restore_tailscale_dns

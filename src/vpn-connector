@@ -80,50 +80,16 @@ CONNECTION_LOG="$LOG_DIR/vpn_connect.log"
 LOCK_FILE="$LOCK_DIR/vpn_connect.lock"
 PROFILE_CACHE="$LOG_DIR/vpn_profiles.cache"
 
-# Security: Ensure log files have secure permissions (600 - only owner can read/write)
-# Protection against TOCTOU race conditions and symlink attacks
+# Security: the logs and caches are private (600) regular files of their
+# writer, never symlinks; a symlink, anything else, or another user's file in
+# their place (e.g. a root hook's leftover) is replaced. As the user when root
+# runs for one, so root never creates or chmods by name there (#372).
 for logfile in "$CONNECTION_LOG" "$PERFORMANCE_CACHE" "$PROFILE_CACHE"; do
-    # Remove if symlink, non-regular file, or owned by someone else (e.g. left
-    # root-owned by a hook run); LOG_DIR is ours, so we may delete it.
-    if [[ -L $logfile ]] || [[ -e $logfile && ! -f $logfile ]] ||
-        [[ $EUID -ne 0 && -e $logfile && ! -O $logfile ]]; then
-        rm -f "$logfile"
-    fi
-
-    # Atomic creation with secure permissions using noclobber
-    if [[ ! -f $logfile ]]; then
-        (
-            set -o noclobber
-            umask 077
-            : > "$logfile"
-        ) 2> /dev/null || {
-            # File exists, verify it's not a symlink and fix permissions
-            if [[ -f $logfile ]] && [[ ! -L $logfile ]]; then
-                chmod 600 "$logfile" 2> /dev/null || {
-                    echo "ERROR: Cannot secure log file: $logfile" >&2
-                    exit 1
-                }
-            else
-                echo "ERROR: Cannot create secure log file: $logfile" >&2
-                exit 1
-            fi
-        }
-    else
-        # File exists, ensure correct permissions
-        chmod 600 "$logfile" 2> /dev/null || {
-            echo "ERROR: Cannot secure existing log file: $logfile" >&2
-            exit 1
-        }
-    fi
-
-    # Final verification: must be regular file with 600 permissions
-    if [[ -L $logfile ]] || [[ "$(stat -c %a "$logfile" 2> /dev/null)" != "600" ]]; then
+    if ! prepare_user_file "$logfile" ||
+        [[ -L $logfile || "$(stat -c %a "$logfile" 2> /dev/null)" != "600" ]]; then
         echo "ERROR: Log file security verification failed: $logfile" >&2
         exit 1
     fi
-
-    # Running as root for a user (hooks): keep the user's files user-owned
-    give_to_real_user "$logfile"
 done
 
 # ============================================================================
@@ -211,6 +177,12 @@ is_cache_valid() {
 rebuild_cache() {
     local cache_file="$PROFILE_CACHE"
     local lock_file="${cache_file}.lock"
+
+    # Root acting for a user (the hooks, sudo) never opens the lock or writes
+    # the cache by name in the user's directory: a symlink swapped in there
+    # would redirect it (#372). The callers fall back to a direct scan, each
+    # time: slower, but the hooks list profiles rarely.
+    root_for_user && return 1
 
     # Security: Acquire exclusive lock to prevent concurrent rebuild corruption (Issue #155)
     # File descriptor 201 is used for lock file
@@ -356,7 +328,7 @@ cached_profile_paths() {
     if ! is_cache_valid; then
         rebuild_cache || {
             # Fallback: Direct find if cache rebuild fails
-            echo -e "\033[1;33mCache unavailable, using direct scan\033[0m" >&2
+            root_for_user || echo -e "\033[1;33mCache unavailable, using direct scan\033[0m" >&2
             find "$LOCATIONS_DIR" -maxdepth 3 -xtype f \( -name "*.ovpn" -o -name "*.conf" \) 2> /dev/null | sort
             return 0
         }
@@ -368,7 +340,7 @@ cached_profile_paths() {
         # Metadata validation failed - rebuild cache
         rebuild_cache || {
             # Fallback: Direct find if cache rebuild fails
-            echo -e "\033[1;33mCache metadata invalid, using direct scan\033[0m" >&2
+            root_for_user || echo -e "\033[1;33mCache metadata invalid, using direct scan\033[0m" >&2
             find "$LOCATIONS_DIR" -maxdepth 3 -xtype f \( -name "*.ovpn" -o -name "*.conf" \) 2> /dev/null | sort
             return 0
         }
@@ -1095,7 +1067,7 @@ initialize_connection_attempt() {
     log_message "Attempting OpenVPN connection to $profile_name" "$CONNECTION_LOG"
 
     # Log to secure log file
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] [INFO] Connection attempt started: $profile_name" >> "$CONNECTION_LOG" 2> /dev/null || true
+    append_user_line "$CONNECTION_LOG" "[$(date '+%Y-%m-%d %H:%M:%S')] [INFO] Connection attempt started: $profile_name" 2> /dev/null || true
 
     # Clean stale state (PID file, leftover tunnels) before connecting.
     # check_vpn_processes already guaranteed no OpenVPN is running, so no
@@ -1307,7 +1279,7 @@ check_authentication_failure() {
         # Issue #147: Use semantic announcement for accessibility
         announce_connection_status "failed" "Authentication failed - check credentials in $CREDENTIALS_FILE"
         log_message "Authentication failed for $profile_name - invalid credentials" "$CONNECTION_LOG"
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] [ERROR] AUTH_FAILED: $profile_name" >> "$CONNECTION_LOG" 2> /dev/null || true
+        append_user_line "$CONNECTION_LOG" "[$(date '+%Y-%m-%d %H:%M:%S')] [ERROR] AUTH_FAILED: $profile_name" 2> /dev/null || true
         notify_event "auth_failed" "$profile_name"
         # vpn-manager escalates with sudo itself; never run the whole script as root
         "$VPN_DIR/vpn-manager" cleanup > /dev/null 2>&1 || true
@@ -1418,7 +1390,7 @@ handle_connection_success() {
     fi
 
     log_message "Successfully connected to OpenVPN $profile_name on attempt $attempt" "$CONNECTION_LOG"
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] [INFO] Connected successfully: $profile_name (attempt $attempt/$max_attempts)" >> "$CONNECTION_LOG" 2> /dev/null || true
+    append_user_line "$CONNECTION_LOG" "[$(date '+%Y-%m-%d %H:%M:%S')] [INFO] Connected successfully: $profile_name (attempt $attempt/$max_attempts)" 2> /dev/null || true
 
     # Save reconnect state for auto-reconnect feature (Issue #227)
     if [[ -n "$profile_path" ]] && [[ -f "$profile_path" ]]; then
@@ -1626,7 +1598,7 @@ connect_openvpn_profile() {
 
     echo -e "\033[1;31m✗ Failed to connect to OpenVPN $profile_name after $max_attempts attempts\033[0m"
     log_message "Failed to connect to OpenVPN $profile_name after $max_attempts attempts" "$CONNECTION_LOG"
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] [ERROR] Connection failed: $profile_name (all $max_attempts attempts exhausted)" >> "$CONNECTION_LOG" 2> /dev/null || true
+    append_user_line "$CONNECTION_LOG" "[$(date '+%Y-%m-%d %H:%M:%S')] [ERROR] Connection failed: $profile_name (all $max_attempts attempts exhausted)" 2> /dev/null || true
     notify_event "connection_failed" "$profile_name"
 
     return 2 # every attempt timed out: the server did not answer
