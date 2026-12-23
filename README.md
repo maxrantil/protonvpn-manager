@@ -18,7 +18,7 @@ This project follows the Unix philosophy: **"Do one thing and do it right."** It
 - **Performance Testing**: Tests server latency and speed for optimal connections
 - **Clear Status Information**: Shows connection state, external IP, and performance metrics
 - **Dead-peer recovery**: a VPN server that stops answering is reconnected, and `vpn status` says when traffic is not protected ([details](#when-the-vpn-server-stops-answering-dead-peer-recovery))
-- **Accessibility Support**: a screen-reader friendly status report (`vpn status --accessible`, or `SCREEN_READER=1`: plain text, no box drawing, no symbols), and `NO_COLOR` support. Colour contrast depends on your terminal theme; no formal WCAG audit has been done.
+- **Accessibility Support**: plain text for screen readers with any command (`--accessible`, `VPN_ACCESSIBLE_MODE=1`, or a running screen reader; see [Screen reader use](#screen-reader-use)), and `NO_COLOR` honoured by every command. Colour contrast depends on your terminal theme; no formal WCAG audit has been done.
 - **Configuration Management**: Validates and fixes OpenVPN configuration files
 - **Simple Logging**: Color-coded event logging for debugging and monitoring (October 2025)
 
@@ -302,7 +302,7 @@ vpn custom ~/.config/vpn/locations/wg-SE-67.conf
 ./src/vpn disconnect          # Disconnect from VPN
 ./src/vpn reconnect          # Reconnect to current server
 ./src/vpn status             # Show connection status
-./src/vpn status --accessible  # Screen reader friendly output
+./src/vpn status --accessible  # Plain text for screen readers (works with any command)
 ./src/vpn custom <path>      # Connect one profile: .ovpn, or a WireGuard .conf
 ```
 
@@ -381,6 +381,40 @@ tried (one attempt each). Bad credentials stop immediately instead.
 ./src/vpn logs [lines]       # View recent log entries (default: 50)
 ./src/vpn state              # The files the tool keeps, and their problems
 ```
+
+### Screen reader use
+
+`--accessible` works with every command, anywhere on the line:
+
+```bash
+vpn --accessible connect se
+vpn connect se --accessible
+vpn status --accessible
+```
+
+What changes:
+
+- **Plain text:** no colour, no box drawing, no title underlines.
+- **Words, not symbols:** `[SUCCESS]`, `[ERROR]`, `[WARNING]`, `[INFO]`,
+  `[PROGRESS]`, `[NONE]`.
+- **Progress:** one line per stage, never a line that rewrites itself.
+
+**Turning it on for good:** set `VPN_ACCESSIBLE_MODE=1` in your shell.
+`SCREEN_READER=1` and `SCREEN_READER_MODE=1` are accepted too. If any of
+them is on, it is on.
+
+**Turning it off:** `0`, `false` or `no` turns it off. That also wins over
+detection.
+
+**Detection:** with none of these set, a running Orca or Fenrir, GNOME's
+screen-reader setting, or a braille console turns it on. The output then
+says so in one line, with how to turn it off.
+
+**Root:** the sleep and network hooks and `sudo` commands ignore these
+variables and detection, so their output stays as before.
+`sudo vpn --accessible ...` still works.
+
+`NO_COLOR` on its own only removes colour; the symbols stay.
 
 ### Files the tool keeps
 

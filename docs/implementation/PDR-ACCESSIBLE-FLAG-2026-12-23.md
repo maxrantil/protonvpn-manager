@@ -505,6 +505,30 @@ Re-review of v0.2:
 - **Red evidence:** before the conversion, the grep found 130 lines, and
   the `NO_COLOR` and `BOLD_*` checks failed. 13 of 17 passed.
 
+**Stage 2 (2026-12-23):**
+
+- **The flag's own variable** (`_VPN_ACCESSIBLE_FLAG_HERE`) counts only
+  when it isn't exported (`${var@a}` has no `x`). An exported one came from
+  the environment, so a root process can't be steered with it either.
+- **`MARK_BULLET`:** `•` normally, `-` in accessible output, for the
+  doctor's recommendations. It wasn't in D5's table.
+- **Lines left with their symbol:** the visual status lines that already
+  carry a word tag (`[OK] ✓ VPN Status`, `[WARN] ⚠ ...`), and
+  `announce_connection_status`' visual branch. They print only in the
+  visual output: accessible `vpn status` uses the plain report, and the
+  connector the bracketed lines.
+- **`MARK_WARN_EMOJI`** carries its own trailing space, so `⚠️  X` keeps
+  its two spaces normally and becomes `[WARNING] X`.
+- **`show_status`** checks `declare -F vpn_accessible_mode` first, so the
+  tests that extract it without `vpn-colors` keep working.
+- **`test_wireguard_connect.sh`:** its accessible status check now sets
+  `VPN_ACCESSIBLE_MODE` before sourcing `vpn-manager`, as a real
+  `VPN_ACCESSIBLE_MODE=1 vpn status` does. The decision is made when
+  `vpn-colors` is sourced, not per call.
+- **The help fixture** gained the "Global options" block, and nothing
+  else in it changed. The other four fixtures are unchanged, so the marks
+  print the same bytes normally.
+
 ## 12. Approval
 
 Approved 2026-12-23 by Doctor Hubert (v0.3), with deviations X1–X3. The

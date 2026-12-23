@@ -93,6 +93,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Accessible output** (#174):
+  - `NO_COLOR` on its own no longer switches `vpn connect` to the bracketed
+    progress lines: it only removes colour;
+  - `VPN_ACCESSIBLE_MODE=0` now means off. Before, any value turned it on;
+  - `SCREEN_READER=1` now works with `vpn connect` as the README said.
 - **Dead-peer recovery with no network** (#395): while the network is proven
   gone (no default route, or the router doesn't answer ARP) the watcher
   doesn't attempt a reconnect, except once every 5 minutes, and a failed
@@ -156,6 +161,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`--accessible` works with every command** (#174), anywhere on the line.
+  It turns on plain text for screen readers: no colour, words instead of
+  symbols (`[SUCCESS]`, `[ERROR]`, `[WARNING]`, ...), no progress line that
+  rewrites itself, no title underlines.
+  - `VPN_ACCESSIBLE_MODE=1`, `SCREEN_READER=1` and `SCREEN_READER_MODE=1`
+    turn it on for every command, and `0`, `false` or `no` turns it off.
+  - A running Orca or Fenrir, GNOME's screen-reader setting, or a braille
+    console turns it on too.
+  - Root (the hooks, `sudo`) ignores the variables and detection.
 - **`vpn state`: see and clean the files the tool keeps** (#186).
   - `vpn state` lists every file in the config, state, cache and runtime
     directories, grouped:
@@ -260,6 +274,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `vpn connect se --accessible` no longer takes `--accessible` for the
+  country (#174).
 - **`NO_COLOR` is honoured by every command** (#174). About 130 colour
   codes were written straight into `vpn-connector`, `vpn-manager`, `vpn` and
   `vpn-utils`, so they were printed whatever `NO_COLOR` said. They now go
