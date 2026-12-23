@@ -1199,8 +1199,15 @@ session (#390). It is on by default and needs no kill switch and no
   (WireGuard itself refuses keys that old) and the router answering a ping,
   count as dead straight away (#392). So a tunnel that died while the
   laptop slept is reconnected, or falls back, within about a minute of the
-  wifi working again. If the router doesn't answer pings, the 90 s rule
-  applies.
+  wifi working again. With the kill switch on, which drops that ping, the
+  router answering ARP counts instead (#395). If the router doesn't answer
+  pings and the kill switch is off, the 90 s rule applies.
+- **When the network itself is gone** (#395): while recovering, the watcher
+  checks the uplink every pass. While the router can't be reached (no
+  default route, no answer to ARP) it doesn't try at all, except once every
+  5 minutes in case it's wrong, and failures the missing network caused
+  don't make it wait longer. As soon as the network works again it tries at
+  once, instead of waiting out the 1, 2 or 5 minutes.
 - **Recovery:** it reconnects to the same profile, as auto-reconnect does,
   retrying after 1, 2 and 5 minutes, then every 5 minutes. Right after
   `41-vpn-server-route` restored the server route it waits 30 s first,

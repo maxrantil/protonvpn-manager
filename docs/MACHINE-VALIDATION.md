@@ -651,7 +651,7 @@ no server address. To keep the session for the checks below, `touch
 > covered by the namespace lab (a wrong server key times out and rolls back);
 > not yet run live.
 
-## 14. Dead-peer recovery (#373, #383, #390, #392)
+## 14. Dead-peer recovery (#373, #383, #390, #392, #395)
 
 Needs an OpenVPN or WireGuard session of this tool with the dead-peer
 watcher running (`vpn status` shows `Dead-peer recovery: watching`; a fresh
@@ -665,6 +665,8 @@ tests/live/dead-peer-gate.sh on    # turns the kill switch on for the run
 tests/live/dead-peer-gate.sh idle  # 10 min, nothing dropped: no false alarm
 tests/live/dead-peer-gate.sh resume          # WireGuard, kill switch off: suspends 240 s
 tests/live/dead-peer-gate.sh resume-healthy  # WireGuard: suspends 240 s, nothing dropped
+tests/live/dead-peer-gate.sh uplink-off      # Wi-Fi off and on during a recovery, kill switch off
+tests/live/dead-peer-gate.sh uplink-on       # the same with the kill switch on for the run
 ```
 
 The gate reads the session's protocol from its record. It drops the replies
@@ -688,6 +690,15 @@ suspend, so nothing after the wake asks for a sudo password. The watchdog
 counts suspended time (`/proc/uptime`): 15 minutes; it also puts the old
 sleep mode back. Times are uptime seconds: `T0` is when the uplink's
 gateway first answers after the wake.
+
+The uplink modes (#395) **turn Wi-Fi off** during a recovery, until the
+watcher logs "no network", then on again (at most 200 s off), and check
+that the next attempt starts within 30 s of the uplink working, with "the
+uplink works again" in `reconnect.log`. They refuse to run over SSH, when
+the uplink isn't Wi-Fi, without NetworkManager, or when the network isn't
+usable. The gate turns Wi-Fi on first when it ends; the watchdog (20
+minutes here) retries it. If Wi-Fi stays off:
+`sudo rfkill unblock wifi; sudo nmcli radio wifi on`.
 
 If the machine doesn't wake by itself, press the power button: the runner
 goes on and cleans up. If anything is left over:
@@ -716,6 +727,11 @@ echo s2idle | sudo tee /sys/power/mem_sleep     # only if it still says [deep]
 - [ ] `resume` (WireGuard, kill switch off): the fast rule fires; HTTPS over
       the uplink within 60 s of `T0`; after the drop is removed the VPN
       comes back by itself, traffic through the tunnel, DNS resolving.
+- [ ] `uplink-off` and `uplink-on`: "no network" seen while Wi-Fi is off,
+      nothing growing the backoff then, "the uplink works again", the next
+      attempt within 30 s of the uplink working, the VPN back, traffic
+      through the tunnel, DNS resolving; with the kill switch on, nothing
+      out over IPv4, IPv6 or DNS while reconnecting.
 - [ ] `resume-healthy` (WireGuard): the endpoint's route intact, no false
       alarm and no reconnect in the 3 minutes after the wake (a lost
       endpoint route, X3, is reported and needs the tunnel back instead).
