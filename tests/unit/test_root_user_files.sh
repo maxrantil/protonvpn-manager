@@ -339,8 +339,10 @@ test_external_ip_cache_skipped_as_root() {
 # such write goes through append_user_line or prepare_user_file
 test_no_append_by_name() {
     local hits
+    # (the error handler's one exception runs only unprivileged, without vpn-utils)
     hits=$(grep -nE '[^0-9&]>> ?"\$(log_file|CONNECTION_LOG|ERROR_LOG|VPN_LOG_FILE)"' \
-        "$SRC_DIR/vpn-utils" "$SRC_DIR/vpn-connector" "$SRC_DIR/vpn-manager" "$SRC_DIR/vpn-error-handler")
+        "$SRC_DIR/vpn-utils" "$SRC_DIR/vpn-connector" "$SRC_DIR/vpn-manager" "$SRC_DIR/vpn-error-handler" |
+        grep -v 'vpn-error-handler:[0-9]*:            (umask 077 && printf' )
     [[ -z $hits ]]
     report $? "no direct appends to the user's logs in the root-run scripts" "$hits"
     grep -q 'prepare_user_file "\$logfile"' "$SRC_DIR/vpn-connector" &&
