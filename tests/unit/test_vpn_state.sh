@@ -58,7 +58,8 @@ fi
 
 WORK=$(mktemp -d)
 HOLDER_PID=""
-trap '[[ -n $HOLDER_PID ]] && kill "$HOLDER_PID" 2> /dev/null; rm -rf "$WORK"' EXIT
+LIVE_PID=""
+trap '[[ -n $HOLDER_PID ]] && kill "$HOLDER_PID" 2> /dev/null; [[ -n $LIVE_PID ]] && kill "$LIVE_PID" 2> /dev/null; rm -rf "$WORK"' EXIT
 NOW=1800000000 # the clock the library sees (STATE_NOW)
 TREE_N=0
 
@@ -227,14 +228,24 @@ for n in "with space" $'new\nline' 'star*' 'br[ack' '-dash'; do
     age 7200 "$S/$n"
 done
 out=$(s 'state_scan; for i in "${!ST_NAME[@]}"; do [[ ${ST_KEY[i]} == S ]] && printf "%q=%s/%s\n" "${ST_NAME[i]}" "${ST_GROUP[i]}" "${ST_REMOVER[i]}"; done; true')
-bad=$(grep -v '=connection/\|=history/\|=logs/\|=caches/\|=locks/' <<< "$out" | grep -cv '=unknown/never$')
-check "names with a space, newline, glob or leading dash are unknown, never removed" "$out" test "$bad" -eq 0
+bad=""
+for n in "with space" $'new\nline' 'star*' 'br[ack' '-dash'; do
+    grep -qxF -e "$(printf '%q' "$n")=unknown/never" <<< "$out" || bad+=" [$n]"
+done
+check "names with a space, newline, glob or leading dash are unknown, never removed" "$out" test -z "$bad"
 check "unusual names don't disturb other rows" "$out" grep -qx 'vpn_connect.log=logs/all' <<< "$out"
+s 'state_clean --all --yes' > /dev/null
+bad=""
+for n in "with space" $'new\nline' 'star*' 'br[ack' '-dash'; do
+    [[ -f $S/$n ]] || bad+=" [$n]"
+done
+check "clean --all leaves the unusual names alone" "$bad" test -z "$bad"
 
 # Runtime leftovers
 tree
 sleep 300 &
 live=$!
+LIVE_PID=$live
 (exit 0) &
 dead=$!
 wait "$dead"
@@ -253,10 +264,34 @@ got="$(classify R "temp-registry-$live")|$(classify R "temp-registry-$dead")|$(c
 check "a dead pid's registry and lock are leftovers; a live one and its temp files stay" "$got" \
     test "$got" == "unknown never|leftovers clean|leftovers clean|unknown never"
 kill "$live" 2> /dev/null
+LIVE_PID=""
 got="$(classify R measure.AbC123)|$(classify R speedtest.XyZ789)|$(classify R measure.DeF456)|$(classify R speedtest.QrS012)"
 check "speedtest leftovers of the right type are leftovers; the wrong type is unknown" "$got" \
     test "$got" == "leftovers clean|leftovers clean|unknown never|unknown never"
 
+tree
+(exit 0) &
+dead=$!
+wait "$dead"
+: > "$R/temp-registry-$dead"
+: > "$R/temp-registry-$dead.lock"
+mkdir "$R/speedtest.Emp7ty" "$R/speedtest.DoT1fs"
+: > "$R/speedtest.DoT1fs/.hidden"
+chmod 600 "$R/speedtest.DoT1fs/.hidden"
+age 700 "$R"/*
+out=$(s 'state_clean; echo rc=$?')
+check "clean removes a dead registry and empty or dotfile-only speedtest leftovers" "$out" \
+    bash -c '[[ ! -e $1 && ! -e $2 && ! -e $3 && ! -e $4 && $0 == *rc=0 ]]' "$out" \
+    "$R/temp-registry-$dead" "$R/temp-registry-$dead.lock" "$R/speedtest.Emp7ty" "$R/speedtest.DoT1fs"
+tree
+mkdir "$S/vpn_connect.log.d" "$C/external_ip.cache.d"
+mv "$S/vpn_connect.log" "$T/aside-log"
+mkdir "$S/vpn_connect.log"
+echo keep > "$S/vpn_connect.log/inside"
+age 7200 "$S/vpn_connect.log"
+out=$(s 'state_list; state_clean --all --yes; echo rc=$?')
+check "a directory where the tool keeps a file is a problem and never removed" "$out" \
+    bash -c '[[ -f $1/inside && $0 == *"not a regular file"* ]]' "$out" "$S/vpn_connect.log"
 tree
 echo stray > "$K/notes.txt"
 cp "$K/vpn-credentials.txt" "$K/vpn-credentials.txt.backup"
@@ -273,14 +308,24 @@ out=$(s '_STATE_TABLE+=$'"'"'\nS|last_profile|connection|all'"'"'; _state_load_t
     state_clean --all --yes > /dev/null || true; [[ -f $XDG_STATE_HOME/vpn/last_profile ]] && echo kept')
 check "a wrong table row can't make connection state removable (the group guard)" "$out" grep -q kept <<< "$out"
 
-missing=""
-for n in last_profile last_profile.sha256 kill_switch.state tailscale-dns-paused quarantine throughput.tsv \
-    vpn_connect.log vpn_manager.log vpn_errors.log reconnect.log sleep-hook.log vpn_profiles.cache \
-    vpn_performance.cache external_ip.cache vpn_manager.lock vpn_connect.lock vpn_speedtest.lock; do
-    grep -rqF --exclude=vpn-state -- "$n" "$SRC_DIR" "$PROJECT_ROOT/etc" || missing+=" [not written by src: $n]"
-    grep -qF -- "|$n|" "$LIB" || missing+=" [not in the table: $n]"
+# Every name the writers put in the user's directories (literal paths under
+# their state, cache and lock directory variables), plus the names built
+# from variables (the locks beside the caches and histories)
+writers=()
+for f in "$PROJECT_ROOT"/src/* "$PROJECT_ROOT"/etc/*/*/*; do
+    [[ $f == */src/vpn-state ]] || writers+=("$f")
 done
-check "the table names every file the writers use" "$missing" test -z "$missing"
+written=$(grep -ohE '(\$LOG_DIR|\$STATE_DIR|\$state_dir|\$CACHE_DIR|\$LOCK_DIR|\$VPN_LOG_DIR|\$\{XDG_STATE_HOME:-\$HOME/\.local/state\}/vpn|\$\{XDG_CACHE_HOME:-\$HOME/\.cache\}/vpn)/[A-Za-z0-9_.-]+' \
+    "${writers[@]}" | sed 's|.*/||' | sort -u)
+written+=$'\n'$(cd "$PROJECT_ROOT" && grep -ohE '\$RUN_DIR/[A-Za-z0-9_.-]+\.lock' src/vpn-speedtest | sed 's|.*/||')
+written+=$'\nvpn_profiles.cache.lock\nvpn_performance.cache.lock\nthroughput.tsv.lock\nquarantine.lock'
+missing=""
+while IFS= read -r n; do
+    [[ -n $n ]] || continue
+    grep -qF -- "|$n|" "$LIB" || missing+=" [$n]"
+done <<< "$written"
+check "the table names every file the writers use ($(wc -l <<< "$written") names, from src/ and etc/)" \
+    "not in the table:$missing" test -z "$missing"
 
 # --- 3. clean and clean --all ------------------------------------------------
 tree
@@ -336,19 +381,28 @@ before=$(snap)
 out=$(s 'state_clean --all < /dev/null; echo rc=$?')
 check "clean --all without --yes and without a terminal removes nothing and returns 1" "$out" \
     bash -c '[[ $0 == *"use --yes"* && $0 == *rc=1 && $1 == "$2" ]]' "$out" "$before" "$(snap)"
-s 'state_main clean --yes --dry-run' > /dev/null
-check "--yes --dry-run removes nothing" "" test "$before" == "$(snap)"
+out=$(s 'state_main clean --yes --dry-run > /dev/null; echo rc=$?')
+check "--yes --dry-run removes nothing and returns 0" "$out" bash -c '[[ $0 == rc=0 && $1 == "$2" ]]' "$out" "$before" "$(snap)"
 out=$(s 'state_main bogus; echo rc=$?')
 check "an unknown subcommand returns 2 with the usage" "$out" bash -c '[[ $0 == *rc=2 && $0 == *Usage* ]]' "$out"
 out=$(s 'state_main clean --force; echo rc=$?')
 check "an unknown option returns 2" "$out" bash -c '[[ $0 == *rc=2 ]]' "$out"
 if command -v script > /dev/null; then
+    asked=""
     for answer in n ""; do
-        printf '%s\n' "$answer" | "${ENVV[@]}" script -qec "$BASH -c 'source \"\$LIB\"; state_main clean --all'" /dev/null > /dev/null 2>&1
+        asked+=$({
+            printf '%s\n' "$answer"
+            sleep 1
+        } | "${ENVV[@]}" script -qec "$BASH -c 'source \"\$LIB\"; state_main clean --all'" /dev/null 2>&1)
     done
-    check "answering n or nothing at the prompt removes nothing" "" test "$before" == "$(snap)"
-    printf 'y\n' | "${ENVV[@]}" script -qec "$BASH -c 'source \"\$LIB\"; state_main clean --all'" /dev/null > /dev/null 2>&1
-    check "answering y at the prompt removes the plan" "" test ! -e "$S/openvpn.log"
+    check "answering n or nothing at the prompt removes nothing" "$asked" \
+        bash -c '[[ $(grep -c "Remove these" <<< "$0") -eq 2 && $1 == "$2" ]]' "$asked" "$before" "$(snap)"
+    asked=$({
+        printf 'y\n'
+        sleep 1
+    } | "${ENVV[@]}" script -qec "$BASH -c 'source \"\$LIB\"; state_main clean --all'" /dev/null 2>&1)
+    check "answering y at the prompt removes the plan" "$asked" \
+        bash -c '[[ $0 == *"Remove these"* && ! -e $1 ]]' "$asked" "$S/openvpn.log"
 else
     skip "the prompt" "no script(1)"
 fi
@@ -372,7 +426,10 @@ ln -s "$T/real-state" "$S"
 out=$(s 'state_list; echo rc=$?')
 s 'state_clean --all --yes' > /dev/null
 check "a symlinked state directory is a problem, and clean leaves it alone" "$out" \
-    bash -c '[[ $0 == *rc=1 && -f $1/vpn_connect.log && -f $1/vpn_profiles.cache ]]' "$out" "$T/real-state"
+    bash -c '[[ $0 == *"a symlink or not a directory"* && $0 == *rc=1 && -f $1/vpn_connect.log && -f $1/vpn_profiles.cache ]]' "$out" "$T/real-state"
+tree
+out=$(env -i PATH=/usr/bin:/bin HOME="$H" XDG_STATE_HOME=relative/state LIB="$LIB" "$BASH" -c 'source "$LIB"; cd "$1"; state_main list; echo rc=$?' _ "$T" 2>&1)
+check "a relative XDG directory is a problem, never used" "$out" bash -c '[[ $0 == *"not an absolute path"* && $0 == *rc=1 ]]' "$out"
 tree
 chmod 755 "$S"
 out=$(s 'state_clean --yes; echo rc=$?')
@@ -388,6 +445,7 @@ echo precious > "$T/victim"
 mkdir -p "$T/victim-dir" "$T/aside"
 echo precious > "$T/victim-dir/f"
 out=$(s '_state_before_remove() {
+        _state_before_remove() { return 0; }
         local c=$XDG_CACHE_HOME/vpn a="'"$T/aside"'"
         mv "$c/external_ip.cache" "$a/"; ln -s "'"$T/victim"'" "$c/external_ip.cache"
         mv "$c/sessions" "$a/"; ln -s "'"$T/victim-dir"'" "$c/sessions"
@@ -402,6 +460,7 @@ check "a file swapped for a directory is refused" "" test -d "$C/totp-used-codes
 check "the other entries are still removed" "" bash -c '[[ ! -e $0 && ! -e $1 ]]' "$S/vpn_profiles.cache" "$C/credentials"
 tree
 out=$(s '_state_before_remove() {
+        _state_before_remove() { return 0; }
         mv "$XDG_STATE_HOME/vpn" "'"$T/state-moved"'"; ln -s "'"$T/state-moved"'" "$XDG_STATE_HOME/vpn"
     }
     state_clean --yes; echo rc=$?')
@@ -425,7 +484,7 @@ age 700 "$R/measure.AbC123" "$R/speedtest.XyZ789"
     exec 9>> "$R/vpn_speedtest.lock"
     flock 9
     touch "$T/held"
-    sleep 30
+    exec sleep 30
 ) &
 HOLDER_PID=$!
 for _ in $(seq 50); do
@@ -443,9 +502,16 @@ out=$(s 'state_clean; echo rc=$?')
 check "without a holder they go" "$out" bash -c '[[ ! -e $0 && ! -e $1 ]]' "$R/measure.AbC123" "$R/speedtest.XyZ789"
 check "the lock is free right after clean" "" flock -n "$R/vpn_speedtest.lock" true
 tree
-m1=$(stat -c %Y "$R/vpn_speedtest.lock")
-s 'state_clean' > /dev/null
-check "with no speedtest leftover planned, the lock isn't opened" "" test "$m1" == "$(stat -c %Y "$R/vpn_speedtest.lock")"
+mkdir -p "$T/fshim"
+printf '#!/bin/sh\necho flock >> "%s/flock-calls"\nexec /usr/bin/flock "$@"\n' "$T" > "$T/fshim/flock"
+chmod +x "$T/fshim/flock"
+"${ENVV[@]}" PATH="$T/fshim:/usr/bin:/bin" "$BASH" -c 'source "$LIB"; state_clean' > /dev/null 2>&1
+check "with no speedtest leftover planned, the lock isn't taken" "" test ! -e "$T/flock-calls"
+echo x > "$R/measure.AbC123"
+chmod 600 "$R/measure.AbC123"
+age 700 "$R/measure.AbC123"
+"${ENVV[@]}" PATH="$T/fshim:/usr/bin:/bin" "$BASH" -c 'source "$LIB"; state_clean' > /dev/null 2>&1
+check "with one planned, it is (the shim sees the flock)" "" test -s "$T/flock-calls"
 
 # --- 8. --dry-run and list change nothing ------------------------------------
 tree
@@ -473,28 +539,45 @@ ln -s "$T/perf" "$S/vpn_performance.cache"
 out=$(s 'state_list; echo rc=$?')
 check "a symlinked cache is a type problem" "$out" bash -c '[[ $0 == *symlink* && $0 == *rc=1 ]]' "$out"
 
-lp_problem() { # a tree whose last_profile names $1; prints list's output
-    tree
+# lp <path>: the current tree's last_profile names <path>, and the hash
+# matches it, so only the problem under test can show
+lp() {
     printf '%s\n' "$1" > "$S/last_profile"
-    s 'state_list; echo rc=$?'
+    if [[ -f $1 && -s $1 ]]; then
+        sha256sum "$1" | cut -d' ' -f1 > "$S/last_profile.sha256"
+    fi
 }
-out=$(lp_problem "$K/locations/gone.ovpn")
+tree
+lp "$K/locations/gone.ovpn"
+out=$(s 'state_list; echo rc=$?')
 check "last_profile naming a missing profile is a problem naming vpn connect" "$out" \
-    bash -c '[[ $0 == *last_profile* && $0 == *"vpn connect"* && $0 == *rc=1 ]]' "$out"
+    bash -c '[[ $0 == *"names a profile that isn'"'"'t there"* && $0 == *"vpn connect"* && $0 == *rc=1 ]]' "$out"
 tree
 mkfifo "$K/locations/fifo.ovpn"
-printf '%s\n' "$K/locations/fifo.ovpn" > "$S/last_profile"
+lp "$K/locations/fifo.ovpn"
 out=$(timeout 20 "${ENVV[@]}" "$BASH" -c 'source "$LIB"; state_list; echo rc=$?' 2>&1)
-check "last_profile naming a FIFO is a problem, and nothing blocks" "$out" bash -c '[[ $0 == *rc=1 ]]' "$out"
-echo client > "$WORK/outside.ovpn"
-out=$(lp_problem "$WORK/outside.ovpn")
-check "last_profile outside the locations directory is a problem" "$out" bash -c '[[ $0 == *rc=1 ]]' "$out"
-out=$(lp_problem "$WORK/t$((TREE_N + 1))/home/.config/vpn/locations/../locations/se-1.ovpn")
-check "last_profile with a .. component is a problem" "$out" bash -c '[[ $0 == *rc=1 ]]' "$out"
+check "last_profile naming a FIFO is a problem, and nothing blocks" "$out" \
+    bash -c '[[ $0 == *"names a profile that isn'"'"'t there"* && $0 == *rc=1 ]]' "$out"
+tree
+echo client > "$T/outside.ovpn"
+lp "$T/outside.ovpn"
+out=$(s 'state_list; echo rc=$?')
+check "last_profile outside the locations directory is a problem" "$out" \
+    bash -c '[[ $0 == *"outside the locations directory"* && $0 == *rc=1 ]]' "$out"
+tree
+lp "$K/locations/../locations/se-1.ovpn"
+out=$(s 'state_list; echo rc=$?')
+check "last_profile with a .. component is a problem" "$out" bash -c '[[ $0 == *"names no usable profile"* && $0 == *rc=1 ]]' "$out"
+tree
+lp "locations/se-1.ovpn"
+out=$(cd "$K" && s 'state_list; echo rc=$?')
+check "a relative last_profile is a problem, wherever vpn state runs" "$out" \
+    bash -c '[[ $0 == *"names no usable profile"* && $0 == *rc=1 ]]' "$out"
 tree
 head -c 1100000 /dev/zero > "$K/locations/se-1.ovpn"
+lp "$K/locations/se-1.ovpn"
 out=$(s 'state_list; echo rc=$?')
-check "a profile over 1 MiB isn't hashed: a problem" "$out" bash -c '[[ $0 == *rc=1 ]]' "$out"
+check "a profile over 1 MiB isn't hashed: a problem" "$out" bash -c '[[ $0 == *"over 1 MiB"* && $0 == *rc=1 ]]' "$out"
 tree
 echo nothex > "$S/last_profile.sha256"
 out=$(s 'state_list; echo rc=$?')
@@ -656,6 +739,10 @@ out=$("${ENVV[@]}" "$BASH" "$SRC_DIR/vpn" help 2>&1)
 check "vpn help lists state" "" grep -q '^  state' <<< "$out"
 check "install.sh and uninstall.sh both list vpn-state" "" \
     bash -c 'grep -q "\"vpn-state\"" "$0/install.sh" && grep -q "vpn-state" "$0/uninstall.sh"' "$PROJECT_ROOT"
+
+# --- Mounts ------------------------------------------------------------------
+out=$(s '_state_is_mount /proc && echo proc-yes; _state_is_mount /proc/self || echo self-no')
+check "a mount point is found from /proc/self/mountinfo (no mountpoint(1) needed)" "$out" test "$out" == $'proc-yes\nself-no'
 
 # --- 16. Speed ---------------------------------------------------------------
 tree
