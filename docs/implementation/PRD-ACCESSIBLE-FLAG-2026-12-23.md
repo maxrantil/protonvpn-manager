@@ -1,9 +1,9 @@
 # PRD: `--accessible` on every command
 
-**Document Version**: 0.2 (revised after agent review, for approval)
+**Document Version**: 0.2 (revised after agent review; approved)
 **Date**: 2026-12-23
 **Author**: Doctor Hubert (with Claude Code assistance)
-**Status**: Draft
+**Status**: Approved 2026-12-23 by Doctor Hubert (v0.2), with the recommended answers to Q1–Q5
 **Issue**: #174
 
 ---

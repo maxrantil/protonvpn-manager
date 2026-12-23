@@ -1,6 +1,6 @@
 # PDR: `--accessible` on every command
 
-**Document Version**: 0.1 (draft, for the six-agent review)
+**Document Version**: 0.2 (revised after the seven-agent review, for approval)
 **Date**: 2026-12-23
 **Author**: Doctor Hubert (with Claude Code assistance)
 **Status**: Draft
@@ -10,8 +10,8 @@
 The PRD's open questions were decided as recommended:
 
 - **Q1:** `NO_COLOR` alone keeps the symbols.
-- **Q2:** detection moves to `vpn-utils` and runs only when nothing else
-  decides, never as root.
+- **Q2:** detection is kept, runs only when nothing else decides, and
+  never as root.
 - **Q3:** `VPN_ACCESSIBLE_MODE` is the main variable. `SCREEN_READER` and
   `SCREEN_READER_MODE` are accepted, and `0`, `false` and `no` mean off.
 - **Q4:** no words in the normal output.
@@ -24,45 +24,61 @@ The PRD's open questions were decided as recommended:
 | Stage | Part | File | What changes |
 | --- | --- | --- | --- |
 | 1 | Bold colours | `src/vpn-colors` | `BOLD_RED`, `BOLD_GREEN`, `BOLD_YELLOW`, `BOLD_CYAN`, `BOLD_GRAY`, empty with `NO_COLOR` |
-| 1 | Hard-coded codes | `src/vpn-connector`, `vpn-manager`, `vpn`, `vpn-utils` | each `\033[1;3Xm` becomes its variable, each `\033[0m` becomes `${NC}` |
-| 1 | Tests | `tests/unit/test_color_output.sh` (new), `tests/fixtures/color/*.out` (new) | characterisation, written before the change; the grep for escape codes |
-| 2 | The flag | `src/vpn` | strips `--accessible` before dispatch; resolves the mode once |
-| 2 | The decision | `src/vpn-utils` | `vpn_accessible_resolve`, `vpn_accessible_mode`, detection moved from the connector |
-| 2 | Marks | `src/vpn-colors` | `MARK_OK`, `MARK_FAIL`, `MARK_WARN`, `MARK_INFO`, `MARK_PROGRESS`: the symbol, or the bracketed word |
-| 2 | Callers | `vpn-connector`, `vpn-manager`, `vpn-doctor`, `vpn-kill-switch`, `vpn`, `vpn-validators` | symbols through the marks; the connector and manager use `vpn_accessible_mode` |
+| 1 | Hard-coded codes | `src/vpn-connector`, `vpn-manager`, `vpn`, `vpn-utils` | each `\033[1;3Xm` becomes its variable, each `\033[0m` `${NC}` (130 and 130) |
+| 1 | Tests | `tests/unit/test_color_output.sh` (new), `tests/fixtures/color/` (new), `.gitattributes` | characterisation before the change; the grep for escape codes |
+| 2 | The decision | `src/vpn-colors` | `vpn_accessible_resolve` and `vpn_accessible_mode`, run when it is sourced, then the colours and the marks |
+| 2 | The flag | `src/vpn` | `vpn_strip_accessible_flag` before `vpn-colors` is sourced |
+| 2 | Marks | `src/vpn-colors` | `MARK_*`: the symbol, or the bracketed word; `print_title` without its underline in accessible mode |
+| 2 | Callers | `vpn-connector`, `vpn-manager`, `vpn-doctor`, `vpn-kill-switch`, `vpn`, `vpn-validators` | about 56 lines with symbols use the marks; the connector and manager ask `vpn_accessible_mode` |
 | 2 | Tests | `tests/unit/test_accessible_mode.sh` (new) | the PRD's success criteria 4–7 |
 | both | Docs | README, CHANGELOG, `vpn help`, the handoffs | §7 |
 
 ## 2. Findings that shape the design (code, 2026-12-23)
 
-1. **Every hard-coded code is in a double-quoted `echo -e` or `echo -ne`**
-   (checked with grep). Replacing the literal `\033[1;31m` with
-   `${BOLD_RED}` in the same string keeps the bytes. The variable holds the
-   same backslash sequence, and `echo -e` interprets it the same way.
-2. **The codes in use:** `1;31`, `1;32`, `1;33`, `1;36` and `1;90` (bold),
-   and `0m` (reset). `vpn-colors`' existing `RED` is `0;31`, so bold
-   variables are needed for identical bytes.
-3. **`vpn-colors` sets its variables when it is sourced,** from `NO_COLOR`.
-   Every script sources it near its top. A child script inherits an
-   exported `NO_COLOR` and sets empty variables itself.
-4. **`src/vpn` sources `vpn-utils` at line 16 and `vpn-error-handler` (and
-   with it `vpn-colors`) at line 39.** The flag must be handled between
-   them, so that `NO_COLOR` is exported before the colours are set.
-5. **Tests that constrain the change:**
+1. **Every hard-coded code is in a double-quoted `echo -e` or `echo -ne`.**
+   There are none in single quotes, `printf`, heredocs, or as `\e[` or
+   `\x1b`, and none in other `src/` files. Replacing the literal
+   `\033[1;31m` with `${BOLD_RED}` in the same string keeps the bytes.
+2. **The codes in use:**
+   - bold: `1;31` (41), `1;32` (25), `1;33` (49), `1;36` (14), `1;90` (1);
+   - the reset `0m` (130).
+
+   `vpn-colors`' `RED` is `0;31`, so bold variables are needed.
+3. **Every script that prints sources `vpn-colors` before its first
+   output.** None prints a code before sourcing it:
+   - `vpn` through `vpn-error-handler` (line 39);
+   - the connector at line 124;
+   - the manager at line 56;
+   - `vpn-doctor` and `vpn-kill-switch` before `vpn-utils`.
+
+   **So `vpn-colors` is where the mode is decided.** It is the one file all
+   of them load early, and it needs nothing else. It also runs
+   `set -euo pipefail` when sourced, so its code must be safe under it.
+4. **Root paths:**
+   - `50-vpn-sleep` runs `vpn disconnect` as root, so `src/vpn` runs as
+     root;
+   - the dispatcher, `vpn-recovery` and the watcher run `vpn-connector`
+     and `vpn-manager` directly as root;
+   - `sudo` resets the environment.
+5. **Today's detection runs per call.** The connector calls
+   `detect_accessibility_mode` per progress line and on every 1 s tick of
+   its wait loop (lines 1507, 1520). It forks `gsettings` and two `pgrep`
+   each time, about 90 forks for a 30 s connect.
+6. **Tests that constrain the change:**
    - `test_connection_feedback.sh` greps `announce_connection_status` for
      `echo -ne` and `\r`;
    - `test_exponential_backoff.sh` stubs `detect_accessibility_mode`;
-   - `test_status_output.sh` extracts `show_status` and
-     `show_status_accessible` with `sed` and sets `NO_COLOR`.
-6. **Root paths:** the hooks and the watcher run `vpn-connector` and
-   `vpn-manager` directly as root, not through `src/vpn`. `sudo` resets the
-   environment.
+   - `test_status_output.sh` forces `NO_COLOR` and empty colour variables,
+     so it can't capture colour.
+7. **Other marks:** `○` (`vpn-manager`) and `⚠` in two forms (`⚠️` with
+   the emoji selector, and plain `⚠`).
 
 ## 3. Decisions
 
 ### D1 Stage 1: colour through `vpn-colors` (PRD R1)
 
-- **`vpn-colors`** adds, in both branches of its `NO_COLOR` test:
+- **`vpn-colors`** adds, in both branches of its `NO_COLOR` test, and
+  exports them, not read-only (it is sourced twice in some paths):
 
   | Variable | Value (empty with `NO_COLOR`) |
   | --- | --- |
@@ -72,108 +88,164 @@ The PRD's open questions were decided as recommended:
   | `BOLD_CYAN` | `'\033[1;36m'` |
   | `BOLD_GRAY` | `'\033[1;90m'` |
 
-  They are exported with the others. `NC` stays `'\033[0m'`.
-- **The conversion** is a scripted `sed`, run once, on the four files.
-  Each literal code becomes its variable in braces. The diff is then read
-  in full.
-- **Each script that uses them must source `vpn-colors` before the first
-  use:**
-  - `vpn-connector` and `vpn-manager` already do (lines 124 and 56; uses
-    above those lines are checked);
-  - `vpn` through `vpn-error-handler`;
-  - `vpn-utils` doesn't source it. Its one use (`clear_stale_vpn_state`)
-    writes `${BOLD_YELLOW:-}` and `${NC:-}`, which are empty when no
-    caller has set them.
+- **The conversion:** `sed -i -E`, one anchored substitution per code, on
+  the four files (not `vpn-colors`). Then:
+  - `grep -c '\\033\['` is 0 in them;
+  - 130 `${NC}`;
+  - `git diff` shows only substitutions.
+- **`vpn-utils`'** one use (`clear_stale_vpn_state`) writes
+  `${BOLD_YELLOW:-}` and `${NC:-}`. Its callers have all sourced
+  `vpn-colors`, and its fixture sources `vpn-colors` first.
 
 ### D2 Stage 1: characterisation, then the grep (PRD R1; success criteria 1–3)
 
-TDD order:
+**One capture function** writes every output to a directory:
+`capture_all <dir>`.
 
-1. **Before the conversion:** `tests/unit/test_color_output.sh` and a
-   generator write the outputs below to `tests/fixtures/color/<name>.out`,
-   with colour on. The test then passes against unchanged code.
-   - `vpn help`;
-   - `vpn list` (sandbox profiles);
-   - the connector's visual progress (`announce_connection_status` for
-     each stage, sourced);
-   - `show_status`, through the harness `test_status_output.sh` uses,
-     colour on;
-   - a `vpn-error-handler` error;
-   - `vpn-kill-switch status` with iptables stubbed;
-   - `vpn-utils`' stale kill-switch line.
-2. **The grep test, failing first:** no `\033[`, `\e[` or `\x1b` in `src/`
-   outside `vpn-colors`. Comments are excluded.
-3. **The conversion.** The fixtures must still match byte for byte, and
-   with `NO_COLOR=1` none of those outputs has an ESC byte (checked with
-   `od` on the raw bytes).
+- **The fixtures** are its output in `tests/fixtures/color/`, written only
+  with `UPDATE_FIXTURES=1`. A normal run captures to a temp directory and
+  compares with `diff -r`.
+- **The environment is pinned:**
+  - `env -i`, fixed `PATH` with stubs first;
+  - `HOME` and the `XDG_*` directories in a temp directory;
+  - `VPN_CONFIG_DIR`, `TERM=dumb`, `COLUMNS=80`, `LC_ALL=C.UTF-8`,
+    `TZ=UTC`;
+  - the temp path is replaced with a fixed token before comparing.
+- **Each fixture** must be non-empty and hold at least one ESC byte. That
+  guards against a broken stub.
+- **`.gitattributes`:** `tests/fixtures/color/* -text`, so the
+  whitespace hooks leave the raw bytes alone.
 
-### D3 Stage 2: the flag (PRD R2)
+**The outputs:**
 
-In `src/vpn`, after `source vpn-utils` and before `source
-vpn-error-handler`:
+| Output | How |
+| --- | --- |
+| `vpn help` | `src/vpn help` |
+| `vpn list` | sandbox profiles |
+| connector progress | `announce_connection_status`, sourced, each stage |
+| connector messages | `list_profiles` and the "blocked" messages, sourced, with stubs |
+| `show_status` | a copy of `test_status_output.sh`'s harness, colour on, `date` stubbed |
+| an error | `vpn-error-handler`'s error function |
+| `vpn kill-switch status` | `test_kill_switch.sh`'s sandbox (`unshare -r` where needed) |
+| `vpn-utils`' stale kill-switch line | `vpn-colors` sourced first |
+| `vpn doctor --no-network` | no byte fixture (versions and counts vary); colour present, then absent with `NO_COLOR` |
+
+**TDD order:**
+
+1. The fixtures are written from today's code, and the test passes.
+2. **The grep test, failing first:**
+   `grep -nE '\\033\[|\\e\[|\\x1[bB]|\\u001[bB]'` over `src/*`, minus
+   `vpn-colors` and lines whose first non-blank character is `#`. Its
+   current hits (the 130 lines) are the red evidence, kept in the handoff.
+3. **The conversion,** with the fixtures matching byte for byte.
+4. **With `NO_COLOR=1`,** none of the outputs has an ESC byte:
+   `LC_ALL=C grep $'\x1b'` on raw bytes, with a positive control that the
+   check fails on a known-bad string.
+
+### D3 Stage 2: the decision, in `vpn-colors` (PRD R3)
+
+**When `vpn-colors` is sourced,** before it sets any colour, it calls
+`vpn_accessible_resolve`. That function returns at once if
+`VPN_ACCESSIBLE_RESOLVED` is already set (an exported decision from the
+parent `vpn`). Otherwise it decides, eagerly, in the script's top-level
+shell, never lazily in a subshell, and exports the result.
+
+**The rule (PRD R3):**
+
+1. **`VPN_ACCESSIBLE_FLAG=1`** (set by `src/vpn`'s flag): on.
+2. **As root (`EUID` 0):** off. The three variables and detection are
+   ignored there, so hooks and `sudo` children print as today (PRD R5).
+   Only the flag, which `sudo vpn --accessible` passes, turns it on for
+   root.
+3. **The variables** `VPN_ACCESSIBLE_MODE`, `SCREEN_READER`,
+   `SCREEN_READER_MODE`:
+   - if any is on (set to anything but empty, `0`, `false` or `no`, in any
+     case): on;
+   - else if any is explicitly off (`0`, `false`, `no`): off, and no
+     detection;
+   - empty or unset: not decided.
+4. **Detection** (moved from the connector):
+   - `gsettings ... screen-reader-enabled`, only if `gsettings` exists and
+     `DBUS_SESSION_BUS_ADDRESS` is set, under `timeout 1` (only if
+     `timeout` exists);
+   - one `pgrep -x 'orca|fenrir'`;
+   - `${TERM:-} == linux` with `brltty` installed.
+5. **Otherwise:** off.
+
+**When the result is on:**
+
+- `VPN_ACCESSIBLE_RESOLVED=1`, `VPN_ACCESSIBLE_MODE=1` (as PRD R2 says, for
+  any child reading it) and `NO_COLOR=1` are exported;
+- if detection decided, one line goes to stderr, once per run: `[INFO]
+  Accessible output is on (screen reader detected); VPN_ACCESSIBLE_MODE=0
+  turns it off`.
+
+**When off:** `VPN_ACCESSIBLE_RESOLVED=0` is exported, and the user's own
+`NO_COLOR` is left as it was.
+
+**Errexit-safe:**
+
+- every check is inside `if` or `||`;
+- `vpn_accessible_resolve` ends with `return 0`;
+- `${VAR:-}` throughout.
+
+**The interface:**
+
+- **`vpn_accessible_mode`:** true if `VPN_ACCESSIBLE_RESOLVED` is 1. It
+  never detects, since the decision is made when `vpn-colors` is sourced.
+- **The connector's `detect_accessibility_mode`** becomes a wrapper around
+  it. The test that stubs the old name keeps working, and the wait loop
+  costs a variable test per tick.
+- **The manager's `show_status`** uses `vpn_accessible_mode`.
+- **Compatibility:** `NO_COLOR` alone no longer makes the connector
+  accessible (Q1). `VPN_ACCESSIBLE_MODE=0` no longer means on (today any
+  non-empty value does). Both go in the CHANGELOG.
+
+### D4 Stage 2: the flag (PRD R2)
+
+`vpn_strip_accessible_flag` is defined in `src/vpn` and called after
+`source vpn-utils` and the root block, before `source vpn-error-handler`
+(which sources `vpn-colors`):
 
 ```bash
-VPN_ACCESSIBLE_FLAG=""
-unset VPN_ACCESSIBLE_RESOLVED
-args=() after_dd=0
-for arg in "$@"; do
-    if ((after_dd == 0)) && [[ $arg == --accessible ]]; then
-        VPN_ACCESSIBLE_FLAG=1
-        continue
-    fi
-    [[ $arg == -- ]] && after_dd=1
-    args+=("$arg")
-done
-set -- "${args[@]}"
-vpn_accessible_resolve   # exports VPN_ACCESSIBLE_RESOLVED, and NO_COLOR=1 when on
+# Removes every exact --accessible (none after --), sets VPN_ACCESSIBLE_FLAG;
+# the kept arguments are in VPN_ARGS
+vpn_strip_accessible_flag() {
+    local arg after_dd=0
+    VPN_ARGS=()
+    for arg in "$@"; do
+        if ((after_dd == 0)) && [[ $arg == --accessible ]]; then
+            VPN_ACCESSIBLE_FLAG=1
+            continue
+        fi
+        if [[ $arg == -- ]]; then
+            after_dd=1
+        fi
+        VPN_ARGS+=("$arg")
+    done
+    return 0
+}
+unset VPN_ACCESSIBLE_RESOLVED VPN_ACCESSIBLE_FLAG
+vpn_strip_accessible_flag "$@"
+set -- ${VPN_ARGS[@]+"${VPN_ARGS[@]}"}
+export VPN_ACCESSIBLE_FLAG
 ```
 
-- **Only the exact word `--accessible`.** Nothing after `--` is stripped.
-  `--accessible=1` and `-a` stay arguments.
-- **`unset VPN_ACCESSIBLE_RESOLVED` first:** a value left in the shell's
-  environment never leaks in.
-- **The `status` special case goes:** `vpn status --accessible` arrives as
-  `status`, with the mode resolved.
+- **`unset` first:** a value left in the shell's environment never leaks
+  in, and `src/vpn` always decides afresh.
+- **Exact match only:** `--accessible=1` and `-a` stay arguments. After
+  `--`, `--accessible` is kept, and the command treats it as an argument
+  (e.g. the connect loop takes it as a country, as any unknown word).
+- **The `status` special case goes:** `vpn status --accessible` and
+  `vpn s --accessible` arrive as `status`, with the mode on.
 - **`vpn --accessible` alone** reaches the default branch, which prints
   the usage.
 
-### D4 Stage 2: one decision (PRD R3)
+### D5 Stage 2: marks (PRD R4; deviation X1)
 
-In `vpn-utils`:
+`vpn-colors` sets, after the decision:
 
-- **`_vpn_accessible_value VAR`:** true for a variable set to anything but
-  empty, `0`, `false` or `no` (in any case), false for those. It returns
-  2 for an unset variable.
-- **`vpn_accessible_resolve`** sets and exports `VPN_ACCESSIBLE_RESOLVED`
-  (1 or 0). It checks, in order, and stops at the first that decides:
-  1. `VPN_ACCESSIBLE_FLAG`: 1;
-  2. `VPN_ACCESSIBLE_MODE`, `SCREEN_READER`, `SCREEN_READER_MODE`: the first
-     variable that is set decides, either way. `=0` means off and stops
-     detection;
-  3. as root (`EUID` 0): 0, with no detection;
-  4. detection (the connector's code, moved):
-     - `gsettings ... screen-reader-enabled`, under `timeout 2`;
-     - `pgrep -x orca`, then `pgrep -x fenrir`;
-     - `${TERM:-} == linux` with `brltty` installed.
-  5. otherwise 0.
-
-  When the result is 1, it exports `NO_COLOR=1`.
-- **`vpn_accessible_mode`** returns `VPN_ACCESSIBLE_RESOLVED` if it is
-  set. Otherwise it calls `vpn_accessible_resolve`, without exporting
-  `NO_COLOR` (that covers `vpn-connector` or `vpn-manager` run directly).
-- **The callers:**
-  - `vpn-connector`'s `detect_accessibility_mode` becomes a one-line
-    wrapper around `vpn_accessible_mode` (finding 5);
-  - `vpn-manager`'s `show_status` uses `vpn_accessible_mode` instead of
-    its own two variables.
-- **`NO_COLOR` alone no longer makes the connector accessible** (Q1). It
-  keeps the symbols, and the spinner without colour.
-
-### D5 Stage 2: marks (PRD R4)
-
-`vpn-colors` sets, when it is sourced:
-
-| Variable | Normal | `VPN_ACCESSIBLE_RESOLVED=1` |
+| Variable | Normal | Accessible |
 | --- | --- | --- |
 | `MARK_OK` | `✓` | `[SUCCESS]` |
 | `MARK_FAIL` | `✗` | `[ERROR]` |
@@ -181,129 +253,205 @@ In `vpn-utils`:
 | `MARK_WARN_EMOJI` | `⚠️` | `[WARNING]` |
 | `MARK_INFO` | `ℹ` | `[INFO]` |
 | `MARK_PROGRESS` | `⟳` | `[PROGRESS]` |
+| `MARK_NONE` | `○` | `[NONE]` |
 
-- **The symbols are replaced in the commands of success criterion 4:**
-  `vpn-manager` (status, list, kill-switch messages), `vpn-doctor`,
-  `vpn-kill-switch`, `vpn`, `vpn-validators`, and the connector's lines
-  outside `announce_connection_status`.
-- **Normally the bytes are the same,** checked by the Stage 1 fixtures,
-  extended with a `vpn doctor --no-network` capture.
-- **`announce_connection_status`** keeps its two branches: the accessible
-  one already prints the bracketed lines, and the visual one is unchanged
-  (finding 5).
-- **No carriage return in accessible mode:** the only one is in that
-  visual branch, which accessible mode never takes.
+- **Where:** the 56 lines with these symbols (a grep in the PR lists them)
+  use the marks.
+- **Normally the bytes are the same,** by the Stage 1 fixtures, which are
+  captured before Stage 2's edits. That includes a doctor capture with
+  fixed stubs for the mark lines.
+- **`vpn-utils` and `vpn-validators`** use `${MARK_*:-<symbol>}`, since they
+  can be sourced alone.
+- **`print_title`** in accessible mode prints the title alone: no `=`
+  underline, no box.
+- **`announce_connection_status`** keeps its two branches. The accessible
+  one prints the bracketed lines. The visual one, with its carriage
+  return, is never taken in accessible mode.
 
 ### D6 Stage 2: where it doesn't apply (PRD R5)
 
-- **Hooks and the watcher** don't go through `src/vpn`, so there's no flag.
-  As root, `vpn_accessible_resolve` never detects (D4 step 3), so they
-  print as today unless a variable is set in their environment, which it
-  isn't.
-- **`sudo` children:** their environment is reset, and their output is
-  unchanged (`tunnel-watch stop` prints one line).
-- **Unchanged:** logs (`log_message`, `log_vpn_event` write no colour
-  today), state files and exit statuses.
+- **Root:** the three variables and detection are ignored (D3 step 2), so:
+  - `50-vpn-sleep`'s `vpn disconnect`;
+  - the dispatcher's and the watcher's direct calls;
+  - `vpn-recovery`;
+
+  all print as today, even if a variable reaches them (`sudo -E`, an
+  inherited environment).
+- **`sudo vpn --accessible ...`:** the flag still works.
+- **`sudo` children of a user's run** (`tunnel-watch stop`): their
+  environment is reset, and their one line prints as today.
+- **Logs:** `log_message` and `log_vpn_event` contain no symbols or colour
+  today, and the marks aren't used in them. A test checks a `log_message`
+  line is the same in both modes.
+- **Unchanged:** state files, the watcher's state, exit statuses.
 
 ## 4. Security
 
-- **No new privilege, files or input surface.** The flag is a word
-  compared exactly. The variables are read only as on or off.
-- **Detection** runs `gsettings` and `pgrep`, as the connector does today,
-  now under `timeout 2`, and never as root. A user's `PATH` can't make root
-  run them.
-- **`NO_COLOR` and the marks** affect printing only.
+- **No new privilege, files or input.** The flag is compared exactly. The
+  variables are read as on or off only.
+- **Root ignores the user's environment for this** (D3 step 2). A user
+  variable can't change what a root hook prints or logs.
+- **Detection** runs `gsettings` and `pgrep` as the user only, bounded by
+  `timeout 1`.
+- **Exports:** `NO_COLOR`, `VPN_ACCESSIBLE_MODE` and
+  `VPN_ACCESSIBLE_RESOLVED` reach the run's children (openvpn, the
+  speedtest). That is intended: they affect only printing. When the mode
+  is off, `NO_COLOR` is left as the user set it.
 
 ## 5. Performance
 
-- **Stage 1:** a variable expansion instead of a literal, no cost.
-- **Stage 2:** at most one `gsettings` (now bounded to 2 s) and two
-  `pgrep` per `vpn` run, only when no flag or variable decides. Today the
-  connector runs them per progress line. Child scripts reuse
-  `VPN_ACCESSIBLE_RESOLVED`.
+- **Today:** about 90 detection forks per 30 s connect (finding 5).
+- **After:** at most one `gsettings` (only with a session bus, bounded to
+  1 s) and one `pgrep` per `vpn` run, and none when a flag or variable
+  decides. Children reuse the exported decision. The connector's wait loop
+  tests a variable.
+- **Budget:** `vpn state` stays under 0.2 s with detection stubbed (it was
+  0.05 s), and a test counts detection forks across a stubbed connect: at
+  most 2.
 
 ## 6. Testing
 
-**Stage 1** (`tests/unit/test_color_output.sh`, registered):
+Both test files are registered in `tests/unit_tests.sh`. They use `pgrep`,
+`gsettings` and `timeout` stubs first on `PATH`, so the host's real
+screen reader can't change results.
 
-1. The fixtures (D2) are compared byte for byte, colour on.
-2. With `NO_COLOR=1`, the same outputs have no ESC byte (`od -c` or a `$'\e'`
-   test on the raw bytes).
-3. The grep: no `\033[`, `\e[` or `\x1b` in `src/` outside `vpn-colors`.
+**Stage 1** (`tests/unit/test_color_output.sh`):
 
-**Stage 2** (`tests/unit/test_accessible_mode.sh`, registered):
+1. The fixtures match (D2), each non-empty and with ESC bytes.
+2. With `NO_COLOR=1`: no ESC byte in any output, the doctor's included
+   (with a positive control).
+3. The grep (D2) finds nothing.
 
-4. **Stripping:**
-   - `--accessible` first, middle and last is removed;
-   - after `--` it is kept;
-   - `--accessible=1` and `-a` are kept;
-   - `vpn --accessible` alone gives the usage.
+**Stage 2** (`tests/unit/test_accessible_mode.sh`):
 
-   Checked with the connector and manager stubbed to print their
-   arguments.
+4. **Stripping** (`vpn_strip_accessible_flag` directly, and through
+   `src/vpn` with the connector, manager and kill switch stubbed to print
+   their arguments):
+   - first, middle and last positions;
+   - kept after `--`;
+   - `--accessible=1` and `-a` kept;
+   - `vpn --accessible` gives the usage.
 5. **Routing:**
    - `vpn connect se --accessible` gives the connector `se`;
-   - `vpn kill-switch --accessible on` gives the kill switch `enable`;
-   - `vpn connect se --kill-switch --accessible` keeps the kill switch.
+   - `vpn kill-switch --accessible on` makes `src/vpn` call the kill switch
+     with `enable`;
+   - `vpn connect se --kill-switch --accessible` keeps the kill switch;
+   - `vpn status --accessible` and `vpn s --accessible` give the plain
+     status;
+   - `vpn profiles restore --accessible x`, `vpn speedtest --report
+     --accessible` and `vpn state clean --accessible --dry-run` don't see
+     the flag.
 6. **Values:**
-   - `VPN_ACCESSIBLE_MODE`, `SCREEN_READER` and `SCREEN_READER_MODE` each
-     with `1` and `yes`: on;
-   - with `0`, `false`, `FALSE`, `no` and empty: off;
-   - `=0` stops detection: a `pgrep` shim that would say "orca runs" is
-     never called;
-   - as root (`unshare -r`): no detection.
-7. **Detection:** with no flag or variable, a `pgrep` shim reporting
-   `orca` turns it on, and `gsettings` is bounded.
-8. **Leaks:** `VPN_ACCESSIBLE_RESOLVED=1` left in the environment is
-   ignored by `src/vpn`.
-9. **Output in accessible mode** (raw bytes): no ESC, no U+2500 to U+257F,
-   no carriage return, none of `✓ ✗ ⟳ ⚠ ℹ` (with `⚠️`). Run on:
-   - `vpn help`, `list`, `state`, `doctor --no-network`;
-   - `kill-switch status` (stubbed iptables);
-   - `status`, through the status harness;
-   - the connector's progress (`announce_connection_status` sourced, with
-     `VPN_ACCESSIBLE_RESOLVED=1`).
-10. **Normal output:** the Stage 1 fixtures still match.
-11. **Unchanged:** `test_status_output.sh`, `test_connection_feedback.sh`
+   - each variable at `1` and `yes`: on;
+   - at `0`, `false`, `FALSE`, `no`: off, and the `pgrep` stub never runs;
+   - empty: not decided, so detection runs;
+   - `VPN_ACCESSIBLE_MODE=0 SCREEN_READER=1`: on (any on wins).
+7. **Root** (`unshare -r`):
+   - `SCREEN_READER=1`, or the `pgrep` stub saying orca: off, output as
+     today;
+   - `src/vpn --accessible` as root: on.
+8. **Detection:**
+   - the `pgrep` stub reporting orca turns it on, with the one stderr
+     notice;
+   - `gsettings` runs only with `DBUS_SESSION_BUS_ADDRESS` set, under
+     `timeout` (recorded by the stub);
+   - unset `TERM` under `set -u` is fine;
+   - across a stubbed connect, at most 2 detection forks.
+9. **Agreement:**
+   - `SCREEN_READER=1 vpn-connector ...` and `vpn-manager status` run
+     directly: colours off, marks words, `vpn_accessible_mode` true;
+   - a `VPN_ACCESSIBLE_RESOLVED=1` in the environment is ignored by
+     `src/vpn`, and an inherited `NO_COLOR=1` alone doesn't make marks
+     words;
+   - with the mode off, `NO_COLOR` isn't exported by `vpn-colors`.
+10. **Accessible output,** on raw bytes, stdout and stderr:
+    - none of:
+      - ESC;
+      - U+2500 to U+257F (bytes E2 94 80 to E2 95 BF);
+      - a carriage return;
+      - `✓ ✗ ⟳ ⚠ ℹ ○`, U+FE0F, `•`, `→`, `…`, `—`;
+      - a run of 4 or more of `= - _ *`;
+    - with a positive control;
+    - on:
+      - `vpn help`, `list`, `state`, `doctor --no-network`;
+      - `kill-switch status`;
+      - `status` (the status harness);
+      - the connector's progress.
+11. **Normal output:** the Stage 1 fixtures still match.
+12. **Help:** `vpn help` names `--accessible`, `VPN_ACCESSIBLE_MODE`,
+    `SCREEN_READER` and `SCREEN_READER_MODE`.
+13. **Logs:** a `log_message` line is the same with the mode on and off.
+14. **Unchanged:** `test_status_output.sh`, `test_connection_feedback.sh`
     and `test_exponential_backoff.sh` pass without edits.
+
+Style: ShellCheck 0.12 `-S warning` and shfmt `-i 4 -ci -sr` on every
+edited and new file.
 
 ## 7. Delivery and docs
 
-- **Stage 1 PR:**
-  - CHANGELOG, Fixed: "`NO_COLOR` is honoured by every command";
-  - its handoff.
-- **Stage 2 PR:**
-  - `vpn help`: a "Global options" block with `--accessible` and the
-    variables;
-  - README: the accessibility line rewritten (the flag, the variables,
-    detection, what changes);
-  - CHANGELOG, Added: the flag. Changed: "`NO_COLOR` alone no longer
-    switches the connector to text-only progress";
-  - its handoff.
-- **No live test is needed:** none of this touches the network or root.
-  One optional manual check: Orca reads `vpn --accessible connect se`.
+| Stage | File | Change | Checked by |
+| --- | --- | --- | --- |
+| 1 | CHANGELOG | Fixed: "`NO_COLOR` is honoured by every command" | review |
+| 1 | `docs/implementation/SESSION-HANDOFF-174-color-2026-12-23.md` | the handoff, with the grep's red evidence (`git add -f`, linted first) | CI handoff check |
+| 2 | `vpn help` | a "Global options" block after the usage line: `--accessible`, the variables, how to turn it off | test 12 |
+| 2 | README | the accessibility line (which documents `SCREEN_READER=1`) replaced by a "Screen reader use" section: the flag, the main variable and the accepted ones, any-on-wins, `0`/`false`/`no` off, detection and its notice, root and `sudo`, an example | review |
+| 2 | CHANGELOG | Added: the flag. Fixed: `vpn connect se --accessible` no longer takes the flag as a country. Changed: `NO_COLOR` alone keeps the symbols and the progress line; `VPN_ACCESSIBLE_MODE=0` means off | review |
+| 2 | `docs/implementation/SESSION-HANDOFF-174-accessible-2026-12-23.md` | the handoff | CI handoff check |
+| 2 | MACHINE-VALIDATION | an optional Orca checklist: `vpn --accessible status`, `list`, `connect se`, `state` read aloud in order | manual |
 
 ## 8. Deviations from the PRD
 
-None.
+- **X1.** Marks are variables set when `vpn-colors` is sourced, not a
+  helper function (PRD R4 says "one helper"). There's no fork per use, and
+  they follow the same decision as the colours.
+- **X2.** Root ignores the three variables and detection; only the flag
+  counts (PRD R3 lists them without a root rule). PRD R5 asks for hooks
+  "as today", and this guarantees it even when a variable reaches root.
+- **X3.** Accessible mode also drops `print_title`'s `=` underline, and
+  prints a one-line notice when detection decided. Both follow PRD R4's
+  "plain text": an underline is read as "equals equals …", and a mode
+  switched on silently can't be found.
 
 ## 9. Requirement trace
 
 | PRD | PDR | Tests (§6) |
 | --- | --- | --- |
 | R1 colour through vpn-colors | D1, D2 | 1–3 |
-| R2 the flag | D3 | 4, 5 |
-| R3 one decision | D4 | 6–8 |
-| R4 accessible output | D5 | 9, 10 |
-| R5 where it doesn't apply | D6 | 6 (root) |
-| R6 help and docs | §7 | 9 (help) |
+| R2 the flag | D4 | 4, 5 |
+| R3 one decision | D3 | 6–9 |
+| R4 accessible output | D5 | 10, 11 |
+| R5 where it doesn't apply | D6 | 7, 13 |
+| R6 help and docs | §7 | 12 |
 | Success criteria 1–3 | D2 | 1–3 |
-| Success criteria 4–7 | D3–D5 | 4–11 |
+| Success criteria 4–7 | D3–D5 | 4–14 |
 
-## 10. Agent Review
+## 10. Agent Review (2026-12-23, v0.1)
 
-Pending.
+| Agent | Score | Applied in v0.2 |
+| --- | --- | --- |
+| architecture-designer | 3.5 | the decision in `vpn-colors`, so the marks, the colours and `vpn_accessible_mode` agree in a script run directly; `VPN_ACCESSIBLE_MODE` exported; the flag function errexit-safe |
+| security-validator | 3.5 | `50-vpn-sleep` runs `src/vpn` as root (finding 4); root ignores the variables and detection (X2); log test |
+| performance-optimizer | 3.5 | resolved eagerly at source time, never in a subshell; one `pgrep`; `gsettings` only with a session bus, `timeout 1`; budget and fork-count test |
+| test-automation-qa | 3.5 | pinned environment, one capture function, `UPDATE_FIXTURES`, non-empty and ESC checks; a colour status harness; doctor without a byte fixture; kill-switch sandbox; precise grep with red evidence; positive controls |
+| code-quality-analyzer | 3.8 | marks ordering; `vpn-utils` fixture sources `vpn-colors`; not read-only; helpers errexit-safe; anchored `sed` and counts; `○`; `.gitattributes` |
+| documentation-knowledge-manager | 4.2 | any-on-wins as PRD R3 says; empty means undecided; deviations X1–X3; kill-switch routing words; a help test; handoff names |
+| ux-accessibility-i18n-agent | 3.5 | the separator underline (X3); the detection notice (X3); the deny list (separators, `•`, `→`, `…`, `—`, U+FE0F), on stderr too; README section; Orca checklist |
+
+The accessibility review also asks for five things outside the approved
+PRD:
+
+- tables in `vpn list`, `state`, `speedtest` and `best` as labelled lines;
+- units spelled out;
+- plain prompt wording instead of `[y/N]`;
+- a progress line every N seconds during long waits;
+- a `--no-accessible` flag.
+
+These are listed for Doctor Hubert's decision (§11).
 
 ## 11. Approval
 
-Pending Doctor Hubert's approval.
+Pending Doctor Hubert's approval, and a decision: the accessibility
+review's further items (§10) go into this issue, or into a follow-up
+issue. Recommended: a follow-up issue. They change output layouts and
+prompts, which needs its own PRD, and Stage 1 and 2 are useful without
+them.
