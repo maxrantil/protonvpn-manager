@@ -1,0 +1,47 @@
+[0;36m[1m╔════════════════════════════════════════╗[0m
+[0;36m[1m║ VPN Manager v1.0.0 - Artix/Arch Linux  ║[0m
+[0;36m[1m╚════════════════════════════════════════╝[0m
+
+[0;33m[1mUsage: vpn <command> [options][0m
+
+[0;32m[1mConnection Commands:[0m
+  connect [country]    - Connect to the fastest server (optional country code)
+  disconnect          - Disconnect from VPN
+  reconnect           - Reconnect to current VPN server
+  status              - Show VPN connection status
+
+[0;32m[1mServer Selection:[0m
+  best [country]      - Re-measure latency, connect to the fastest server
+  fast [country]      - Fastest server using latency results up to 2h old
+  secure              - Connect to secure core server
+  custom <profile>    - Connect using a profile path (.ovpn, or a WireGuard .conf)
+  list                - List available VPN profiles
+  profiles <cmd>      - Quarantine slow profiles: quarantined | quarantine <name>... | restore <name>...|--all
+  speedtest <profile>... | --all [--upload] | --report
+                      - Measure throughput through the tunnel; propose slow profiles
+
+[0;32m[1mManagement:[0m
+  kill                - Force kill all VPN processes
+  cleanup             - Clean up VPN processes and routes (safe)
+  emergency-reset     - Emergency network reset (restarts NetworkManager)
+  health              - Check VPN process health
+  doctor              - Run comprehensive system diagnostics
+  test                - Test VPN performance
+  logs [lines]        - View recent log entries (default: 50 lines)
+  state [cmd]         - Files the tool keeps: list | locations | clean [--all] [--dry-run]
+
+[0;32m[1mSecurity:[0m
+  kill-switch <cmd>   - Manage kill switch (on/off/status)
+
+[0;32m[1mConfiguration:[0m
+  setup               - Initial VPN setup and configuration
+  config [setting]    - Settings: auto-reconnect, dead-peer-recovery (on/off/status)
+  update              - Update VPN profiles
+  help                - Show this help message
+
+[0;33m[1mExamples:[0m
+  vpn connect se             - Connect to Swedish server
+  vpn connect se --kill-switch - Connect with kill switch enabled
+  vpn best                   - Connect to best server automatically
+  vpn fast nl                - Quick connect to Netherlands
+
