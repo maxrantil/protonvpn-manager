@@ -790,6 +790,21 @@ echo s2idle | sudo tee /sys/power/mem_sleep     # only if it still says [deep]
 >   phone's Personal Hotspot screen open during these runs.
 > - Nothing was left over: no drop rules, `rtcwake -m show` said
 >   "alarm: off".
+>
+> **2026-12-23, the resume modes again** (same setup):
+>
+> - Second try: s2idle woke after 17 s (`resume`) and 359 s
+>   (`resume-healthy`): both invalid. After the second, the hotspot again
+>   passed nothing for minutes. The gate now sleeps deep (PDR X2).
+> - `resume` with deep sleep: slept 245 s, then the hotspot's gateway
+>   didn't answer for over 120 s: no verdict. The watcher behaved as
+>   designed: the fast rule stayed off (uplink down), the 90 s rule fell
+>   back, retries after 60, 120 and 300 s failed for lack of a network.
+> - **Control, no VPN at all** (`vpn disconnect`, deep sleep 240 s): the
+>   hotspot's gateway was still silent 600 s after the wake. The outage
+>   after a suspend is this hotspot's (or the Wi-Fi's after a sleep), not
+>   the tool's. The live resume gate can't pass on this network: run it on
+>   a network that comes back after a sleep.
 
 ## Running the test suite on this machine
 
