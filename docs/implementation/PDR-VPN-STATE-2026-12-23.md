@@ -1,6 +1,6 @@
 # PDR: `vpn state`, see and clean what the tool keeps on disk
 
-**Document Version**: 0.2 (revised after the six-agent review, for approval)
+**Document Version**: 0.3 (revised after the six-agent review and the re-review, for approval)
 **Date**: 2026-12-23
 **Author**: Doctor Hubert (with Claude Code assistance)
 **Status**: Draft
@@ -98,7 +98,8 @@ A sourced library, `src/vpn-state`, holds three things:
 `src/vpn-state` defines functions and runs nothing.
 
 **Dependencies.** At source time it sources its own dependencies from its
-own directory, behind `[[ -f ]]`:
+own directory (resolved from `BASH_SOURCE[0]`, not the caller's `VPN_DIR`),
+behind `[[ -f ]]`:
 
 - `vpn-quarantine` and `vpn-throughput`, so the CLI and the doctor don't
   duplicate the list;
@@ -112,7 +113,9 @@ The content checks use the files those libraries name
 
 - predicates are called only in `if`, `&&` or `||`;
 - counters use `n=$((n + 1))`;
-- external commands that may fail end in `|| true`, or are checked;
+- external commands that may fail end in `|| true`, or are checked; so do
+  `read -r -d ''` (1 at the end of input) and `exec {fd}>>`;
+- a subshell's status is taken with `if ! ( ... ); then`;
 - every function returns an explicit status, and `state_main` returns
   rather than exits.
 
@@ -140,8 +143,9 @@ A test sources the library under `set -euo pipefail` and runs `list`,
 - has mode 700;
 - has the basename `vpn`.
 
-Otherwise it is listed with the problem, and `clean` skips it entirely and
-says so. A missing place is shown as "not created yet".
+Otherwise it is listed with the problem, and `clean` skips it entirely,
+naming the fix (`chmod 700 <path>`, for example). A missing place is shown
+as "not created yet".
 
 ### D2 The catalogue (PRD §2, R5)
 
@@ -234,9 +238,14 @@ Every remover in `K` and the system places is `never`.
 3. **Per place:**
    - The entries come from a glob with `nullglob` and `dotglob`. An empty
      place gets no `stat` call.
-   - One `stat --printf '%s\0%Y\0%a\0%u\0%d\0%F\0' -- <entries>` call,
-     read with `read -r -d ''` in the glob's order. No name is parsed from
-     the output, so any byte in a name is safe.
+   - One `stat --printf '%n\0%s\0%Y\0%a\0%u\0%d\0%F\0' -- <entries>`
+     call, read with `read -r -d ''` in the glob's order. Each record's `%n`
+     is compared byte for byte with its glob entry (a comparison, not a
+     parse), so any byte in a name is safe.
+   - An entry that vanished between the glob and `stat` gets no record. If
+     the count or any name doesn't match, or `stat` fails, the place is
+     scanned once more. If it still doesn't match, the place is listed as
+     "changing" and `clean` skips it.
    - Symlinks aren't followed (no `-L`), so `%F` says "symbolic link".
 4. **Old directories:** one `find -P <dir> -xdev -printf '%s\0'` pass for
    both size and count (summed in bash). These are metadata only, never
@@ -268,7 +277,7 @@ that isn't a symlink.
 | type | a symlink, or not a regular file (`locations` and the places: not a directory) | `rm <path>` (a file the tool writes again) |
 | mode | a file isn't 600; `K`, `S`, `C`, `R` or `locations` isn't 700 | `chmod 600 <path>` / `chmod 700 <path>` |
 | owner | the uid isn't yours, and the mtime is over 60 s ago | `sudo chown $USER: <path>` |
-| `last_profile` | its first line names no regular, non-symlink file under `K/locations` | `vpn connect` (writes it again) |
+| `last_profile` | its first line has a `..` component, or names no regular, non-symlink file whose `realpath -e` is under `realpath -e K/locations` | `vpn connect` (writes it again) |
 | `last_profile.sha256` | not 64 hex, or not the profile's hash | `vpn connect` |
 | profile cache | no `# CACHE_DIR=` or `# CACHE_MTIME=` in its first 10 lines | `vpn state clean` |
 | `quarantine` | a non-empty line that `quarantine_valid_name` refuses, after the reader's own handling (CR stripped, lowercased, a last line without newline) | `vpn profiles restore <name>`, or edit line N |
@@ -280,8 +289,8 @@ that isn't a symlink.
 - **Content is never echoed:** a problem names line numbers (the first 5)
   and a count.
 - **`throughput_count_invalid FILE`** lives in `vpn-throughput`, the
-  format's owner. It is one `awk` pass that prints the count and the first
-  5 line numbers.
+  format's owner. It is one `LC_ALL=C awk` pass that prints the count and
+  the first 5 line numbers.
   - It uses the same rule as `throughput_valid_line`: 5 tab-separated
     fields, epoch, name, speeds and RTT. Blank lines are skipped, and the
     CR is stripped, as `throughput_lines` does.
@@ -314,11 +323,11 @@ returns 1, writes nothing to a log and shows no banner.
 3. **Speedtest leftovers come first, and only if the plan has any:**
    - check that `R` is cleanable and `R/vpn_speedtest.lock` is a regular
      file (or absent);
-   - open it with `exec {fd}>>` and take `flock -n`. If that fails, skip
-     the speedtest leftovers and say "a speedtest is running";
-   - remove those entries, then close the fd at once. That is the only
-     exit path of that block. The hooks' probe (finding 2) can only see
-     the lock for the milliseconds this takes.
+   - in a subshell, so the fd dies with it on every path (a failure, a
+     signal): open it with `exec {fd}>>` and take `flock -n`. If that
+     fails, skip the speedtest leftovers and say "a speedtest is running";
+   - remove those entries, and the subshell ends. The hooks' probe
+     (finding 2) can see the lock only for the milliseconds this takes.
 4. **Every entry is removed from inside its place,** in a subshell. The
    place is entered with `cd -P -- <place>`, which must satisfy
    `[[ $PWD -ef <place> ]]`, be yours, and have mode 700. Each entry is then
@@ -335,16 +344,21 @@ returns 1, writes nothing to a log and shows no banner.
      follows a symlink (the start point included), so a symlink swapped in
      is unlinked and its target left alone. Symlinks inside are unlinked,
      not followed.
-5. **Failures:** each failure (a re-check that differs, `rm`, or a `find`
+5. **Echo:** each removed item is printed as it goes.
+6. **Failures:** each failure (a re-check that differs, `rm`, or a `find`
    that can't empty a directory a writer refills) is reported and counted.
    The rest go on.
-6. **Report:** "Removed N items (size freed)" and the skipped ones. Return
+7. **Report:** "Removed N items (size freed)" and the skipped ones. Return
    0, or 1 if anything failed.
+
+`_state_before_stat` and `_state_before_remove` are empty functions called
+at those two points. They exist only so the tests can change the tree
+there, and the library says so beside them.
 
 ### D6 Output and exit status (PRD R1, R2)
 
-- **`list`** (and `vpn state`): a heading per group in PRD §2 order, then
-  one line per entry: the name (escaped), the size (B, K, M, G, one
+- **`list`** (and `vpn state`): a heading per group in PRD §2 order (an
+  empty group isn't shown, except Settings), then one line per entry: the name (escaped), the size (B, K, M, G, one
   decimal) and the age (s, m, h, d).
   - A problem adds `! <problem>: <fix>` on the next line.
   - Leftovers, old and unknown entries add a short note: "older version,
@@ -377,7 +391,7 @@ as it does `vpn-wireguard`. The `state_files` check reports:
 | Case | Result |
 | --- | --- |
 | no problem | PASS, "no problems in the tool's files" |
-| problems | WARN, "N problems in the tool's files: see vpn state" |
+| problems | WARN, "state files: N problems, see vpn state" (PRD Q4) |
 | as root | INFO, "skipped (root)" |
 | the library missing (an older install) | INFO, "skipped (vpn-state not installed)" |
 
@@ -500,11 +514,13 @@ Target: under 1 s (PRD success criterion 8).
 6. **The removal-time re-check,** through `_state_before_remove`: an empty
    function that the test redefines to change the tree between the plan
    and the removals:
-   - a planned cache swapped for a symlink: unlinked, target untouched (the
-     type differs, so it is refused and counted);
+   - a planned cache swapped for a symlink: refused and counted (the type
+     differs); the symlink and its target are both untouched;
    - a planned old directory swapped for a symlink to a directory: refused;
    - a planned file swapped for a directory: refused;
    - `S` swapped for a symlink: the whole place is refused;
+   - through `_state_before_stat`, an entry deleted between the glob and
+     `stat`: the place is scanned again, and no record is misaligned;
    - the failures give return 1, and the other entries are still removed.
 7. **Speedtest lock:**
    - a holder (a background `flock`, ready-file handshake, killed and
@@ -513,7 +529,9 @@ Target: under 1 s (PRD success criterion 8).
    - without a holder, they go, and a `flock -n` probe right after the
      clean succeeds (the lock was released);
    - with no speedtest leftover in the plan, the lock file isn't even
-     opened (its mtime is unchanged).
+     opened (its mtime is unchanged);
+   - a holder and a `speedtest.*` directory older than 600 s (a long
+     speedtest): nothing removed.
 8. **`--dry-run`:** `find -printf '%p %y %m %s %T@\n' | sort` of the tree
    is the same before and after, with and without `--all`. The same holds
    for `list`.
@@ -533,7 +551,10 @@ Target: under 1 s (PRD success criterion 8).
      test of `_state_problems` (another uid isn't available unprivileged);
    - `state_problem_count` equals the problems `list` shows.
 10. **`throughput_count_invalid` parity** with `throughput_valid_line` on a
-    corpus of 40 valid and invalid lines.
+    corpus of 40 valid and invalid lines, including a non-ASCII byte and a
+    lone CR.
+    - The library is also sourced from another working directory and still
+      finds its dependencies.
 11. **Paths:**
     - `locations` with the `XDG_*` variables and `VPN_CONFIG_DIR` set and
       unset;
@@ -640,6 +661,14 @@ Not applied:
 - **Removing by directory descriptor:** bash has no `unlinkat`. `cd -P`
   plus the `-ef` check is the equivalent, and races reach only your own
   files.
+
+Re-review of v0.2:
+
+| Agent | Score | Applied in v0.3 |
+| --- | --- | --- |
+| security-validator | 4.5 | the `realpath -e` check for `last_profile`; the lock in a subshell; `chmod 700` named for a skipped place; a test for an old `speedtest.*` directory under the lock |
+| code-quality-analyzer | 4.3 | `%n` compared per record, a rescan, a "changing" place; test 6 made consistent; `BASH_SOURCE`; `LC_ALL=C`; the guarded calls; the test hooks noted |
+| documentation-knowledge-manager | 4.5 | test 6; the doctor line as in PRD Q4; empty groups; each removal printed |
 
 ## 11. Approval
 
