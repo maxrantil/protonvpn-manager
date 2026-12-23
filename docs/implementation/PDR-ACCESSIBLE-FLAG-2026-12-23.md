@@ -528,6 +528,12 @@ Re-review of v0.2:
 - **The help fixture** gained the "Global options" block, and nothing
   else in it changed. The other four fixtures are unchanged, so the marks
   print the same bytes normally.
+- **Review of the code:**
+
+  | Agent | Score | Applied |
+  | --- | --- | --- |
+  | code-quality-analyzer | 3.8 | must-fix: as root the decision reached only the direct child; the reuse branch now hands it on (`VPN_ACCESSIBLE_PARENT=$$`), with a three-level test. Also: the doctor's `⊘` and the profile list's `→` (`MARK_SKIP`, `MARK_ARROW`); a note that marks hold no `%` or backslash |
+  | security-validator | 4.0 | no must-fix. The same hand-down; the `PARENT` check described as a convenience, not a trust boundary; README notes that every exact `--accessible` before `--` is the flag |
 
 ## 12. Approval
 

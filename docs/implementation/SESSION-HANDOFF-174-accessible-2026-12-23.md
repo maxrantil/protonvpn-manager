@@ -18,12 +18,12 @@
 
 ## 🎯 Current Project State
 
-**Tests**: ✅ test_accessible_mode 35/35, test_color_output 17/17, test_wireguard_connect 43/43; the full suite passed 169/170 before the wireguard test fix (that test now passes). ShellCheck 0.12 and shfmt are clean.
+**Tests**: ✅ test_accessible_mode 36/36, test_color_output 17/17, test_wireguard_connect 43/43; the full suite passed 169/170 before the wireguard test fix (that test now passes). ShellCheck 0.12 and shfmt are clean.
 
 ### Agent Validation Status
 
-- [ ] code-quality-analyzer
-- [ ] security-validator
+- [x] code-quality-analyzer: 3.8. Must-fix applied: the root decision now reaches grandchildren (three-level test). Also `⊘` and `→` as marks.
+- [x] security-validator: 4.0, no must-fix. Applied: the same hand-down, the PARENT check documented as a convenience, a README note on the flag.
 
 ## 🚀 Next Session Priorities
 

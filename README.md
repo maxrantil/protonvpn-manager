@@ -384,7 +384,8 @@ tried (one attempt each). Bad credentials stop immediately instead.
 
 ### Screen reader use
 
-`--accessible` works with every command, anywhere on the line:
+`--accessible` works with every command, anywhere on the line. Every exact
+`--accessible` word is taken as the flag, except after `--`:
 
 ```bash
 vpn --accessible connect se
