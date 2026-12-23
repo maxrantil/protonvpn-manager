@@ -832,8 +832,130 @@ check "uplink: a default route through the tunnel itself: not working, no ping" 
 echo "default via 999.1.1.1 dev wlan0" > "$W/route"
 out=$(uplink_says)
 check "uplink: a gateway that is no unicast address: not working, no ping" "$out" bash -c '[[ $0 == uplink=no && ! -e $1/ping_args ]]' "$out" "$W"
-check "uplink: ip and ping run with the watcher's lock descriptors closed" "" \
-    bash -c 'f=$(sed -n "/^tw_uplink_ok() {\$/,/^}\$/p" "$0"); [[ $(grep "9>&-" <<< "$f" | grep -c "200>&-") -ge 2 ]]' "$WATCH"
+
+echo -e "${T_BLUE}The uplink check: up, down, unknown (#395, PDR-UPLINK-RETRY D1, D2, D6)${T_NC}"
+# state_says: the real tw_uplink_state with fake ip, ping and arping;
+# TW_ARPING from $W/arping_path; the kill switch state from $W/ks_on
+# (each read traced in $W/ks_reads)
+cat > "$W/upbin/arping" << 'EOS'
+#!/bin/bash
+echo "arping $*" >> "$W/arp_args"
+[[ ! -e $W/arp_fails ]]
+EOS
+chmod +x "$W/upbin/arping"
+state_says() {
+    env -i PATH="$W/upbin:/usr/bin:/bin" W="$W" WATCH="$WATCH" UTILS="$UTILS" TWICE="${TWICE:-}" "$BASH" -c '
+        # shellcheck disable=SC1090
+        source "$UTILS"
+        # shellcheck disable=SC1090
+        source "$WATCH"
+        W_IF=wgproton0
+        [[ ! -e $W/arping_path ]] || read -r TW_ARPING < "$W/arping_path"
+        tw_kill_switch_enabled() { echo x >> "$W/ks_reads"; [[ -e $W/ks_on ]]; }
+        tw_uplink_state
+        echo "state=$W_UPLINK_STATE"
+        [[ -z ${TWICE:-} ]] || { tw_uplink_state; echo "state=$W_UPLINK_STATE"; }
+    ' 2>&1
+}
+st_reset() { rm -f "$W/ping_fails" "$W/arp_fails" "$W/ks_on" "$W/ks_reads" "$W/arp_args" "$W/ping_args" "$W/arping_path"; }
+st_reset
+rm -f "$W/route"
+check "state: no default route is down" "" test "$(state_says)" = "state=down"
+echo "default dev wlan0 scope link" > "$W/route"
+check "state: a default route with no gateway is down" "" test "$(state_says)" = "state=down"
+echo "default via 10.2.0.1 dev wgproton0" > "$W/route"
+check "state: a default route through the tunnel is unknown" "" test "$(state_says)" = "state=unknown"
+echo "default via 999.1.1.1 dev wlan0" > "$W/route"
+check "state: an invalid gateway is unknown" "" test "$(state_says)" = "state=unknown"
+echo "default via 192.168.1.1 dev wlan0 proto dhcp metric 600" > "$W/route"
+echo "$W/upbin/arping" > "$W/arping_path"
+out=$(state_says)
+check "state: the ping answers: up, no arping, no kill switch read" "$out" \
+    bash -c '[[ $0 == state=up && ! -e $1/arp_args && ! -e $1/ks_reads ]]' "$out" "$W"
+st_reset
+touch "$W/ping_fails"
+out=$(state_says)
+check "state: the ping fails and no trusted arping: unknown" "$out" \
+    bash -c '[[ $0 == state=unknown && ! -e $1/arp_args ]]' "$out" "$W"
+echo "$W/upbin/arping" > "$W/arping_path"
+touch "$W/arp_fails"
+out=$(state_says)
+check "state: the ping fails and the gateway doesn't answer ARP: down, no kill switch read" "$out" \
+    bash -c '[[ $0 == state=down && ! -e $1/ks_reads ]]' "$out" "$W"
+rm -f "$W/arp_fails" "$W/arp_args"
+touch "$W/ks_on"
+out=$(state_says)
+check "state: the ping fails, ARP answers, the kill switch on: up" "$out" test "$out" = "state=up"
+check "state: ARP is asked exactly -c1 -w1 -I <dev> -- <gw>" "$(cat "$W/arp_args")" \
+    test "$(cat "$W/arp_args")" = "arping -c1 -w1 -I wlan0 -- 192.168.1.1"
+rm -f "$W/ks_on" "$W/ks_reads"
+out=$(state_says)
+check "state: the ping fails, ARP answers, the kill switch off: unknown" "$out" test "$out" = "state=unknown"
+rm -f "$W/ks_reads"
+touch "$W/ks_on"
+out=$(TWICE=1 state_says)
+check "state: the kill switch is read at most once per pass" "reads=$(wc -l < "$W/ks_reads")" \
+    bash -c '[[ $0 == *"state=up"*"state=up"* && $(wc -l < "$1/ks_reads") == 1 ]]' "$out" "$W"
+st_reset
+check "state: ip, ping and arping run with the lock descriptors closed, arping under a timeout" "" \
+    bash -c 'f=$(sed -n "/^tw_uplink_state() {\$/,/^}\$/p" "$0"); [[ $(grep "9>&-" <<< "$f" | grep -c "200>&-") -ge 3 ]] && grep -q "timeout 2 \"\$TW_ARPING\"" <<< "$f"' "$WATCH"
+check "state: the kill switch read has a timeout" "" \
+    bash -c 'sed -n "/^tw_kill_switch_enabled() {\$/,/^}\$/p" "$0" | grep -q "timeout 5"' "$WATCH"
+
+# tw_find_arping: a trusted iputils arping only
+mkdir -p "$W/arpbin"
+find_says() {
+    env -i PATH="$W/arpbin:/usr/bin:/bin" W="$W" WATCH="$WATCH" UTILS="$UTILS" TRUST="${TRUST:-}" NOARP="${NOARP:-}" "$BASH" -c '
+        set -euo pipefail
+        # shellcheck disable=SC1090
+        source "$UTILS"
+        # shellcheck disable=SC1090
+        source "$WATCH"
+        [[ -z $TRUST ]] || trusted_exec() { [[ -x $1 ]]; }
+        # No arping anywhere (the machine has one in /usr/bin)
+        [[ -z $NOARP ]] || command() { [[ $* == "-v arping" ]] && return 1; builtin command "$@"; }
+        tw_find_arping
+        echo "arping=[$TW_ARPING]"
+    ' 2>&1
+}
+printf '#!/bin/bash\necho "arping from iputils 20250605"\n' > "$W/arpbin/arping"
+chmod +x "$W/arpbin/arping"
+out=$(TRUST=1 find_says)
+check "find: a trusted iputils arping is used" "$out" test "$out" = "arping=[$W/arpbin/arping]"
+out=$(find_says)
+check "find: an arping that isn't root-owned is not used" "$out" test "$out" = "arping=[]"
+printf '#!/bin/bash\necho "ARPing 2.24, by Thomas Habets"\nexit 1\n' > "$W/arpbin/arping"
+out=$(TRUST=1 find_says)
+check "find: another arping (-V failing) is not used, and the watcher goes on" "$out" test "$out" = "arping=[]"
+printf '#!/bin/bash\necho "arping from iputils 20250605"\n' > "$W/arpbin/real-arping"
+chmod +x "$W/arpbin/real-arping"
+rm -f "$W/arpbin/arping"
+ln -s "$W/arpbin/real-arping" "$W/arpbin/arping"
+out=$(TRUST=1 find_says)
+check "find: a symlink is resolved to the file it names" "$out" test "$out" = "arping=[$W/arpbin/real-arping]"
+rm -f "$W/arpbin/arping" "$W/arpbin/real-arping"
+out=$(TRUST=1 NOARP=1 find_says)
+check "find: no arping at all: none used, and the watcher goes on" "$out" test "$out" = "arping=[]"
+check "find: it runs from tw_setup" "" bash -c 'sed -n "/^tw_setup() {\$/,/^}\$/p" "$0" | grep -q tw_find_arping' "$WATCH"
+
+# The fast rule with the kill switch on (#392's gap): ARP decides
+check "fast rule: tw_uplink_ok means the state is up" "" \
+    bash -c 'sed -n "/^tw_uplink_ok() {\$/,/^}\$/p" "$0" | grep -q "W_UPLINK_STATE == up"' "$WATCH"
+echo "default via 192.168.1.1 dev wlan0" > "$W/route"
+echo "$W/upbin/arping" > "$W/arping_path"
+touch "$W/ping_fails" "$W/ks_on"
+out=$(env -i PATH="$W/upbin:/usr/bin:/bin" W="$W" WATCH="$WATCH" UTILS="$UTILS" "$BASH" -c '
+    source "$UTILS"; source "$WATCH"
+    W_IF=wgproton0; read -r TW_ARPING < "$W/arping_path"
+    tw_kill_switch_enabled() { [[ -e $W/ks_on ]]; }
+    tw_age_cached() { W_AGE=900; }
+    W_NOW=5000
+    if tw_fast_eligible; then echo eligible; else echo not; fi
+    rm -f "$W/ks_on"; W_PASS=$((W_PASS + 1))
+    if tw_fast_eligible; then echo eligible; else echo not; fi' 2>&1)
+check "fast rule: the kill switch on, the ping dropped, ARP answering: eligible" "$out" bash -c '[[ $(head -1 <<< "$0") == eligible ]]' "$out"
+check "fast rule: the kill switch off, only ARP answering: not eligible (the ping decides)" "$out" bash -c '[[ $(tail -1 <<< "$0") == not ]]' "$out"
+st_reset
 
 echo -e "${T_BLUE}The reconnect: lock and descriptors (PDR D1, D4)${T_NC}"
 W=$(new_world)

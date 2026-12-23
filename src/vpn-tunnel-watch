@@ -91,11 +91,15 @@ W_TX=0
 W_TX_PASS=0
 W_AGE_READ=""
 W_AGE_UNKNOWN=0
-W_AGE=""       # the last handshake age read (empty: unknown)
-W_AGE_PASS=""  # the pass it was read in
-W_AGE_WARNED=0 # the "age unknown" warning given in this incident
-W_PASS=0       # passes so far (one age read per pass)
-W_FAST_AT=""   # uptime of the last fast-eligible failure in a row
+W_AGE=""          # the last handshake age read (empty: unknown)
+W_AGE_PASS=""     # the pass it was read in
+W_AGE_WARNED=0    # the "age unknown" warning given in this incident
+W_PASS=0          # passes so far (one age read per pass)
+W_FAST_AT=""      # uptime of the last fast-eligible failure in a row
+W_UPLINK_STATE="" # the last uplink check: up | down | unknown (#395)
+W_KS_PASS=""      # the pass the kill switch state was read in
+W_KS=0            # that state (1 = on)
+TW_ARPING=""      # a trusted iputils arping, or empty (tw_find_arping)
 W_IFINDEX=""
 W_NOW=0
 W_LAST_PASS=""
@@ -501,13 +505,25 @@ tw_fast_eligible() {
     ((10#$W_AGE > TW_WG_FAST_AGE && 10#$W_AGE <= W_NOW))
 }
 
-# Does the uplink work? The default route has a gateway on a device that
-# isn't the tunnel, and the gateway answers one ping through that device
-# (PDR-WIREGUARD-RESUME X1: after a resume NetworkManager may keep the old
-# route while Wi-Fi associates)
+# Does the uplink work? Only a proven "up" counts (the fast rule, #392)
 tw_uplink_ok() {
+    tw_uplink_state
+    [[ $W_UPLINK_STATE == up ]]
+}
+
+# W_UPLINK_STATE (#395, PDR-UPLINK-RETRY D1): up, down or unknown.
+#   down:    no default route (or none with a gateway), or a gateway that
+#            doesn't answer ARP: nothing can be routed
+#   up:      the gateway answers one ping through the uplink's device, or,
+#            with the kill switch on (which drops that ping), ARP
+#   unknown: anything else (a route through the tunnel, odd values, a
+#            gateway answering ARP but not ping with the kill switch off:
+#            a router blocking ICMP, or a hotspot forwarding nothing)
+# Always returns 0
+tw_uplink_state() {
     local -a tok=()
     local i gw="" dev=""
+    W_UPLINK_STATE=unknown
     read -ra tok < <(ip -4 -o route show default 2> /dev/null 9>&- 200>&-) || true
     for ((i = 0; i < ${#tok[@]} - 1; i++)); do
         case ${tok[i]} in
@@ -515,10 +531,53 @@ tw_uplink_ok() {
             dev) dev=${tok[i + 1]} ;;
         esac
     done
-    [[ -n $gw && -n $dev && $dev != "$W_IF" ]] || return 1
-    [[ $dev =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ ]] || return 1
-    is_unicast_ipv4 "$gw" || return 1
-    timeout 2 ping -n -c1 -W1 -I "$dev" -- "$gw" > /dev/null 2>&1 9>&- 8>&- 200>&-
+    if [[ -z $gw ]]; then
+        W_UPLINK_STATE=down
+        return 0
+    fi
+    [[ -n $dev && $dev != "$W_IF" && $dev =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ ]] || return 0
+    is_unicast_ipv4 "$gw" || return 0
+    if timeout 2 ping -n -c1 -W1 -I "$dev" -- "$gw" > /dev/null 2>&1 9>&- 8>&- 200>&-; then
+        W_UPLINK_STATE=up
+        return 0
+    fi
+    [[ -n $TW_ARPING ]] || return 0
+    if ! timeout 2 "$TW_ARPING" -c1 -w1 -I "$dev" -- "$gw" > /dev/null 2>&1 9>&- 8>&- 200>&-; then
+        W_UPLINK_STATE=down
+        return 0
+    fi
+    if tw_ks_cached; then
+        W_UPLINK_STATE=up
+    fi
+    return 0
+}
+
+# The kill switch state, read at most once per pass (W_PASS)
+tw_ks_cached() {
+    if [[ $W_KS_PASS != "$W_PASS" ]]; then
+        W_KS_PASS=$W_PASS
+        W_KS=0
+        if tw_kill_switch_enabled; then
+            W_KS=1
+        fi
+    fi
+    ((W_KS == 1))
+}
+
+# TW_ARPING: arping under the watcher's PATH, symlinks resolved, used only
+# when root owns it and its directory (trusted_exec) and it is iputils'
+# (other arpings take other options). Always returns 0
+tw_find_arping() {
+    local path out
+    TW_ARPING=""
+    path=$(command -v arping 2> /dev/null) || return 0
+    path=$(readlink -f -- "$path" 2> /dev/null) || return 0
+    trusted_exec "$path" || return 0
+    out=$(timeout 3 "$path" -V 2>&1 9>&- 8>&- 200>&-) || true
+    if [[ $out == *iputils* ]]; then
+        TW_ARPING=$path
+    fi
+    return 0
 }
 
 tw_count_failure() {
@@ -624,7 +683,7 @@ tw_reconnect_busy() {
 tw_setting_enabled() { recovery_setting_enabled; }
 
 tw_kill_switch_enabled() {
-    HOME="$REAL_HOME" "$KILL_SWITCH" is-enabled > /dev/null 2>&1 9>&- 200>&-
+    HOME="$REAL_HOME" timeout 5 "$KILL_SWITCH" is-enabled > /dev/null 2>&1 9>&- 200>&-
 }
 
 tw_kill_switch_refresh() {
@@ -864,6 +923,7 @@ tw_setup() {
     VPN_MANAGER="$VPN_DIR/vpn-manager"
     # shellcheck disable=SC2034  # read by vpn-recovery
     VPN_CONNECTOR="$VPN_DIR/vpn-connector"
+    tw_find_arping
 }
 
 # A directory only root can write (created if missing). Args: $1 = path,
