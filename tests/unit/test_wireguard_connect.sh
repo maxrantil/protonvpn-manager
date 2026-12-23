@@ -382,8 +382,10 @@ check "the reconnect hook (50) acts on WireGuard sessions too" "" \
 echo -e "${T_BLUE}vpn status (#360)${T_NC}"
 reset
 connect > /dev/null
+# Args: $1 = the snippet, $2 = shell code run before vpn-manager is sourced
+# (accessible output is decided when it sources vpn-colors, #174)
 status_of() {
-    in_env "source '$SRC/vpn-manager' > /dev/null 2>&1; set +e
+    in_env "${2:-} source '$SRC/vpn-manager' > /dev/null 2>&1; set +e
         get_cached_external_ip() { echo 203.0.113.99; }; show_dns_state() { :; }; count_tunnels() { echo 1; }
         check_process_health() { return 0; }; notify_event() { :; }
         $1"
@@ -391,7 +393,7 @@ status_of() {
 out=$(status_of show_status)
 check "vpn status reports the WireGuard session: connected, server, last handshake" "$out" \
     bash -c '[[ $0 == *"CONNECTED (WireGuard)"* && $0 == *"Server: 149.50.216.205 (UDP 51820)"* && $0 == *"Last handshake: "*"s ago"* ]]' "$out"
-out=$(status_of 'VPN_ACCESSIBLE_MODE=1 show_status')
+out=$(status_of show_status 'export VPN_ACCESSIBLE_MODE=1;')
 check "the accessible status says the same in plain words" "$out" \
     bash -c '[[ $0 == *"Status: Connected (WireGuard)"* && $0 == *"Server: 149.50.216.205, UDP port 51820"* ]]' "$out"
 rm -f "$STATE/handshake"
