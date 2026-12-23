@@ -56,7 +56,7 @@ TUNNEL_WATCH="${VPN_TUNNEL_WATCH:-/usr/local/lib/protonvpn-manager/vpn-tunnel-wa
 
 # Backward compatibility: Check for old credentials filename
 if [[ ! -f $CREDENTIALS_FILE ]] && [[ -f "$CONFIG_DIR/credentials.txt" ]]; then
-    echo "⚠️  WARNING: Found old credentials file 'credentials.txt'" >&2
+    echo "${MARK_WARN_EMOJI:-⚠️ } WARNING: Found old credentials file 'credentials.txt'" >&2
     echo "   Please rename it to 'vpn-credentials.txt' for consistency:" >&2
     echo "   mv ~/.config/vpn/credentials.txt ~/.config/vpn/vpn-credentials.txt" >&2
     echo "" >&2
@@ -857,43 +857,12 @@ get_available_countries() {
     done | sort -u
 }
 
-# Issue #147: WCAG 2.1 Level AA accessibility - Screen reader detection
-# Detects if accessibility mode should be enabled based on:
-# 1. Explicit environment variables (VPN_ACCESSIBLE_MODE, SCREEN_READER_MODE)
-# 2. GNOME screen reader settings (gsettings)
-# 3. Active screen reader processes (Orca, Fenrir)
-# 4. NO_COLOR preference
+# Issue #147: WCAG 2.1 Level AA accessibility. Whether accessible output is
+# on: decided once by vpn-colors when this script sourced it (the flag, the
+# variables, a running screen reader; #174), so the wait loop's per-tick
+# calls cost a variable test
 detect_accessibility_mode() {
-    # 1. Explicit user preference (highest priority)
-    if [[ -n ${VPN_ACCESSIBLE_MODE:-} ]] || [[ -n ${SCREEN_READER_MODE:-} ]]; then
-        return 0
-    fi
-
-    # 2. GNOME accessibility settings (most reliable for GUI screen readers)
-    if command -v gsettings &> /dev/null; then
-        local screen_reader_enabled
-        screen_reader_enabled=$(gsettings get org.gnome.desktop.a11y.applications screen-reader-enabled 2> /dev/null || echo "false")
-        if [[ $screen_reader_enabled == "true" ]]; then
-            return 0
-        fi
-    fi
-
-    # 3. Active screen reader process detection
-    if pgrep -x "orca" &> /dev/null || pgrep -x "fenrir" &> /dev/null; then
-        return 0
-    fi
-
-    # 4. Console-based indicators (braille display)
-    if [[ $TERM == "linux" ]] && command -v brltty &> /dev/null; then
-        return 0 # Console with braille display
-    fi
-
-    # 5. NO_COLOR also implies text-only preference
-    if [[ -n ${NO_COLOR:-} ]]; then
-        return 0
-    fi
-
-    return 1
+    vpn_accessible_mode
 }
 
 # Issue #147: WCAG 2.1 Level AA accessibility - Semantic status announcements
@@ -994,14 +963,14 @@ check_vpn_processes() {
     wireguard_interfaces=${wireguard_interfaces:-0}
 
     if [[ $openvpn_processes -gt 0 ]]; then
-        echo -e "${BOLD_RED}⚠️  BLOCKED: $openvpn_processes OpenVPN process(es) already running!${NC}"
+        echo -e "${BOLD_RED}${MARK_WARN_EMOJI} BLOCKED: $openvpn_processes OpenVPN process(es) already running!${NC}"
         echo -e "${BOLD_YELLOW}   Multiple VPN connections cause network conflicts and performance issues.${NC}"
         echo -e "${BOLD_YELLOW}   Run 'vpn cleanup' or 'vpn disconnect' first, then try again.${NC}"
         return 1
     fi
 
     if [[ $wireguard_interfaces -gt 0 ]]; then
-        echo -e "${BOLD_RED}⚠️  BLOCKED: $wireguard_interfaces WireGuard interface(s) already active!${NC}"
+        echo -e "${BOLD_RED}${MARK_WARN_EMOJI} BLOCKED: $wireguard_interfaces WireGuard interface(s) already active!${NC}"
         echo -e "${BOLD_YELLOW}   Multiple VPN connections cause network conflicts and performance issues.${NC}"
         echo -e "${BOLD_YELLOW}   Run 'vpn disconnect' to close existing WireGuard connections first.${NC}"
         return 1
@@ -1596,7 +1565,7 @@ connect_openvpn_profile() {
     # Don't leave the last attempt's daemon retrying in the background
     cleanup_failed_connection_processes
 
-    echo -e "${BOLD_RED}✗ Failed to connect to OpenVPN $profile_name after $max_attempts attempts${NC}"
+    echo -e "${BOLD_RED}${MARK_FAIL} Failed to connect to OpenVPN $profile_name after $max_attempts attempts${NC}"
     log_message "Failed to connect to OpenVPN $profile_name after $max_attempts attempts" "$CONNECTION_LOG"
     append_user_line "$CONNECTION_LOG" "[$(date '+%Y-%m-%d %H:%M:%S')] [ERROR] Connection failed: $profile_name (all $max_attempts attempts exhausted)" 2> /dev/null || true
     notify_event "connection_failed" "$profile_name"
@@ -1745,7 +1714,7 @@ connect_wireguard_profile() {
         WG_CONNECT_PENDING=""
         sudo rm -f "$SESSION_DIR/wg.conf" 2> /dev/null || true
         drop_session_record
-        echo -e "${BOLD_RED}✗ Failed to connect to WireGuard $name${NC}"
+        echo -e "${BOLD_RED}${MARK_FAIL} Failed to connect to WireGuard $name${NC}"
         log_message "Failed to connect to WireGuard $name" "$CONNECTION_LOG"
         notify_event "connection_failed" "$name"
         return 1
@@ -1761,7 +1730,7 @@ connect_wireguard_profile() {
         echo -e "${BOLD_YELLOW}Warning: could not update the session record in $SESSION_DIR${NC}" >&2
     fi
     CONNECTION_ESTABLISHED=1
-    echo -e "${BOLD_GREEN}✓ Connected to WireGuard $name${NC}"
+    echo -e "${BOLD_GREEN}${MARK_OK} Connected to WireGuard $name${NC}"
     log_message "Successfully connected to WireGuard $name" "$CONNECTION_LOG"
     save_reconnect_state "$profile_path"
     apply_leak_protection
@@ -2117,7 +2086,7 @@ if [[ ${BASH_SOURCE[0]} == "${0}" ]]; then
                 exit 1
             fi
 
-            echo -e "${BOLD_GREEN}✓ All VPN connector tests passed${NC}"
+            echo -e "${BOLD_GREEN}${MARK_OK} All VPN connector tests passed${NC}"
             ;;
         *)
             echo "VPN Connector - Advanced Connection Management (Phase 3)"

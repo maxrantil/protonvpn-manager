@@ -3,6 +3,110 @@ set -euo pipefail
 # ABOUTME: Centralized color management for VPN scripts with NO_COLOR support
 # ABOUTME: Provides ANSI color codes and colorize function respecting user preferences
 
+# Accessible output (#174): plain text for screen readers. Decided once,
+# here, when a script sources this file (before its colours are set), so
+# the colours, the marks and vpn_accessible_mode always agree; children of
+# `vpn` reuse the exported decision. When on: NO_COLOR, VPN_ACCESSIBLE_MODE
+# and VPN_ACCESSIBLE_RESOLVED=1 are exported. Root (hooks, the watcher,
+# sudo) ignores the variables and detection: only the flag of its own
+# `vpn --accessible`, or a decision that root `vpn` handed down, count.
+
+# True for a variable set to anything but empty, 0, false or no; false (1)
+# for 0, false or no; 2 for unset or empty. Args: $1 = variable name
+_vpn_accessible_value() {
+    local v=${!1:-}
+    [[ -n $v ]] || return 2
+    case ${v,,} in
+        0 | false | no) return 1 ;;
+    esac
+    return 0
+}
+
+# True if a screen reader runs: GNOME's setting (only with a session bus,
+# under a 1 s timeout), Orca or Fenrir, or a braille console
+_vpn_screen_reader_running() {
+    local -a bound=()
+    if command -v gsettings > /dev/null 2>&1 && [[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]]; then
+        if command -v timeout > /dev/null 2>&1; then
+            bound=(timeout 1)
+        fi
+        if [[ $("${bound[@]}" gsettings get org.gnome.desktop.a11y.applications screen-reader-enabled 2> /dev/null) == true ]]; then
+            return 0
+        fi
+    fi
+    if pgrep -x 'orca|fenrir' > /dev/null 2>&1; then
+        return 0
+    fi
+    if [[ ${TERM:-} == linux ]] && command -v brltty > /dev/null 2>&1; then
+        return 0
+    fi
+    return 1
+}
+
+# Record the decision. Args: $1 = 1 | 0, $2 = "detected" for the notice
+_vpn_accessible_set() {
+    VPN_ACCESSIBLE_RESOLVED=$1
+    export VPN_ACCESSIBLE_RESOLVED
+    if [[ $EUID -eq 0 ]]; then
+        # Root children of this process may reuse it (and nothing else may)
+        VPN_ACCESSIBLE_PARENT=$$
+        export VPN_ACCESSIBLE_PARENT
+    fi
+    if [[ $1 == 1 ]]; then
+        VPN_ACCESSIBLE_MODE=1
+        NO_COLOR=1
+        export VPN_ACCESSIBLE_MODE NO_COLOR
+        if [[ ${2:-} == detected ]]; then
+            echo "[INFO] Accessible output is on (screen reader detected); VPN_ACCESSIBLE_MODE=0 turns it off" >&2
+        fi
+    fi
+    return 0
+}
+
+# Decide accessible output (see above)
+vpn_accessible_resolve() {
+    local var rc any_off=0
+    # The flag counts only when `vpn` set it in this process: an exported
+    # one came from the environment
+    if [[ ${_VPN_ACCESSIBLE_FLAG_HERE:-} == 1 && ${_VPN_ACCESSIBLE_FLAG_HERE@a} != *x* ]]; then
+        _vpn_accessible_set 1
+        return 0
+    fi
+    if [[ $EUID -eq 0 ]]; then
+        if [[ ${VPN_ACCESSIBLE_RESOLVED:-} =~ ^[01]$ && ${VPN_ACCESSIBLE_PARENT:-} == "$PPID" ]]; then
+            return 0
+        fi
+        _vpn_accessible_set 0
+        return 0
+    fi
+    if [[ ${VPN_ACCESSIBLE_RESOLVED:-} =~ ^[01]$ ]]; then
+        return 0
+    fi
+    for var in VPN_ACCESSIBLE_MODE SCREEN_READER SCREEN_READER_MODE; do
+        rc=0
+        _vpn_accessible_value "$var" || rc=$?
+        if ((rc == 0)); then
+            _vpn_accessible_set 1
+            return 0
+        elif ((rc == 1)); then
+            any_off=1
+        fi
+    done
+    if ((any_off == 0)) && _vpn_screen_reader_running; then
+        _vpn_accessible_set 1 detected
+        return 0
+    fi
+    _vpn_accessible_set 0
+    return 0
+}
+
+# True when accessible output is on (decided when this file was sourced)
+vpn_accessible_mode() {
+    [[ ${VPN_ACCESSIBLE_RESOLVED:-0} == 1 ]]
+}
+
+vpn_accessible_resolve
+
 # Respect NO_COLOR environment variable (https://no-color.org/)
 if [[ -n "${NO_COLOR:-}" ]]; then
     # Disable all colors
@@ -40,6 +144,30 @@ fi
 # Export color variables for use in other scripts
 export RED GREEN YELLOW BLUE CYAN GRAY BOLD NC
 export BOLD_RED BOLD_GREEN BOLD_YELLOW BOLD_CYAN BOLD_GRAY
+
+# Marks: the symbol, or in accessible output the word a screen reader says
+# (#174). MARK_WARN_EMOJI carries its own trailing space: the emoji is
+# followed by two spaces in the messages.
+if vpn_accessible_mode; then
+    MARK_OK="[SUCCESS]"
+    MARK_FAIL="[ERROR]"
+    MARK_WARN="[WARNING]"
+    MARK_WARN_EMOJI="[WARNING]"
+    MARK_INFO="[INFO]"
+    MARK_PROGRESS="[PROGRESS]"
+    MARK_NONE="[NONE]"
+    MARK_BULLET="-"
+else
+    MARK_OK="✓"
+    MARK_FAIL="✗"
+    MARK_WARN="⚠"
+    MARK_WARN_EMOJI="⚠️ "
+    MARK_INFO="ℹ"
+    MARK_PROGRESS="⟳"
+    MARK_NONE="○"
+    MARK_BULLET="•"
+fi
+export MARK_OK MARK_FAIL MARK_WARN MARK_WARN_EMOJI MARK_INFO MARK_PROGRESS MARK_NONE MARK_BULLET
 
 # Function to colorize text
 # Usage: colorize "color_name" "text"
@@ -82,13 +210,19 @@ colorize() {
 }
 
 # Export the colorize function
-export -f colorize
+export -f colorize vpn_accessible_mode
 
 # A section title (#173): a 40-column box in bold cyan, the text centred;
 # with NO_COLOR the text and an underline of = (no box drawing, no escapes)
 # Args: $1 = title (at most 40 characters)
 print_title() {
     local title=$1 width=40 left right line
+    # Accessible output: the title alone (an underline is read as "equals
+    # equals ...")
+    if vpn_accessible_mode; then
+        printf '%s\n' "$title"
+        return 0
+    fi
     if [[ -n "${NO_COLOR:-}" ]]; then
         printf '%s\n' "$title"
         printf '%*s\n' "${#title}" '' | tr ' ' '='

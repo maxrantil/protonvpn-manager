@@ -267,8 +267,8 @@ check_process_health() {
     fi
 
     if [[ $process_count -gt 1 ]]; then
-        echo -e "${BOLD_RED}⚠️  CRITICAL WARNING: $process_count OpenVPN processes detected!${NC}" >&2
-        echo -e "${BOLD_RED}⚠️  Multiple processes can cause system overheating and high CPU usage!${NC}" >&2
+        echo -e "${BOLD_RED}${MARK_WARN_EMOJI} CRITICAL WARNING: $process_count OpenVPN processes detected!${NC}" >&2
+        echo -e "${BOLD_RED}${MARK_WARN_EMOJI} Multiple processes can cause system overheating and high CPU usage!${NC}" >&2
         echo -e "${BOLD_YELLOW}   Run 'vpn cleanup' immediately to fix this.${NC}" >&2
         return 1
     elif [[ $process_count -eq 1 ]]; then
@@ -397,11 +397,11 @@ show_watch_state() {
 }
 
 # `vpn status`: connection, interface, addresses, DNS state, kill switch
-# and the external IP (last, as it may take a moment). With
-# VPN_ACCESSIBLE_MODE or SCREEN_READER set, the plain-text report is used
+# and the external IP (last, as it may take a moment). In accessible output
+# (vpn --accessible, VPN_ACCESSIBLE_MODE, a screen reader: vpn-colors
+# decides, #174) the plain-text report is used
 show_status() {
-    # Check for accessibility mode first
-    if [[ -n ${VPN_ACCESSIBLE_MODE:-} ]] || [[ -n ${SCREEN_READER:-} ]]; then
+    if declare -F vpn_accessible_mode > /dev/null && vpn_accessible_mode; then
         show_status_accessible
         return
     fi
@@ -554,7 +554,7 @@ stop_vpn_process() {
         session_record_load "${VPN_SESSION_DIR:-/run/protonvpn-manager-session}" &&
         [[ ${SESSION_RECORD[protocol]:-} == wireguard ]]; then
         if wg_stop_session "${VPN_SESSION_DIR:-/run/protonvpn-manager-session}" "$DNS_HELPER"; then
-            echo -e "${BOLD_GREEN}✓ WireGuard disconnected${NC}"
+            echo -e "${BOLD_GREEN}${MARK_OK} WireGuard disconnected${NC}"
             log_vpn_event "INFO" "WireGuard disconnected"
             cleanup_files
             return 0
@@ -599,7 +599,7 @@ stop_vpn_process() {
             log_vpn_event "ERROR" "VPN process refused to terminate (PID: $pid)"
             return 1
         else
-            echo -e "${BOLD_GREEN}✓ VPN process stopped successfully${NC}"
+            echo -e "${BOLD_GREEN}${MARK_OK} VPN process stopped successfully${NC}"
             log_message "VPN process $pid stopped successfully" "$VPN_LOG_FILE"
             log_vpn_event "INFO" "VPN disconnected successfully (PID: $pid)"
         fi
@@ -750,7 +750,7 @@ discover_and_validate_vpn_processes() {
     pids=$(validate_and_discover_processes)
 
     if [[ -z $pids ]]; then
-        echo -e "${BOLD_GREEN}✓ No VPN processes found to cleanup${NC}"
+        echo -e "${BOLD_GREEN}${MARK_OK} No VPN processes found to cleanup${NC}"
         return 1 # Signal no processes found
     fi
 
@@ -758,8 +758,8 @@ discover_and_validate_vpn_processes() {
     process_count=$(echo "$pids" | wc -l)
 
     if [[ $process_count -gt 1 ]]; then
-        echo -e "${BOLD_RED}⚠️  CRITICAL: Found $process_count VPN processes (should be 0 or 1)${NC}"
-        echo -e "${BOLD_RED}⚠️  This can cause system overheating and high CPU usage!${NC}"
+        echo -e "${BOLD_RED}${MARK_WARN_EMOJI} CRITICAL: Found $process_count VPN processes (should be 0 or 1)${NC}"
+        echo -e "${BOLD_RED}${MARK_WARN_EMOJI} This can cause system overheating and high CPU usage!${NC}"
     fi
 
     echo "Target processes for cleanup: $(echo "$pids" | tr '\n' ' ')"
@@ -812,7 +812,7 @@ attempt_escalated_cleanup_with_timeout() {
 
         # Check if cleanup succeeded
         if verify_cleanup_success; then
-            echo -e "${BOLD_GREEN}✓ All VPN processes terminated at escalation level: $level${NC}"
+            echo -e "${BOLD_GREEN}${MARK_OK} All VPN processes terminated at escalation level: $level${NC}"
             return 0
         else
             local remaining_pids
@@ -854,7 +854,7 @@ perform_emergency_process_group_cleanup() {
 
     # Verify emergency cleanup
     if verify_cleanup_success; then
-        echo -e "${BOLD_GREEN}✓ Emergency cleanup successful${NC}"
+        echo -e "${BOLD_GREEN}${MARK_OK} Emergency cleanup successful${NC}"
         return 0
     else
         final_check=$(pgrep -f "$OPENVPN_PGREP_PATTERN" 2> /dev/null || true)
@@ -891,7 +891,7 @@ hierarchical_process_cleanup() {
 
     # Final verification with emergency cleanup if force mode enabled
     if verify_cleanup_success; then
-        echo -e "${BOLD_GREEN}✓ All VPN processes successfully terminated${NC}"
+        echo -e "${BOLD_GREEN}${MARK_OK} All VPN processes successfully terminated${NC}"
         return 0
     fi
 
@@ -1024,8 +1024,8 @@ full_cleanup() {
         # No OpenVPN is left: what it could not undo itself goes too
         clear_stale_vpn_state
 
-        echo -e "${BOLD_GREEN}✓ VPN cleanup completed${NC}"
-        echo -e "${BOLD_CYAN}ℹ NetworkManager left intact (safe cleanup)${NC}"
+        echo -e "${BOLD_GREEN}${MARK_OK} VPN cleanup completed${NC}"
+        echo -e "${BOLD_CYAN}${MARK_INFO} NetworkManager left intact (safe cleanup)${NC}"
         log_message "VPN cleanup completed" "$VPN_LOG_FILE"
         notify_event "process_health" "Cleanup completed"
         return 0
@@ -1039,7 +1039,7 @@ full_cleanup() {
 # `vpn emergency-reset`: full cleanup, then restart NetworkManager (runit's
 # sv, systemctl, or service) to recover a broken network
 emergency_network_reset() {
-    echo -e "${BOLD_RED}⚠️  EMERGENCY NETWORK RESET - This will disrupt internet temporarily!${NC}"
+    echo -e "${BOLD_RED}${MARK_WARN_EMOJI} EMERGENCY NETWORK RESET - This will disrupt internet temporarily!${NC}"
     log_message "Emergency network reset requested" "$VPN_LOG_FILE"
 
     full_cleanup
@@ -1057,7 +1057,7 @@ emergency_network_reset() {
         sudo service NetworkManager restart 2> /dev/null || true
     fi
 
-    echo -e "${BOLD_GREEN}✓ Emergency network reset completed${NC}"
+    echo -e "${BOLD_GREEN}${MARK_OK} Emergency network reset completed${NC}"
     echo -e "${BOLD_YELLOW}  Your internet connection should recover in a few seconds.${NC}"
     log_message "Emergency network reset completed" "$VPN_LOG_FILE"
 
@@ -1188,13 +1188,13 @@ handle_config_auto_reconnect() {
     case "$action" in
         on | true | enable)
             set_config_value "AUTO_RECONNECT" "true"
-            echo -e "${BOLD_GREEN}✓ Auto-reconnect enabled${NC}"
+            echo -e "${BOLD_GREEN}${MARK_OK} Auto-reconnect enabled${NC}"
             echo -e "  ${BOLD_YELLOW}Note: Requires kill switch to be enabled for security${NC}"
             echo "  Enable kill switch with: vpn kill-switch enable"
             ;;
         off | false | disable)
             set_config_value "AUTO_RECONNECT" "false"
-            echo -e "${BOLD_GREEN}✓ Auto-reconnect disabled${NC}"
+            echo -e "${BOLD_GREEN}${MARK_OK} Auto-reconnect disabled${NC}"
             ;;
         status | "")
             local current
@@ -1208,7 +1208,7 @@ handle_config_auto_reconnect() {
                     echo -e "Kill switch: ${BOLD_GREEN}ENABLED${NC} (required for auto-reconnect)"
                 else
                     echo -e "Kill switch: ${BOLD_RED}DISABLED${NC}"
-                    echo -e "  ${BOLD_YELLOW}⚠ Auto-reconnect will not work without kill switch enabled${NC}"
+                    echo -e "  ${BOLD_YELLOW}${MARK_WARN} Auto-reconnect will not work without kill switch enabled${NC}"
                 fi
             else
                 echo -e "Auto-reconnect: ${BOLD_YELLOW}DISABLED${NC}"
@@ -1265,11 +1265,11 @@ handle_config_dead_peer_recovery() {
     case "$action" in
         on | true | enable)
             set_config_value "DEAD_PEER_RECOVERY" "true"
-            echo -e "${BOLD_GREEN}✓ Dead-peer recovery enabled${NC} (from the next connect)"
+            echo -e "${BOLD_GREEN}${MARK_OK} Dead-peer recovery enabled${NC} (from the next connect)"
             ;;
         off | false | disable)
             set_config_value "DEAD_PEER_RECOVERY" "false"
-            echo -e "${BOLD_GREEN}✓ Dead-peer recovery disabled${NC}"
+            echo -e "${BOLD_GREEN}${MARK_OK} Dead-peer recovery disabled${NC}"
             echo "  If the VPN server stops answering, the VPN is no longer reconnected."
             echo "  A recovery watcher already running stops before its next reconnect attempt."
             ;;
@@ -1366,12 +1366,12 @@ if [[ ${BASH_SOURCE[0]} == "${0}" ]]; then
         "health" | "check" | "h")
             check_process_health || health_result=$?
             case ${health_result:-0} in
-                0) echo -e "${BOLD_GREEN}✓ Process health: GOOD (1 process running)${NC}" ;;
+                0) echo -e "${BOLD_GREEN}${MARK_OK} Process health: GOOD (1 process running)${NC}" ;;
                 1)
-                    echo -e "${BOLD_RED}✗ Process health: CRITICAL (multiple processes)${NC}"
+                    echo -e "${BOLD_RED}${MARK_FAIL} Process health: CRITICAL (multiple processes)${NC}"
                     exit 1
                     ;;
-                2) echo -e "${BOLD_YELLOW}○ Process health: NO PROCESSES RUNNING${NC}" ;;
+                2) echo -e "${BOLD_YELLOW}${MARK_NONE} Process health: NO PROCESSES RUNNING${NC}" ;;
             esac
             ;;
         "logs" | "log" | "l")

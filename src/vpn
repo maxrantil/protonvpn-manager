@@ -31,6 +31,30 @@ elif [[ -z ${HOME:-} ]]; then
 fi
 export REAL_USER REAL_GROUP
 
+# The global --accessible flag (#174): every exact --accessible (none after
+# --) is removed from the arguments before any command sees them, and turns
+# on accessible output for this run. vpn-colors (sourced below, with
+# vpn-error-handler) decides and exports the mode; the flag itself is never
+# exported. A decision left in the environment is never reused here.
+vpn_strip_accessible_flag() {
+    local arg after_dd=0
+    VPN_ARGS=()
+    for arg in "$@"; do
+        if ((after_dd == 0)) && [[ $arg == --accessible ]]; then
+            _VPN_ACCESSIBLE_FLAG_HERE=1
+            continue
+        fi
+        if [[ $arg == -- ]]; then
+            after_dd=1
+        fi
+        VPN_ARGS+=("$arg")
+    done
+    return 0
+}
+unset VPN_ACCESSIBLE_RESOLVED VPN_ACCESSIBLE_PARENT _VPN_ACCESSIBLE_FLAG_HERE
+vpn_strip_accessible_flag "$@"
+set -- "${VPN_ARGS[@]}"
+
 # Configuration paths
 CONFIG_DIR="${VPN_CONFIG_DIR:-$HOME/.config/vpn}"
 LOCATIONS_DIR="${LOCATIONS_DIR:-$CONFIG_DIR/locations}"
@@ -106,6 +130,12 @@ show_help() {
     echo "  update              - Update VPN profiles"
     echo "  help                - Show this help message"
     echo
+    echo -e "${GREEN}${BOLD}Global options:${NC}"
+    echo "  --accessible        - Plain text for screen readers, with any command"
+    echo "                        (no colour, no symbols, no progress line rewrites)"
+    echo "  Also VPN_ACCESSIBLE_MODE=1 (or SCREEN_READER=1, SCREEN_READER_MODE=1);"
+    echo "  =0, false or no turns it off, also when a screen reader is running"
+    echo
     echo -e "${YELLOW}${BOLD}Examples:${NC}"
     echo "  vpn connect se             - Connect to Swedish server"
     echo "  vpn connect se --kill-switch - Connect with kill switch enabled"
@@ -124,13 +154,13 @@ case "${1:-}" in
                 health_rc=0
                 "$VPN_MANAGER" health > /dev/null 2>&1 || health_rc=$?
                 if [[ $health_rc -eq 1 ]]; then
-                    echo -e "${BOLD_RED}⚠️  CRITICAL: Multiple OpenVPN processes detected!${NC}"
+                    echo -e "${BOLD_RED}${MARK_WARN_EMOJI} CRITICAL: Multiple OpenVPN processes detected!${NC}"
                     echo -e "${BOLD_YELLOW}   Performing automatic cleanup to prevent system issues...${NC}"
                     if ! "$VPN_MANAGER" cleanup; then
                         critical_process_error "$COMP_VPN_MAIN" "unknown" "System stability at risk - manual intervention required"
                         exit 1
                     fi
-                    echo -e "${BOLD_GREEN}✓ Cleanup completed. Proceeding with connection...${NC}"
+                    echo -e "${BOLD_GREEN}${MARK_OK} Cleanup completed. Proceeding with connection...${NC}"
                 fi
             fi
             # Parse arguments for --kill-switch flag
@@ -174,11 +204,8 @@ case "${1:-}" in
         ;;
     "status" | "s")
         if [[ -x "$VPN_MANAGER" ]]; then
-            if [[ "${2:-}" == "--accessible" ]]; then
-                VPN_ACCESSIBLE_MODE=1 "$VPN_MANAGER" status
-            else
-                "$VPN_MANAGER" status
-            fi
+            # --accessible is a global flag (#174), already applied
+            "$VPN_MANAGER" status
         else
             file_not_found_error "$COMP_VPN_MAIN" "$VPN_MANAGER" "Check installation and file permissions"
             exit 1

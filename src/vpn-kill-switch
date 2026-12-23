@@ -591,7 +591,7 @@ COMMIT"
     save_state "enabled" "$vpn_server_ip"
     save_server_record "$server_allow"
 
-    echo -e "${GREEN}✓ Kill switch enabled${NC}"
+    echo -e "${GREEN}${MARK_OK} Kill switch enabled${NC}"
     echo "  - All non-VPN traffic is now blocked"
     echo "  - Traffic allowed through: $VPN_INTERFACE"
     [[ -n "$vpn_server_ip" ]] && echo "  - VPN server: $vpn_server_ip"
@@ -644,7 +644,7 @@ disable_kill_switch() {
         run_privileged rm -f -- "$SERVER_RECORD" 2> /dev/null || true
     fi
 
-    echo -e "${GREEN}✓ Kill switch disabled${NC}"
+    echo -e "${GREEN}${MARK_OK} Kill switch disabled${NC}"
     echo "  - Normal network traffic restored"
 
     return 0
@@ -917,7 +917,7 @@ emergency_disable() {
     # Clear state
     rm -f "$STATE_FILE" 2> /dev/null || true
 
-    echo -e "${GREEN}✓ Emergency disable complete${NC}"
+    echo -e "${GREEN}${MARK_OK} Emergency disable complete${NC}"
     return 0
 }
 
