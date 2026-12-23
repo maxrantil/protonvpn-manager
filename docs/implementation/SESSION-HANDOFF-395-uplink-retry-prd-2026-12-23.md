@@ -1,4 +1,4 @@
-# Session Handoff: #395 PRD, retry at once when the uplink returns
+# Session Handoff: #395 PRD approved, PDR v0.2 written
 
 **Date**: 2026-12-23 (previous: SESSION-HANDOFF-392-wireguard-resume-2026-12-22.md)
 **Issue**: #395 feat(reconnect): retry at once when the uplink returns during a recovery
@@ -19,7 +19,7 @@
 ## 🎯 Current Project State
 
 **Tests**: no code changed.
-**Branch**: the PRD and this handoff.
+**Branch**: the PRD (approved), PDR v0.2 and this handoff; draft PR #396.
 
 ### Agent Validation Status
 
@@ -33,26 +33,36 @@
   - the 50-vpn-reconnect rc 75 race;
   - no kill switch change needed for DHCP;
   - the `vpn doctor` check dropped.
+- [x] PRD approved 2026-12-23, all six answers as recommended.
+- [x] PDR v0.1 reviewed by the 6 core agents: architecture 4.0, security 4.2, performance 4.0, test-automation-qa 3.5, code-quality 3.5, documentation 4.2. Applied in v0.2 (PDR §10).
+  - The uplink check has three answers: up, down, unknown.
+  - Attempts are skipped while the network is proven down, with a safety attempt every 300 s.
+  - There is a floor of one pass after an attempt.
+  - The kill switch read is cached and timed out.
+  - `arping` is trusted via `trusted_exec`.
+  - The gate's false green, budget, Wi-Fi retries and refusals are fixed.
+  - Deviations X1–X3 need approval.
 
 ## 🚀 Next Session Priorities
 
-1. Doctor Hubert: approve the PRD (6 open questions, all with recommendations).
-2. The PDR with the 6 core agents, including the Wi-Fi off/on live gate mode and its local watchdog.
+1. Doctor Hubert: approve the PDR v0.2, including X1–X3.
+2. Merge docs PR #396, then implement #395 with TDD per PDR §6.
 3. Still to do from #392: a resume gate pass on a network that survives a sleep.
 
 ## 📝 Startup Prompt for Next Session
 
-Read CLAUDE.md to understand our workflow, then continue #395 (retry at once when the uplink returns; PRD v0.2 awaiting approval).
+Read CLAUDE.md to understand our workflow, then continue #395 (retry at once when the uplink returns; PRD approved, PDR v0.2 awaiting approval incl. X1–X3).
 
-**Immediate priority**: Doctor Hubert's answers to the PRD's 6 open questions, then the PDR (1–2 hours)
+**Immediate priority**: once the PDR is approved, merge #396 and implement #395 with TDD per PDR §6 (half a day)
 **Context**: the uplink check pings first and uses arping when the kill switch is on, which also fixes #392's fast rule under the kill switch; no-network failures don't advance the backoff
 **Reference docs**: docs/implementation/PRD-UPLINK-RETRY-2026-12-23.md, src/vpn-tunnel-watch (recover_attempt, tw_uplink_ok), src/vpn-kill-switch (the OUTPUT chain)
 **Ready state**: branch `docs/issue-395-uplink-retry-prd` pushed, draft PR open
 
-**Expected scope**: PRD approved, PDR drafted and reviewed
+**Expected scope**: the uplink check, the retry and the gate modes with unit tests, draft PR; live runs by Doctor Hubert
 
 ## 📚 Key Reference Documents
 
 - docs/implementation/PRD-UPLINK-RETRY-2026-12-23.md
+- docs/implementation/PDR-UPLINK-RETRY-2026-12-23.md
 - docs/implementation/PDR-WIREGUARD-RESUME-2026-12-22.md (X1, X2)
 - docs/MACHINE-VALIDATION.md §14

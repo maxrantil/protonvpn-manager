@@ -1,9 +1,9 @@
 # PRD: Retry at once when the uplink returns during a recovery
 
-**Document Version**: 0.2 (revised after agent review)
+**Document Version**: 0.2 (revised after agent review; approved)
 **Date**: 2026-12-23
 **Author**: Doctor Hubert (with Claude Code assistance)
-**Status**: Draft, awaiting Doctor Hubert's approval
+**Status**: Approved 2026-12-23 by Doctor Hubert (v0.2), with the recommended answers to all six open questions
 **Issue**: #395
 **Related**: #392 (PR #394, PRD/PDR-WIREGUARD-RESUME-2026-12-22), PRD/PDR-DEAD-PEER-RECOVERY-2026-12-20
 
@@ -275,7 +275,7 @@ pass.
 - **The live test turns Wi-Fi off,** which cuts this session too. The
   watchdog must be a local root process that turns Wi-Fi on again.
 
-### Open Questions for Doctor Hubert
+### Open Questions for Doctor Hubert (answered 2026-12-23: all as recommended)
 
 1. **The uplink check: the ping first, ARP only when the ping fails and the
    kill switch is on (R1)?** Recommended: yes.
