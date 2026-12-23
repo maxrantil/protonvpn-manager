@@ -95,6 +95,7 @@ show_help() {
     echo "  doctor              - Run comprehensive system diagnostics"
     echo "  test                - Test VPN performance"
     echo "  logs [lines]        - View recent log entries (default: 50 lines)"
+    echo "  state [cmd]         - Files the tool keeps: list | locations | clean [--all] [--dry-run]"
     echo
     echo -e "${GREEN}${BOLD}Security:${NC}"
     echo "  kill-switch <cmd>   - Manage kill switch (on/off/status)"
@@ -288,6 +289,19 @@ case "${1:-}" in
             "$DOCTOR_SCRIPT" "${@:2}"
         else
             file_not_found_error "$COMP_VPN_MAIN" "$DOCTOR_SCRIPT" "Check installation and file permissions"
+            exit 1
+        fi
+        ;;
+    "state")
+        # The files the tool keeps: list, locations, clean (#186)
+        if [[ -f "$VPN_DIR/vpn-state" ]]; then
+            # shellcheck source=src/vpn-state
+            source "$VPN_DIR/vpn-state"
+            state_rc=0
+            state_main "${@:2}" || state_rc=$?
+            exit "$state_rc"
+        else
+            file_not_found_error "$COMP_VPN_MAIN" "$VPN_DIR/vpn-state" "Check installation and file permissions"
             exit 1
         fi
         ;;

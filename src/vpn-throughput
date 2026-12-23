@@ -54,6 +54,37 @@ throughput_valid_line() {
     [[ -z $rtt || $rtt =~ ^[0-9]{1,6}$ ]]
 }
 
+# How many lines of a history file are invalid, and the first 5 line numbers
+# ("0", or "2 4 7"). The rule of throughput_valid_line, in one awk pass for a
+# full history (the bash loop takes seconds for 5000 lines); blank lines are
+# skipped and a trailing CR dropped, as throughput_lines does. A missing or
+# symlinked file counts 0. Args: $1 = file
+throughput_count_invalid() {
+    if [[ ! -f $1 || -L $1 ]]; then
+        echo 0
+        return 0
+    fi
+    LC_ALL=C awk -F'\t' '
+        function speed(v, p) {
+            if (v !~ /^[0-9]+(\.[0-9])?$/) return 0
+            p = v
+            sub(/\..*/, "", p)
+            return length(p) <= 6
+        }
+        { sub(/\r$/, "") }
+        $0 == "" { next }
+        {
+            ok = NF == 5 && $1 ~ /^[1-9][0-9]*$/ && length($1) <= 12 &&
+                $2 ~ /^[A-Za-z0-9][A-Za-z0-9._-]*$/ && length($2) <= 121 && index($2, "..") == 0 &&
+                speed($3) && ($4 == "" || speed($4)) && ($5 == "" || ($5 ~ /^[0-9]+$/ && length($5) <= 6))
+            if (!ok) {
+                n++
+                if (n <= 5) lines = lines " " NR
+            }
+        }
+        END { print (n + 0) lines }' "$1" 2> /dev/null || echo 0
+}
+
 # The valid lines of the history (a missing or symlinked file has none)
 throughput_lines() {
     local line

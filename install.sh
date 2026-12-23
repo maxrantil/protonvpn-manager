@@ -23,6 +23,7 @@ COMPONENTS=(
 	"vpn-throughput"
 	"vpn-speedtest"
 	"vpn-wireguard"
+	"vpn-state"
 )
 
 # Root-owned helper OpenVPN runs as root to apply the VPN's DNS (resolvconf).
