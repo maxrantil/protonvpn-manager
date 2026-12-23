@@ -831,6 +831,28 @@ echo s2idle | sudo tee /sys/power/mem_sleep     # only if it still says [deep]
 >   would have come later. Whichever is first wins, as designed.
 > - Still to do: a `resume` and `resume-healthy` pass on a network that
 >   comes back after a sleep (not this hotspot).
+>
+> **2026-12-23, the uplink retry (#395)** (same machine and hotspot,
+> WireGuard wg-SE-174, branch feat/issue-395-uplink-retry installed):
+>
+> - `idle`: all checks passed. No false alarm in 10 minutes; the largest
+>   handshake age seen was 117 s.
+> - `uplink-off`: all checks passed. Not passing after 33 s, fallback at
+>   124 s. With Wi-Fi off the watcher saw no network 1 s later, and
+>   nothing grew the backoff. Wi-Fi came on (drop removed) after 22 s, the
+>   uplink worked 11 s later; the watcher logged it, started the next
+>   attempt 5 s after (target 30 s) and reconnected 20 s after. Traffic
+>   through the tunnel and DNS worked.
+> - `uplink-on`: all checks passed. Not passing after 30 s, reconnecting
+>   (kill switch on) at 138 s, no IPv4, IPv6 or DNS leak while
+>   reconnecting. No network seen 3 s after Wi-Fi off, the backoff kept;
+>   the uplink worked 5 s after Wi-Fi on, the next attempt started 8 s
+>   later and reconnected 21 s after. Kill switch back off at the end.
+> - `off`: all checks passed. Not passing after 30 s, fallback at 151 s,
+>   routes gone at once, the uplink carrying traffic 2 s later, back 6 s
+>   after the drop was removed, Tailscale DNS answering.
+> - `on` wasn't run separately: `uplink-on` runs its leak checks with the
+>   kill switch on.
 
 ## Running the test suite on this machine
 

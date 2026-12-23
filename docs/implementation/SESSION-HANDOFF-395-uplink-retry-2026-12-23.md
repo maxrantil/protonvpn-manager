@@ -27,7 +27,7 @@
 ## 🎯 Current Project State
 
 **Tests**: ✅ `test_tunnel_watch` 401/401 (65 new or changed), `test_wireguard_connect` 43/43, `test_install_nm_dns` 140/140. ShellCheck 0.12 `-S warning` and shfmt clean.
-**Live**: not run yet. Needs `./install.sh` from this branch first.
+**Live** (2026-12-23, hotspot, WireGuard wg-SE-174): ✅ `idle`, `uplink-off`, `uplink-on` and `off` all passed (§14). The next attempt started 5 s and 8 s after the uplink worked (target 30 s); reconnected 20 s and 21 s after. `on` not run separately: `uplink-on` covers its leak checks.
 
 ### Agent Validation Status
 
@@ -54,21 +54,20 @@
 
 ## 🚀 Next Session Priorities
 
-1. Doctor Hubert: `./install.sh`, connect WireGuard, then the §14 runs.
-   - Order: `idle`, `uplink-off`, `uplink-on`, `off`, `on`.
-   - The uplink modes turn Wi-Fi off: not over SSH.
-2. Record the runs in §14, then mark the PR ready and merge when green.
+1. #395 is done once PR #397 is merged.
+2. Still to do from #392: a `resume` and `resume-healthy` pass on a network that comes back after a sleep (not the hotspot).
+3. Deferred: the OpenVPN `off` run for #385.
 
 ## 📝 Startup Prompt for Next Session
 
-Read CLAUDE.md to understand our workflow, then continue #395 (retry when the uplink returns; code, unit tests and gate modes done on feat/issue-395-uplink-retry, live runs pending).
+Read CLAUDE.md to understand our workflow, then pick the next item: #392's resume gate pass on another network, or the deferred OpenVPN `off` run (#385).
 
-**Immediate priority**: Doctor Hubert installs the branch and runs §14 `uplink-off` and `uplink-on`; fix what they find with TDD (1–2 hours)
-**Context**: the uplink check answers up, down or unknown; no attempts while the network is proven down; an early try when it returns; the fast rule now works with the kill switch on
-**Reference docs**: docs/implementation/PDR-UPLINK-RETRY-2026-12-23.md, docs/MACHINE-VALIDATION.md §14
-**Ready state**: branch pushed, draft PR open, nothing installed from it yet
+**Immediate priority**: ask Doctor Hubert which network is available for the resume gate (1 hour)
+**Context**: #395 merged (PR #397): no attempts while the network is proven down, an early try when it returns, the fast rule works with the kill switch on; all uplink gate modes passed live
+**Reference docs**: docs/MACHINE-VALIDATION.md §14
+**Ready state**: master clean, nothing open for #395
 
-**Expected scope**: the live runs recorded in §14, the PR merged
+**Expected scope**: one live gate run recorded in §14
 
 ## 📚 Key Reference Documents
 
