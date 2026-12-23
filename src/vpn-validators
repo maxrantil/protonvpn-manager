@@ -314,7 +314,7 @@ validate_and_secure_credentials() {
             return 1
         fi
 
-        echo "✓ Credentials file secured with 600 permissions" >&2
+        echo "${MARK_OK:-✓} Credentials file secured with 600 permissions" >&2
     fi
 
     return 0
