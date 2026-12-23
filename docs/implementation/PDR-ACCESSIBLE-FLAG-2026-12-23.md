@@ -1,6 +1,6 @@
 # PDR: `--accessible` on every command
 
-**Document Version**: 0.2 (revised after the seven-agent review, for approval)
+**Document Version**: 0.3 (revised after the review and the re-review, for approval)
 **Date**: 2026-12-23
 **Author**: Doctor Hubert (with Claude Code assistance)
 **Status**: Draft
@@ -145,18 +145,27 @@ The PRD's open questions were decided as recommended:
 ### D3 Stage 2: the decision, in `vpn-colors` (PRD R3)
 
 **When `vpn-colors` is sourced,** before it sets any colour, it calls
-`vpn_accessible_resolve`. That function returns at once if
-`VPN_ACCESSIBLE_RESOLVED` is already set (an exported decision from the
-parent `vpn`). Otherwise it decides, eagerly, in the script's top-level
-shell, never lazily in a subshell, and exports the result.
+`vpn_accessible_resolve`. That function decides eagerly, in the script's
+top-level shell, never lazily in a subshell, and exports the result.
+
+**Reusing a parent's decision:**
+
+- **Not root:** an exported `VPN_ACCESSIBLE_RESOLVED` from the parent
+  `vpn` is reused, and nothing is decided again.
+- **Root:** an inherited decision is ignored unless the parent is a root
+  `src/vpn` that handed it down: `VPN_ACCESSIBLE_PARENT` equals `$PPID`.
+  So an exported `VPN_ACCESSIBLE_RESOLVED=1` (or `VPN_ACCESSIBLE_MODE=1`)
+  from a user's run can't reach a root hook through `sudo -E` or an
+  inherited environment.
 
 **The rule (PRD R3):**
 
-1. **`VPN_ACCESSIBLE_FLAG=1`** (set by `src/vpn`'s flag): on.
+1. **The flag:** `_VPN_ACCESSIBLE_FLAG_HERE=1`, a shell variable that
+   `src/vpn` sets in its own process and never exports: on.
 2. **As root (`EUID` 0):** off. The three variables and detection are
    ignored there, so hooks and `sudo` children print as today (PRD R5).
-   Only the flag, which `sudo vpn --accessible` passes, turns it on for
-   root.
+   Only the flag in the same process (`sudo vpn --accessible`), or a
+   decision handed down by that root `src/vpn`, turns it on for root.
 3. **The variables** `VPN_ACCESSIBLE_MODE`, `SCREEN_READER`,
    `SCREEN_READER_MODE`:
    - if any is on (set to anything but empty, `0`, `false` or `no`, in any
@@ -176,6 +185,8 @@ shell, never lazily in a subshell, and exports the result.
 
 - `VPN_ACCESSIBLE_RESOLVED=1`, `VPN_ACCESSIBLE_MODE=1` (as PRD R2 says, for
   any child reading it) and `NO_COLOR=1` are exported;
+- as root, `VPN_ACCESSIBLE_PARENT=$$` is exported too, so that root
+  children of this `src/vpn` reuse the decision;
 - if detection decided, one line goes to stderr, once per run: `[INFO]
   Accessible output is on (screen reader detected); VPN_ACCESSIBLE_MODE=0
   turns it off`.
@@ -208,14 +219,14 @@ shell, never lazily in a subshell, and exports the result.
 (which sources `vpn-colors`):
 
 ```bash
-# Removes every exact --accessible (none after --), sets VPN_ACCESSIBLE_FLAG;
+# Removes every exact --accessible (none after --), sets _VPN_ACCESSIBLE_FLAG_HERE;
 # the kept arguments are in VPN_ARGS
 vpn_strip_accessible_flag() {
     local arg after_dd=0
     VPN_ARGS=()
     for arg in "$@"; do
         if ((after_dd == 0)) && [[ $arg == --accessible ]]; then
-            VPN_ACCESSIBLE_FLAG=1
+            _VPN_ACCESSIBLE_FLAG_HERE=1
             continue
         fi
         if [[ $arg == -- ]]; then
@@ -225,11 +236,13 @@ vpn_strip_accessible_flag() {
     done
     return 0
 }
-unset VPN_ACCESSIBLE_RESOLVED VPN_ACCESSIBLE_FLAG
+unset VPN_ACCESSIBLE_RESOLVED VPN_ACCESSIBLE_PARENT _VPN_ACCESSIBLE_FLAG_HERE
 vpn_strip_accessible_flag "$@"
-set -- ${VPN_ARGS[@]+"${VPN_ARGS[@]}"}
-export VPN_ACCESSIBLE_FLAG
+set -- "${VPN_ARGS[@]}"   # bash 5: an empty array is fine under set -u
 ```
+
+(`vpn_strip_accessible_flag` sets `_VPN_ACCESSIBLE_FLAG_HERE=1`, not
+exported.)
 
 - **`unset` first:** a value left in the shell's environment never leaks
   in, and `src/vpn` always decides afresh.
@@ -313,7 +326,9 @@ export VPN_ACCESSIBLE_FLAG
 
 Both test files are registered in `tests/unit_tests.sh`. They use `pgrep`,
 `gsettings` and `timeout` stubs first on `PATH`, so the host's real
-screen reader can't change results.
+screen reader can't change results. Each stub appends its name and
+arguments to a calls file, which the fork-count and "never runs" checks
+read.
 
 **Stage 1** (`tests/unit/test_color_output.sh`):
 
@@ -349,7 +364,12 @@ screen reader can't change results.
 7. **Root** (`unshare -r`):
    - `SCREEN_READER=1`, or the `pgrep` stub saying orca: off, output as
      today;
-   - `src/vpn --accessible` as root: on.
+   - `VPN_ACCESSIBLE_RESOLVED=1`, `VPN_ACCESSIBLE_MODE=1` and
+     `_VPN_ACCESSIBLE_FLAG_HERE=1` in the environment of a direct
+     connector or manager run: off, output as today. A stale
+     `VPN_ACCESSIBLE_PARENT` that isn't `$PPID` is ignored too;
+   - `src/vpn --accessible` as root: on, and its root children reuse the
+     decision.
 8. **Detection:**
    - the `pgrep` stub reporting orca turns it on, with the one stderr
      notice;
@@ -447,6 +467,13 @@ PRD:
 - a `--no-accessible` flag.
 
 These are listed for Doctor Hubert's decision (§11).
+
+Re-review of v0.2:
+
+| Agent | Score | Applied in v0.3 |
+| --- | --- | --- |
+| security-validator | 4.3 | as root, an inherited decision is reused only when handed down by a root `src/vpn` parent (`VPN_ACCESSIBLE_PARENT` is `$PPID`); the flag is a shell variable, not exported; test 7 covers inherited variables as root |
+| code-quality-analyzer | 4.5 | the same root rule; plain `set -- "${VPN_ARGS[@]}"`; stubs record their calls in a file |
 
 ## 11. Approval
 
