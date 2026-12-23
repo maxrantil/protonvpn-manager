@@ -91,15 +91,19 @@ W_TX=0
 W_TX_PASS=0
 W_AGE_READ=""
 W_AGE_UNKNOWN=0
-W_AGE=""          # the last handshake age read (empty: unknown)
-W_AGE_PASS=""     # the pass it was read in
-W_AGE_WARNED=0    # the "age unknown" warning given in this incident
-W_PASS=0          # passes so far (one age read per pass)
-W_FAST_AT=""      # uptime of the last fast-eligible failure in a row
-W_UPLINK_STATE="" # the last uplink check: up | down | unknown (#395)
-W_KS_PASS=""      # the pass the kill switch state was read in
-W_KS=0            # that state (1 = on)
-TW_ARPING=""      # a trusted iputils arping, or empty (tw_find_arping)
+W_AGE=""             # the last handshake age read (empty: unknown)
+W_AGE_PASS=""        # the pass it was read in
+W_AGE_WARNED=0       # the "age unknown" warning given in this incident
+W_PASS=0             # passes so far (one age read per pass)
+W_FAST_AT=""         # uptime of the last fast-eligible failure in a row
+W_UPLINK_STATE=""    # the last uplink check: up | down | unknown (#395)
+W_KS_PASS=""         # the pass the kill switch state was read in
+W_KS=0               # that state (1 = on)
+TW_ARPING=""         # a trusted iputils arping, or empty (tw_find_arping)
+W_UPLINK_DOWN=0      # "down" seen since the last attempt started (#395)
+W_RETURN_SAID=0      # "the uplink works again" logged for this return
+W_LAST_ATTEMPT_AT=0  # uptime the last attempt (or the recovery) started
+W_LAST_ATTEMPT_END=0 # uptime the last attempt ended
 W_IFINDEX=""
 W_NOW=0
 W_LAST_PASS=""
@@ -297,6 +301,7 @@ tw_baseline() {
 }
 
 tw_adopt() {
+    tw_uplink_memory_clear
     W_SESSION=$TW_SID
     W_PROTO=${TW_PROTO:-openvpn}
     W_STARTED=${TW_SID%%:*}
@@ -354,6 +359,12 @@ watch_step() {
         # WireGuard: probe in this pass even if it looks idle (the counters
         # froze while suspended), so a dead peer is found at once (#392)
         [[ $W_PROTO != wireguard ]] || W_LAST_PROBE=$((W_NOW - IDLE_PROBE_EVERY))
+        # The uplink memory starts over, and the 300 s safety counts from
+        # here (#395)
+        W_UPLINK_DOWN=0
+        W_RETURN_SAID=0
+        W_LAST_ATTEMPT_END=0
+        W_LAST_ATTEMPT_AT=$W_NOW
         W_BACKOFF_IDX=0
         W_NEXT_TRY=0
     fi
@@ -380,7 +391,7 @@ watch_step() {
             # back: recover it (seen live, #390), don't take it for a stop
             if tw_failed_reconnect_recent; then
                 tw_log INFO "the session went away while another reconnect failed (50-vpn-reconnect): taking over the recovery"
-                W_RECOVERING=1
+                tw_recovery_begins
                 W_ACTION=recover
                 return 0
             fi
@@ -422,6 +433,7 @@ watch_step() {
         tw_baseline
         if ((W_RECOVERING)); then
             tw_log INFO "$W_IF is passing traffic again; no reconnect needed"
+            tw_uplink_memory_clear
             W_RECOVERING=0
             W_ATTEMPT=0
             W_NEXT_TRY=0
@@ -487,7 +499,7 @@ tw_fast_check() {
         W_FAST_AT=$W_NOW
     elif ((W_NOW - W_FAST_AT >= TW_INTERVAL)); then
         tw_log WARN "$W_IF passes nothing and its handshake is $((10#$W_AGE)) s old ($W_FAILS failed checks, the uplink answering): the peer is dead (fast rule)"
-        W_RECOVERING=1
+        tw_recovery_begins
         W_ACTION=recover
     fi
     return 0
@@ -601,7 +613,7 @@ tw_check_dead() {
             age_note=", handshake $((10#$W_AGE)) s old"
         fi
         tw_log WARN "$W_IF has not been passing traffic for $((W_NOW - W_FIRST_FAIL)) s ($W_FAILS failed checks$age_note): the peer is dead"
-        W_RECOVERING=1
+        tw_recovery_begins
         W_ACTION=recover
     fi
 }
@@ -715,9 +727,20 @@ tw_reconnect() {
     ) 200> "$RECONNECT_LOCK"
 }
 
-# One recovery attempt, when it is due and every gate allows it
+# One recovery attempt, when it is due and every gate allows it.
+# The uplink (#395, PDR-UPLINK-RETRY D4, D5): while waiting, a "down" seen
+# since the last attempt started and then "up" make the next try due at
+# once (at least a pass after the last attempt ended); while the network
+# is proven down no attempt runs (one at least every BACKOFF[-1] seconds,
+# in case "down" is wrong); a failure the network caused keeps the backoff
 recover_attempt() {
-    ((W_NOW >= W_NEXT_TRY)) || return 0
+    if ((W_NOW < W_NEXT_TRY)); then
+        tw_uplink_note
+        [[ $W_UPLINK_STATE == up ]] && ((W_UPLINK_DOWN == 1)) || return 0
+        ((W_NOW - W_LAST_ATTEMPT_END >= TW_INTERVAL)) || return 0
+        tw_uplink_returned
+        W_NEXT_TRY=$W_NOW
+    fi
     if ! tw_setting_enabled; then
         tw_log INFO "off (DEAD_PEER_RECOVERY=false); stopping"
         W_STATE=off
@@ -736,7 +759,19 @@ recover_attempt() {
         tw_log INFO "recovering after a server route restore; not reconnecting now"
         return 0
     fi
-    local ks=off rc=0
+    local ks=off rc=0 post="" delay
+    local down_before=$W_UPLINK_DOWN at_before=$W_LAST_ATTEMPT_AT end_before=$W_LAST_ATTEMPT_END
+    tw_uplink_note
+    if [[ $W_UPLINK_STATE == down ]] && ((W_NOW - W_LAST_ATTEMPT_AT < BACKOFF[-1])); then
+        if ((down_before == 0)); then
+            tw_log INFO "no network (no default route, or the gateway doesn't answer): not trying now"
+        fi
+        return 0
+    fi
+    if [[ $W_UPLINK_STATE != down ]]; then
+        ((down_before == 0)) || tw_uplink_returned
+        W_UPLINK_DOWN=0
+    fi
     if tw_kill_switch_enabled; then
         ks=on
         tw_kill_switch_refresh || tw_log WARN "the kill switch refresh failed; reconnecting anyway"
@@ -745,29 +780,81 @@ recover_attempt() {
         tw_set_state fallback
     fi
     W_ATTEMPT=$((W_ATTEMPT + 1))
+    W_LAST_ATTEMPT_AT=$W_NOW
     tw_reconnect || rc=$?
+    # Right after a failure, before the clock moves on: did the network go?
+    if [[ $rc != 0 && $rc != 75 ]]; then
+        tw_uplink_note
+        post=$W_UPLINK_STATE
+    fi
     # The attempt takes minutes: the clock for the suspend check restarts
     tw_now
     W_LAST_PASS=$W_NOW
+    W_LAST_ATTEMPT_END=$W_NOW
     case $rc in
         0)
             W_NEXT_TRY=0
+            W_UPLINK_DOWN=0
             ;;
         75)
             W_ATTEMPT=$((W_ATTEMPT - 1))
+            W_UPLINK_DOWN=$down_before
+            W_LAST_ATTEMPT_AT=$at_before
+            W_LAST_ATTEMPT_END=$end_before
             tw_log INFO "another reconnect is running; trying again at the next pass"
             ;;
         *)
-            local delay=${BACKOFF[W_BACKOFF_IDX]:-${BACKOFF[-1]}}
-            ((W_BACKOFF_IDX < ${#BACKOFF[@]} - 1)) && W_BACKOFF_IDX=$((W_BACKOFF_IDX + 1))
+            delay=${BACKOFF[W_BACKOFF_IDX]:-${BACKOFF[-1]}}
+            if [[ $post == down ]]; then
+                tw_log INFO "attempt $W_ATTEMPT failed with no network; next try in $delay s (the backoff is kept)"
+            else
+                ((W_BACKOFF_IDX < ${#BACKOFF[@]} - 1)) && W_BACKOFF_IDX=$((W_BACKOFF_IDX + 1))
+                tw_log INFO "attempt $W_ATTEMPT failed; next try in $delay s"
+            fi
             W_NEXT_TRY=$((W_NOW + delay))
-            tw_log INFO "attempt $W_ATTEMPT failed; next try in $delay s"
             ;;
     esac
     if [[ $ks == off && $W_ATTEMPT -eq 1 && $rc -ne 0 && $rc -ne 75 ]]; then
         tw_dns_check
     fi
     return 0
+}
+
+# The uplink check, remembering a "down" until the next attempt starts
+tw_uplink_note() {
+    tw_uplink_state
+    if [[ $W_UPLINK_STATE == down ]]; then
+        W_UPLINK_DOWN=1
+        W_RETURN_SAID=0
+    fi
+    return 0
+}
+
+# Said once per return of the uplink
+tw_uplink_returned() {
+    if ((W_RETURN_SAID == 0)); then
+        tw_log INFO "the uplink works again: trying now"
+        W_RETURN_SAID=1
+    fi
+    return 0
+}
+
+# A recovery begins (the fast rule, the 90 s rule, a take-over): the
+# uplink memory starts over, and so does the 300 s safety
+tw_recovery_begins() {
+    W_RECOVERING=1
+    W_UPLINK_DOWN=0
+    W_RETURN_SAID=0
+    W_LAST_ATTEMPT_END=0
+    W_LAST_ATTEMPT_AT=$W_NOW
+}
+
+# No recovery any more (a new session, traffic again)
+tw_uplink_memory_clear() {
+    W_UPLINK_DOWN=0
+    W_RETURN_SAID=0
+    W_LAST_ATTEMPT_END=0
+    W_LAST_ATTEMPT_AT=0
 }
 
 # === THE LOOP ===

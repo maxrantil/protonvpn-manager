@@ -130,6 +130,13 @@ steps() {
             [[ ! -e $W/hs_age ]] || cat "$W/hs_age"
         }
         tw_uplink_ok() { [[ ! -e $W/uplink_down ]]; }
+        # The uplink state (#395): $W/uplink holds up, down or unknown
+        # (default up); every check is traced
+        tw_uplink_state() {
+            W_UPLINK_STATE=up
+            [[ ! -e $W/uplink ]] || read -r W_UPLINK_STATE < "$W/uplink"
+            trace "uplink $W_UPLINK_STATE"
+        }
         tunnel_gateway_probe() {
             local rc
             read -r rc < "$W/probe_rc"
@@ -297,6 +304,8 @@ recover() {
             local rc=1
             [[ -e $W/reconnect_rc ]] && read -r rc < "$W/reconnect_rc"
             trace "reconnect state=$W_STATE"
+            # The uplink changes during the attempt
+            [[ ! -e $W/uplink_after ]] || command cp -f "$W/uplink_after" "$W/uplink"
             return "$rc"
         }
         attempt() { echo "$1.00 0.00" > "$W/uptime"; tw_now; recover_attempt; echo "$1:$W_ACTION:$W_STATE:att=$W_ATTEMPT:next=$W_NEXT_TRY"; }
@@ -956,6 +965,125 @@ out=$(env -i PATH="$W/upbin:/usr/bin:/bin" W="$W" WATCH="$WATCH" UTILS="$UTILS" 
 check "fast rule: the kill switch on, the ping dropped, ARP answering: eligible" "$out" bash -c '[[ $(head -1 <<< "$0") == eligible ]]' "$out"
 check "fast rule: the kill switch off, only ARP answering: not eligible (the ping decides)" "$out" bash -c '[[ $(tail -1 <<< "$0") == not ]]' "$out"
 st_reset
+
+echo -e "${T_BLUE}Retry when the uplink returns (#395, PDR-UPLINK-RETRY D3-D5)${T_NC}"
+# In recover: $W/uplink is the uplink's state now; $W/uplink_after its
+# state once an attempt has run. attempt prints t:action:state:att=N:next=T
+mem() { echo 'echo "mem=$W_UPLINK_DOWN idx=$W_BACKOFF_IDX"'; }
+ups() { grep -c '^uplink' "$1/trace" 2> /dev/null || true; }
+reconnects() { grep -c '^reconnect' "$1/trace" 2> /dev/null || true; }
+
+W=$(new_world)
+echo down > "$W/uplink"
+out=$(recover "$W" 'attempt 100; '"$(mem)")
+check "skip: the network proven down when an attempt is due: no attempt, next try still due" "$out" \
+    bash -c '[[ $0 == *"100:none:not-passing:att=0:next=0"* && $0 == *"mem=1"* ]] && ! grep -q "^reconnect" "$1"' "$out" "$W/trace"
+check "skip: no kill switch step, no state change, and it says why" "$(cat "$W/trace")" \
+    bash -c '! grep -qE "^(ks-check|ks-refresh)" "$0" && grep -q "no network (no default route, or the gateway doesn.t answer): not trying now" "$0"' "$W/trace"
+W=$(new_world)
+echo down > "$W/uplink"
+out=$(recover "$W" 'attempt 100; attempt 115; attempt 130')
+check "skip: said once per outage, not every pass" "$(cat "$W/trace")" test "$(grep -c 'not trying now' "$W/trace")" = 1
+W=$(new_world)
+echo down > "$W/uplink"
+out=$(recover "$W" 'W_LAST_ATTEMPT_AT=100; attempt 100; attempt 385; attempt 400; '"$(mem)")
+check "safety: while down, an attempt still runs once 300 s have passed since the last" "$out" \
+    bash -c '[[ $0 == *"385:none:not-passing:att=0:"* && $0 == *"400:none:fallback:att=1:next=460"* ]]' "$out"
+check "safety: that attempt failing with no network keeps the backoff" "$out $(cat "$W/trace")" \
+    bash -c '[[ $0 == *"idx=0"* ]] && grep -q "attempt 1 failed with no network; next try in 60 s (the backoff is kept)" "$1"' "$out" "$W/trace"
+
+W=$(new_world)
+echo down > "$W/uplink_after"
+out=$(recover "$W" 'attempt 100; '"$(mem)"'; echo up > "$W/uplink"; rm -f "$W/uplink_after"; attempt 115; '"$(mem)")
+check "no-network failure: down after a failed attempt: the backoff kept, next try +60 s, counted" "$out" \
+    bash -c '[[ $0 == *"100:none:fallback:att=1:next=160"* && $0 == *"mem=1 idx=0"* ]]' "$out"
+check "return: the uplink up again while waiting: it says so and tries in that pass" "$out $(cat "$W/trace")" \
+    bash -c '[[ $0 == *"115:none:fallback:att=2:"* ]] && grep -q "the uplink works again: trying now" "$1"' "$out" "$W/trace"
+check "return: an early attempt that fails with the uplink up is ordinary: the backoff advances" "$out" \
+    bash -c '[[ $(tail -1 <<< "$0") == "mem=0 idx=1" ]]' "$out"
+
+W=$(new_world)
+echo down > "$W/uplink_after"
+out=$(recover "$W" 'attempt 100; echo up > "$W/uplink"; rm -f "$W/uplink_after"; W_LAST_ATTEMPT_END=105; attempt 115; attempt 120')
+check "floor: an early try waits until a pass after the last attempt ended" "$out" \
+    bash -c '[[ $0 == *"115:none:fallback:att=1:next=160"* && $0 == *"120:none:fallback:att=2:"* ]]' "$out"
+
+W=$(new_world)
+echo down > "$W/uplink_after"
+out=$(recover "$W" 'attempt 100; echo unknown > "$W/uplink"; rm -f "$W/uplink_after"; attempt 115; attempt 130')
+check "unknown never brings an attempt forward" "$out" \
+    bash -c '[[ $0 == *"115:none:fallback:att=1:next=160"* && $0 == *"130:none:fallback:att=1:next=160"* ]]' "$out"
+
+for st in up unknown; do
+    W=$(new_world)
+    echo "$st" > "$W/uplink"
+    out=$(recover "$W" 'attempt 100; attempt 160; attempt 280; attempt 580; '"$(mem)")
+    check "ordinary failures with the uplink $st: today's backoff, 60, 120, 300 s" "$out" \
+        bash -c '[[ $0 == *"160:none:fallback:att=2:next=280"* && $0 == *"280:none:fallback:att=3:next=580"* && $0 == *"idx=2"* ]]' "$out"
+done
+
+W=$(new_world)
+echo down > "$W/uplink_after"
+out=$(recover "$W" 'attempt 100; echo up > "$W/uplink"; rm -f "$W/uplink_after"; touch "$W/speedtest"; attempt 115; rm -f "$W/speedtest"; attempt 130')
+check "a gate holding the early try: still due at the next pass, said once" "$out $(cat "$W/trace")" \
+    bash -c '[[ $0 == *"115:none:fallback:att=1:next=115"* && $0 == *"130:none:fallback:att=2:"* && $(grep -c "the uplink works again" "$1") == 1 ]]' "$out" "$W/trace"
+
+W=$(new_world)
+echo down > "$W/uplink_after"
+out=$(recover "$W" 'attempt 100; echo up > "$W/uplink"; rm -f "$W/uplink_after"; echo 75 > "$W/reconnect_rc"; attempt 115; '"$(mem)"'; echo "end=$W_LAST_ATTEMPT_END"; rm -f "$W/reconnect_rc"; attempt 130')
+check "rc 75 on the early try: not counted, the memory and the times as before, tried again next pass" "$out" \
+    bash -c '[[ $0 == *"115:none:fallback:att=1:next=115"* && $0 == *"mem=1 idx=0"* && $0 == *"end=100"* && $0 == *"130:none:fallback:att=2:"* ]]' "$out"
+
+W=$(new_world)
+echo down > "$W/uplink"
+echo 0 > "$W/reconnect_rc"
+out=$(recover "$W" 'W_LAST_ATTEMPT_AT=-1000; attempt 100; '"$(mem)")
+check "rc 0 after a check that said down: recovered, the memory cleared" "$out" \
+    bash -c '[[ $0 == *"100:none:fallback:att=1:next=0"* && $0 == *"mem=0"* ]]' "$out"
+
+W=$(new_world)
+out=$(recover "$W" 'attempt 100 > /dev/null; : > "$W/trace"; attempt 115 > /dev/null; echo "waiting=$(grep -c "^uplink" "$W/trace")"; : > "$W/trace"; attempt 160 > /dev/null; echo "attempt=$(grep -c "^uplink" "$W/trace")"')
+check "checks: one per waiting pass, one before and one after a failed attempt" "$out" \
+    bash -c '[[ $0 == *"waiting=1"* && $0 == *"attempt=2"* ]]' "$out"
+
+W=$(new_world)
+touch "$W/ks_on"
+echo down > "$W/uplink"
+out=$(recover "$W" 'attempt 100')
+check "kill switch on, skipped: no refresh, no reconnecting state" "$out $(cat "$W/trace")" \
+    bash -c '[[ $0 == *"100:none:not-passing:"* ]] && ! grep -qE "^(ks-check|ks-refresh)" "$1"' "$out" "$W/trace"
+W=$(new_world)
+touch "$W/ks_on"
+echo down > "$W/uplink_after"
+out=$(recover "$W" 'attempt 100; echo up > "$W/uplink"; rm -f "$W/uplink_after"; attempt 115')
+check "kill switch on, early try: reconnecting, never fallback" "$out $(cat "$W/trace")" \
+    bash -c '[[ $0 == *"115:none:reconnecting:att=2"* ]] && ! grep -q "state=fallback" "$1"' "$out" "$W/trace"
+
+W=$(new_world)
+echo down > "$W/uplink_after"
+out=$(recover "$W" 'attempt 100')
+check "kill switch off: the first-attempt DNS check runs after a no-network failure too" "$(cat "$W/trace")" grep -q "^dns-check" "$W/trace"
+
+# Flapping: down in even passes, up in odd ones (keyed on the time)
+W=$(new_world)
+out=$(recover "$W" 'for ((t = 100; t <= 385; t += 15)); do if (((t / 15) % 2 == 0)); then echo down > "$W/uplink"; else echo up > "$W/uplink"; fi; attempt $t > /dev/null; done; echo "att=$W_ATTEMPT"')
+check "flapping: at most one attempt per two passes" "$out" \
+    bash -c 'n=${0##*att=}; ((n >= 1 && n <= 10))' "$out"
+
+# Resets, through steps: the memory set, then the event
+W=$(new_world)
+echo 1797500000:wg > "$W/sid"
+out=$(wgsteps "$W" 'pass 0 10 10 > /dev/null; W_UPLINK_DOWN=1; W_LAST_ATTEMPT_END=5; pass 15 10 10 0 1797600000:wg > /dev/null; echo "adopt=$W_UPLINK_DOWN/$W_LAST_ATTEMPT_END"
+    W_RECOVERING=1; W_UPLINK_DOWN=1; pass 30 20 20 > /dev/null; echo "traffic=$W_UPLINK_DOWN"
+    W_RECOVERING=1; W_UPLINK_DOWN=1; pass 200 20 20 1 > /dev/null; echo "resume=$W_UPLINK_DOWN/$W_LAST_ATTEMPT_AT"
+    W_RECOVERING=0; W_UPLINK_DOWN=1; tw_failed_reconnect_recent() { true; }; pass 215 20 20 0 none > /dev/null; echo "takeover=$W_UPLINK_DOWN/$W_LAST_ATTEMPT_AT/$W_RECOVERING"')
+check "reset: adopting a session clears the memory" "$out" has "$out" "adopt=0/0"
+check "reset: the tunnel passing traffic again clears it" "$out" has "$out" "traffic=0"
+check "reset: a resume clears it and starts the 300 s safety over" "$out" has "$out" "resume=0/200"
+check "reset: a take-over begins a recovery with it cleared" "$out" has "$out" "takeover=0/215/1"
+W=$(new_world)
+out=$(fast_run "$W" 181 'fail 1015; fail 1030; echo "begin=$W_LAST_ATTEMPT_AT"')
+check "a recovery begun by the fast rule starts the 300 s safety then" "$out" has "$out" "begin=1030"
 
 echo -e "${T_BLUE}The reconnect: lock and descriptors (PDR D1, D4)${T_NC}"
 W=$(new_world)
