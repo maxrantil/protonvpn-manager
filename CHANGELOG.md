@@ -260,6 +260,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`NO_COLOR` is honoured by every command** (#174). About 130 colour
+  codes were written straight into `vpn-connector`, `vpn-manager`, `vpn` and
+  `vpn-utils`, so they were printed whatever `NO_COLOR` said. They now go
+  through `vpn-colors`. Without `NO_COLOR` the output is byte for byte the
+  same.
 - **The fast WireGuard dead-peer rule with the kill switch on** (#395): the
   rule (#392) needs the router to answer, and the kill switch dropped the
   ping it sent, so the rule never fired with the kill switch on. When the
