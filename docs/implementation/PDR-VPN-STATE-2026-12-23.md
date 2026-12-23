@@ -670,6 +670,52 @@ Re-review of v0.2:
 | code-quality-analyzer | 4.3 | `%n` compared per record, a rescan, a "changing" place; test 6 made consistent; `BASH_SOURCE`; `LC_ALL=C`; the guarded calls; the test hooks noted |
 | documentation-knowledge-manager | 4.5 | test 6; the doctor line as in PRD Q4; empty groups; each removal printed |
 
-## 11. Approval
+## 11. Implementation notes (2026-12-23)
+
+- **Process budget:** a stat per place plus one for the profile's size:
+  5, not the "4 + old directories + 2" of §6 item 16. `realpath` resolves
+  the profile and the locations directory in one call. The test counts
+  `stat`, `find`, `sha256sum` and `awk`.
+- **No bounded regex repeats:** bash compiles the regex at every match, and
+  `{0,199}` made classification 1.1 ms a name. Names are checked with an
+  unbounded class plus a length test, and suffixes with string operations.
+  On the worst input (§5), `list` went from 1.36 s to 0.6 s.
+- **`locations/`:** it needs no access for others (750 is fine), as `vpn
+  doctor`'s permission check says. 700 would have made list and the
+  doctor disagree.
+- **`state_problem_count --no-config`:** the doctor leaves out the config
+  directory and its files, which its own file-permissions check reports.
+  A config directory at 755 is then one warning, not two.
+- **The doctor's tests** expect 7 checks, and their sandbox now sets
+  `XDG_CACHE_HOME` and `XDG_RUNTIME_DIR`.
+- **On Doctor Hubert's machine:**
+  - `vpn state` takes 0.2 s;
+  - all ten older-version entries are found, and the two backups show as
+    unknown;
+  - it found one real problem: `reconnect.log` at 644, left by an older
+    version.
+
+**Review of the code (2026-12-23):**
+
+| Agent | Score | Applied |
+| --- | --- | --- |
+| code-quality-analyzer | 4.0 | must-fix: an empty `speedtest.*` leftover failed at removal, because the glob options were restored after the scan (`_state_only_files` sets its own). Also: `cnt` no longer both scalar and array; a relative `last_profile` is refused; the lock is opened under `umask 077`; the cache header read takes a last line without newline |
+| security-validator | 4.0 | must-fix: only older versions' rows are removed as directories (a "log" that is a directory is never removed); a directory on another device than its place, or a mount point (read from `/proc/self/mountinfo`, no `mountpoint(1)` needed), is refused. Also: content reads capped at 1 MiB and 4096-byte lines; root refused in `state_clean` and `_state_remove_place` too; places must be absolute paths; the lock's open and busy failures say different things; pids without a leading zero |
+| test-automation-qa | 3.5 | must-fix: three tests couldn't fail (the lock check now uses a `flock` shim; the `last_profile` tests match the hash and assert their text; the table test takes its names from `src/` and `etc/`). Also: the holder `exec`s its `sleep`; the prompt tests assert the prompt; the unusual names are checked one by one and survive `clean --all`; a dead registry and empty or dotfile-only speedtest leftovers through `clean`; the hooks disarm themselves |
+
+Four mutants (the speedtest branch always taken, the outside-locations and
+1 MiB checks off, directories removable in any group) each now fail one
+test.
+
+Not applied:
+
+- **`LC_ALL=C` around the character classes:** bash ≥ 5 uses ASCII ranges
+  in globs (`globasciiranges`), and glibc ≥ 2.28 uses code-point ranges in
+  regexes.
+- **A FIFO swapped in between the type check and a content read:** the
+  read would block, but only your own `vpn state`, on a file you swapped
+  yourself.
+
+## 12. Approval
 
 Approved 2026-12-23 by Doctor Hubert (v0.3), with deviations X1–X4.

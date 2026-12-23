@@ -113,7 +113,8 @@ run_doctor() {
 	local pids="$1"
 	shift
 	OUT=$(env -u VPN_CONFIG_DIR -u LOCATIONS_DIR HOME="$WORK/home" \
-		XDG_STATE_HOME="$WORK/home/.local/state" PATH="$WORK/bin:$PATH" \
+		XDG_STATE_HOME="$WORK/home/.local/state" XDG_CACHE_HOME="$WORK/home/.cache" \
+		XDG_RUNTIME_DIR="$WORK/run" PATH="$WORK/bin:$PATH" \
 		FAKE_OPENVPN_PIDS="$pids" FAKE_PGREP_BROKEN="${FAKE_PGREP_BROKEN:-}" \
 		FAKE_DNS_GUARD="${FAKE_DNS_GUARD:-}" FAKE_TUN0="${FAKE_TUN0:-}" NO_COLOR=1 \
 		VPN_WATCH_STATE_FILE="$WORK/watch-state" VPN_SESSION_DIR="$WORK/session" STATE="$WORK" \
@@ -124,10 +125,10 @@ run_doctor() {
 
 expect_complete_run() {
 	local name="$1"
-	if [[ $OUT == *"[6/6]"* && $OUT == *"Diagnostic Summary"* ]]; then
-		test_pass "$name: all 6 checks and the summary are printed"
+	if [[ $OUT == *"[7/7]"* && $OUT == *"Diagnostic Summary"* ]]; then
+		test_pass "$name: all 7 checks and the summary are printed"
 	else
-		test_fail "$name: all 6 checks and the summary are printed" "rc=$RC; last lines:\n$(tail -5 <<< "$OUT")"
+		test_fail "$name: all 7 checks and the summary are printed" "rc=$RC; last lines:\n$(tail -5 <<< "$OUT")"
 	fi
 }
 

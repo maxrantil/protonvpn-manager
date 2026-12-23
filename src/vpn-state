@@ -1,0 +1,977 @@
+#!/bin/bash
+# ABOUTME: vpn state (#186): list, locate and clean the files the tool keeps on disk
+# ABOUTME: Sourced library; one table of names; removes only caches, logs, leftovers and listed older-version files, never as root
+
+# Everything here runs as you, never as root (state_main refuses root before
+# any path is used): a race can then reach only files you could remove
+# anyway. Names are removable only from the table below (or the leftover
+# rules); anything else is listed and never removed. Functions never rely on
+# errexit: they run inside `set -euo pipefail` callers (vpn, vpn-doctor).
+
+# Dependencies from this file's own directory (the validators of the
+# quarantine list and the throughput history)
+_STATE_LIB_DIR=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
+if [[ -f $_STATE_LIB_DIR/vpn-quarantine ]]; then
+    # shellcheck source=src/vpn-quarantine
+    source "$_STATE_LIB_DIR/vpn-quarantine"
+fi
+if [[ -f $_STATE_LIB_DIR/vpn-throughput ]]; then
+    # shellcheck source=src/vpn-throughput
+    source "$_STATE_LIB_DIR/vpn-throughput"
+fi
+
+# The catalogue: place|name|group|remover. Places: K config, S state,
+# C cache, R runtime. Removers: never, clean (vpn state clean), all (clean
+# --all). Settings, connection state, history and locks are never removed,
+# whatever this table says (_state_protected).
+_STATE_TABLE='K|config|settings|never
+K|vpn-credentials.txt|settings|never
+K|credentials.txt|settings|never
+K|locations|settings|never
+S|last_profile|connection|never
+S|last_profile.sha256|connection|never
+S|kill_switch.state|connection|never
+S|tailscale-dns-paused|connection|never
+S|quarantine|history|never
+S|throughput.tsv|history|never
+S|vpn_profiles.cache.lock|locks|never
+S|vpn_performance.cache.lock|locks|never
+S|throughput.tsv.lock|locks|never
+S|quarantine.lock|locks|never
+S|vpn_connect.log|logs|all
+S|vpn_manager.log|logs|all
+S|vpn_errors.log|logs|all
+S|reconnect.log|logs|all
+S|sleep-hook.log|logs|all
+S|vpn_profiles.cache|caches|clean
+S|vpn_performance.cache|caches|clean
+S|openvpn.log|old|all
+S|reconnect.attempts|old|all
+S|reconnect.lock|old|all
+C|external_ip.cache|caches|clean
+C|credentials|old|all
+C|sessions|old|all
+C|locks|old|all
+C|migration-backup|old|all
+C|totp-used-codes|old|all
+C|rate-limit-state|old|all
+C|rate-limit.log|old|all
+R|vpn_manager.lock|locks|never
+R|vpn_connect.lock|locks|never
+R|vpn_speedtest.lock|locks|never'
+
+# The groups in display order, and their headings
+_STATE_GROUPS=(settings connection history logs caches locks leftovers old unknown system)
+declare -gA _STATE_GROUP_TITLE=(
+    [settings]="Settings" [connection]="Connection state" [history]="History" [logs]="Logs"
+    [caches]="Caches" [locks]="Locks" [leftovers]="Leftovers" [old]="Older versions"
+    [unknown]="Unknown" [system]="System (root)"
+)
+declare -gA _STATE_PLACE_LABEL=([K]=config [S]=state [C]=cache [R]=runtime [Y]=system)
+
+# A name the tool could have made (and at most 200 bytes: _state_safe_name):
+# anything else is unknown, never removed. No bounded repeat: bash compiles
+# the regex at every match, and {0,199} makes that slow.
+_STATE_SAFE_NAME='^[A-Za-z0-9][A-Za-z0-9._-]*$'
+_state_safe_name() {
+    [[ ${#1} -le 200 && $1 =~ $_STATE_SAFE_NAME ]]
+}
+
+# Parse the table into _STATE_CAT_GROUP and _STATE_CAT_REMOVER ("K/name")
+_state_load_table() {
+    declare -gA _STATE_CAT_GROUP=() _STATE_CAT_REMOVER=()
+    local key name group remover
+    while IFS='|' read -r key name group remover; do
+        [[ -n $key ]] || continue
+        _STATE_CAT_GROUP["$key/$name"]=$group
+        _STATE_CAT_REMOVER["$key/$name"]=$remover
+    done <<< "$_STATE_TABLE"
+    return 0
+}
+_state_load_table
+
+# True when the table is well formed: four fields, a known place, group and
+# remover, no name twice, and protected groups never removable
+state_table_check() {
+    local line key name group remover rest
+    local -A seen=()
+    while IFS= read -r line; do
+        IFS='|' read -r key name group remover rest <<< "$line"
+        [[ -z $rest && -n $remover ]] || return 1
+        [[ $key == [KSCR] ]] && _state_safe_name "$name" || return 1
+        [[ -n ${_STATE_GROUP_TITLE[$group]:-} && $remover =~ ^(never|clean|all)$ ]] || return 1
+        [[ -z ${seen["$key/$name"]:-} ]] || return 1
+        seen["$key/$name"]=1
+        if _state_protected "$group" && [[ $remover != never ]]; then
+            return 1
+        fi
+    done <<< "$_STATE_TABLE"
+    return 0
+}
+
+# Groups that are never removed
+_state_protected() {
+    [[ $1 =~ ^(settings|connection|history|locks|unknown|system)$ ]]
+}
+
+# The places as the scripts resolve them (STATE_PLACE: K S C R), and root's
+# runtime directories (listed only; their root is replaceable only in tests)
+declare -gA STATE_PLACE=()
+_state_paths() {
+    local home=${HOME:-}
+    STATE_PLACE[K]=${VPN_CONFIG_DIR:-$home/.config/vpn}
+    STATE_PLACE[S]=${XDG_STATE_HOME:-$home/.local/state}/vpn
+    STATE_PLACE[C]=${XDG_CACHE_HOME:-$home/.cache}/vpn
+    STATE_PLACE[R]=${XDG_RUNTIME_DIR:-/run/user/$UID}/vpn
+    local root=/run
+    if [[ ${VPN_STATE_TEST:-} == 1 && -n ${VPN_STATE_SYSTEM_ROOT:-} ]]; then
+        root=$VPN_STATE_SYSTEM_ROOT
+    fi
+    STATE_SYS_RUN=$root/protonvpn-manager
+    STATE_SYS_SESSION=$root/protonvpn-manager-session
+    STATE_SYS_WATCH=$root/protonvpn-manager-watch
+}
+
+# Test hooks: empty here. They exist only so the tests can change the tree
+# between the glob and stat (_state_before_stat <key> <place>) and between
+# the plan and the removals (_state_before_remove). Keep them.
+_state_before_stat() { return 0; }
+_state_before_remove() { return 0; }
+
+# stat's %F as one letter: f file, d directory, l symlink, o other
+_state_type() {
+    case $1 in
+        "regular file" | "regular empty file") REPLY=f ;;
+        directory) REPLY=d ;;
+        "symbolic link") REPLY=l ;;
+        *) REPLY=o ;;
+    esac
+}
+
+# Classify an entry into STATE_GROUP, STATE_REMOVER and STATE_NOTE (no
+# subshell). Args: key name type mode uid mtime (type: f d l o)
+state_classify() {
+    local key=$1 name=$2 type=$3 mode=$4 uid=$5 mtime=$6 age base suffix pid
+    STATE_GROUP=unknown STATE_REMOVER=never STATE_NOTE="not the tool's: never removed"
+    age=$((_STATE_NOW - mtime))
+    if ! _state_safe_name "$name"; then
+        STATE_NOTE="an unusual name: never removed"
+        return 0
+    fi
+    if [[ -n ${_STATE_CAT_GROUP["$key/$name"]:-} ]]; then
+        STATE_GROUP=${_STATE_CAT_GROUP["$key/$name"]}
+        STATE_REMOVER=${_STATE_CAT_REMOVER["$key/$name"]}
+        STATE_NOTE=""
+        [[ $STATE_GROUP == old ]] && STATE_NOTE="older version, removed by clean --all"
+        # Only the older versions' directories are removed as directories:
+        # a directory where the tool keeps a file is never removed
+        if [[ $type == d && $STATE_GROUP != old ]]; then
+            STATE_REMOVER=never
+            [[ $STATE_GROUP == settings ]] || STATE_NOTE="a directory where the tool keeps a file: never removed"
+        fi
+        return 0
+    fi
+    case $key in
+        S | C)
+            # A temp file of an interrupted write: <known name>.<mktemp suffix>
+            base=${name%.*} suffix=${name##*.}
+            if [[ $name == *.* && (${#suffix} -eq 6 || ${#suffix} -eq 10) && $suffix =~ ^[A-Za-z0-9]+$ ]]; then
+                if [[ -n ${_STATE_CAT_GROUP["$key/$base"]:-} && $suffix == *[A-Z]* && $suffix == *[a-z]* &&
+                    $suffix == *[0-9]* && $type == f && $mode == 600 && $uid == "$EUID" ]]; then
+                    _state_leftover "$age" "left by an interrupted write"
+                fi
+            fi
+            ;;
+        R)
+            pid=${name#temp-registry-}
+            pid=${pid%.lock}
+            if [[ $name == temp-registry-* && ${#pid} -le 10 && $pid =~ ^[1-9][0-9]*$ ]]; then
+                # Its contents (a list of paths) are never read
+                if [[ $type == f && $uid == "$EUID" && ! -d /proc/$pid ]]; then
+                    STATE_GROUP=leftovers STATE_REMOVER=clean
+                    STATE_NOTE="the temp-file registry of a command that has gone"
+                fi
+            elif [[ $name == measure.?????? && ${name#measure.} =~ ^[A-Za-z0-9]+$ && $type == f && $uid == "$EUID" ]]; then
+                _state_leftover "$age" "left by an interrupted speedtest"
+            elif [[ $name == speedtest.?????? && ${name#speedtest.} =~ ^[A-Za-z0-9]+$ && $type == d && $uid == "$EUID" ]] &&
+                _state_only_files "${STATE_PLACE[R]}/$name"; then
+                _state_leftover "$age" "holds the last_profile copy of an interrupted speedtest"
+            fi
+            ;;
+    esac
+    return 0
+}
+
+# A leftover: removable by clean once older than 600 s, else being written
+_state_leftover() {
+    STATE_GROUP=leftovers
+    if (($1 > 600)); then
+        STATE_REMOVER=clean STATE_NOTE=$2
+    else
+        STATE_REMOVER=never STATE_NOTE="being written"
+    fi
+}
+
+# True if a directory holds only regular files (hidden ones included; an
+# empty directory does). Sets its own glob options: it runs at the scan and
+# again at removal.
+_state_only_files() {
+    local f rc=0 restore
+    restore=$(shopt -p nullglob dotglob) || true
+    shopt -s nullglob dotglob
+    for f in "$1"/*; do
+        if [[ ! -f $f || -L $f ]]; then
+            rc=1
+            break
+        fi
+    done
+    eval "$restore"
+    return "$rc"
+}
+
+# Append one record to every ST_* array at once (they stay the same length).
+# Args: key name size mtime mode uid dev type group remover problem fix note
+_state_add() {
+    ST_KEY+=("$1")
+    ST_NAME+=("$2")
+    ST_SIZE+=("$3")
+    ST_MTIME+=("$4")
+    ST_MODE+=("$5")
+    ST_UID+=("$6")
+    ST_DEV+=("$7")
+    ST_TYPE+=("$8")
+    ST_GROUP+=("$9")
+    ST_REMOVER+=("${10}")
+    ST_PROBLEM+=("${11}")
+    ST_FIX+=("${12}")
+    ST_NOTE+=("${13}")
+    ST_INDEX["$1/$2"]=$((${#ST_KEY[@]} - 1))
+}
+
+# Add a problem (and its fix) to record $1
+_state_problem() {
+    if [[ -n ${ST_PROBLEM[$1]} ]]; then
+        ST_PROBLEM[$1]+="; $2"
+        ST_FIX[$1]+="; $3"
+    else
+        ST_PROBLEM[$1]=$2
+        ST_FIX[$1]=$3
+    fi
+}
+
+# The path of record $1, and its display form (escaped if unusual)
+_state_path() {
+    REPLY=${STATE_PLACE[${ST_KEY[$1]}]}/${ST_NAME[$1]}
+}
+_state_display() {
+    local name=${ST_NAME[$1]}
+    _state_safe_name "$name" || printf -v name '%q' "$name"
+    REPLY=${_STATE_PLACE_LABEL[${ST_KEY[$1]}]}/$name
+}
+
+# Owner: not yours and older than 60 s (a root hook may be between creating
+# a file and giving it to you)
+_state_owner_check() {
+    local i=$1
+    if [[ ${ST_UID[i]} != "$EUID" ]] && ((_STATE_NOW - ST_MTIME[i] > 60)); then
+        _state_path "$i"
+        _state_problem "$i" "owner: not yours" "sudo chown ${USER:-$(id -un)}: $(printf '%q' "$REPLY")"
+    fi
+    return 0
+}
+
+# Type, mode and owner of a record in a group the tool uses
+_state_check_entry() {
+    local i=$1 want=f mode=600 path
+    _state_path "$i"
+    printf -v path '%q' "$REPLY"
+    [[ ${ST_KEY[i]} == K && ${ST_NAME[i]} == locations ]] && want=d
+    if [[ ${ST_TYPE[i]} == l ]]; then
+        _state_problem "$i" "a symlink" "rm $path (the tool writes it again)"
+        return 0
+    fi
+    if [[ ${ST_TYPE[i]} != "$want" ]]; then
+        _state_problem "$i" "not a regular file" "rm -r $path (the tool writes it again)"
+        return 0
+    fi
+    # The profiles directory needs only no access for others (as vpn
+    # doctor's permission check says); files are 600
+    if [[ $want == d ]]; then
+        if [[ ${ST_MODE[i]} != *0 ]]; then
+            _state_problem "$i" "mode ${ST_MODE[i]}, open to others" "chmod 700 $path"
+        fi
+    elif [[ ${ST_MODE[i]} != "$mode" ]]; then
+        _state_problem "$i" "mode ${ST_MODE[i]}, should be $mode" "chmod $mode $path"
+    fi
+    _state_owner_check "$i"
+    return 0
+}
+
+# Line numbers as "line 2" or "lines 2, 4"
+_state_lines() {
+    local n=$1
+    shift
+    local list=$*
+    list=${list// /, }
+    if ((n == 1)); then
+        REPLY="line $list"
+    else
+        REPLY="lines $list"
+        ((n > $#)) && REPLY+=" (of $n)"
+    fi
+}
+
+# True if record $1 exists and may be read: a regular file (not a symlink)
+# of at most 1 MiB. Larger ones get a problem and aren't read.
+_state_readable() {
+    [[ -n $1 && ${ST_TYPE[$1]} == f ]] || return 1
+    if ((ST_SIZE[$1] > 1048576)); then
+        _state_problem "$1" "over 1 MiB, not checked" "look at it, or remove it"
+        return 1
+    fi
+    return 0
+}
+
+# Content checks, only on regular files that aren't symlinks (never echoing
+# what they read: line numbers only)
+_state_content_checks() {
+    local i path line n f profile="" size=0 hash="" rp=()
+    local -a bad=()
+    local locations=${STATE_PLACE[K]}/locations
+
+    # last_profile: names a regular file under the locations directory
+    i=${ST_INDEX["S/last_profile"]:-}
+    if _state_readable "$i"; then
+        _state_path "$i"
+        line=""
+        { IFS= read -r -n 4096 line || true; } < "$REPLY" 2> /dev/null
+        line=${line%$'\r'}
+        if [[ $line != /* || $line == */../* || $line == */.. ]]; then
+            _state_problem "$i" "names no usable profile" "vpn connect (writes it again)"
+        elif [[ ! -f $line || -L $line ]]; then
+            _state_problem "$i" "names a profile that isn't there" "vpn connect (writes it again)"
+        else
+            mapfile -t rp < <(realpath -e -- "$line" "$locations" 2> /dev/null)
+            if ((${#rp[@]} != 2)) || [[ ${rp[0]} != "${rp[1]}"/* ]]; then
+                _state_problem "$i" "names a profile outside the locations directory" "vpn connect (writes it again)"
+            else
+                profile=${rp[0]}
+            fi
+        fi
+    fi
+    if [[ -n $profile ]]; then
+        size=$(stat --printf '%s' -- "$profile" 2> /dev/null) || size=0
+        if [[ ! $size =~ ^[0-9]+$ ]] || ((size > 1048576)); then
+            _state_problem "$i" "its profile is over 1 MiB (not hashed)" "check the profile, then vpn connect"
+            profile=""
+        else
+            hash=$(timeout 5 sha256sum -- "$profile" 2> /dev/null) || hash=""
+            hash=${hash%% *}
+        fi
+    fi
+
+    # last_profile.sha256: 64 hex, the profile's hash
+    i=${ST_INDEX["S/last_profile.sha256"]:-}
+    if _state_readable "$i"; then
+        _state_path "$i"
+        line=""
+        { IFS= read -r -n 4096 line || true; } < "$REPLY" 2> /dev/null
+        line=${line%$'\r'}
+        if [[ ! $line =~ ^[0-9a-f]{64}$ ]]; then
+            _state_problem "$i" "isn't a hash" "vpn connect (writes it again)"
+        elif [[ -n $profile && -n $hash && $line != "$hash" ]]; then
+            _state_problem "$i" "doesn't match the profile" "vpn connect (writes it again)"
+        fi
+    fi
+
+    # The profile cache's header (its first 10 lines)
+    i=${ST_INDEX["S/vpn_profiles.cache"]:-}
+    if _state_readable "$i"; then
+        _state_path "$i"
+        local has_dir=0 has_mtime=0
+        n=0
+        while ((n < 10)) && { IFS= read -r -n 4096 line || [[ -n $line ]]; }; do
+            n=$((n + 1))
+            [[ $line == "# CACHE_DIR="* ]] && has_dir=1
+            [[ $line == "# CACHE_MTIME="* ]] && has_mtime=1
+        done < "$REPLY" 2> /dev/null || true
+        if ((has_dir == 0 || has_mtime == 0)); then
+            _state_problem "$i" "no cache header" "vpn state clean"
+        fi
+    fi
+
+    # The quarantine list, as its reader reads it
+    i=${ST_INDEX["S/quarantine"]:-}
+    if _state_readable "$i" && declare -F quarantine_valid_name > /dev/null; then
+        _state_path "$i"
+        f=0 n=0
+        bad=()
+        while IFS= read -r line || [[ -n $line ]]; do
+            n=$((n + 1))
+            line=${line%$'\r'}
+            line=${line,,}
+            [[ -n $line ]] || continue
+            if ! quarantine_valid_name "$line"; then
+                f=$((f + 1))
+                if ((${#bad[@]} < 5)); then
+                    bad+=("$n")
+                fi
+            fi
+        done < "$REPLY" 2> /dev/null || true
+        if ((f > 0)); then
+            _state_lines "$f" "${bad[@]}"
+            _state_problem "$i" "$REPLY: not profile names" "vpn profiles restore <name>, or edit $REPLY"
+        fi
+    fi
+
+    # The throughput history (one awk pass, vpn-throughput's own rule)
+    i=${ST_INDEX["S/throughput.tsv"]:-}
+    if _state_readable "$i" && declare -F throughput_count_invalid > /dev/null; then
+        _state_path "$i"
+        line=$(throughput_count_invalid "$REPLY") || line=0
+        read -r f line <<< "$line" || true
+        if [[ $f =~ ^[0-9]+$ ]] && ((f > 0)); then
+            # shellcheck disable=SC2086  # the line numbers, one word each
+            _state_lines "$f" $line
+            _state_problem "$i" "$REPLY: not measurements" "edit or remove $REPLY"
+        fi
+    fi
+    return 0
+}
+
+# Scan one place: its own record, then one stat of all its entries, matched
+# name by name with the glob (scanned again once if anything changed)
+_state_scan_place() {
+    local key=$1 place=${STATE_PLACE[$1]} attempt i n s y a u d f ino ok
+    local -a globbed=() rn=() rs=() ry=() ra=() ru=() rd=() rf=()
+    if [[ $place != /* ]]; then
+        STATE_PLACE_STATE[$key]=bad
+        STATE_PLACE_PROBLEM[$key]="not an absolute path"
+        STATE_PLACE_FIX[$key]="set HOME and the XDG_*_HOME variables to absolute paths"
+        return 0
+    fi
+    if [[ ! -e $place && ! -L $place ]]; then
+        STATE_PLACE_STATE[$key]=missing
+        return 0
+    fi
+    if [[ -L $place || ! -d $place ]]; then
+        STATE_PLACE_STATE[$key]=bad
+        STATE_PLACE_PROBLEM[$key]="a symlink or not a directory"
+        STATE_PLACE_FIX[$key]="move it aside; the tool makes a real directory again"
+        return 0
+    fi
+    for attempt in 1 2; do
+        globbed=("$place"/*)
+        _state_before_stat "$key" "$place"
+        rn=() rs=() ry=() ra=() ru=() rd=() rf=()
+        ok=1
+        i=0
+        while IFS= read -r -d '' n && IFS= read -r -d '' s && IFS= read -r -d '' y &&
+            IFS= read -r -d '' a && IFS= read -r -d '' u && IFS= read -r -d '' d &&
+            IFS= read -r -d '' ino && IFS= read -r -d '' f; do
+            if ((i == 0)); then
+                [[ $n == "$place" ]] || ok=0
+            else
+                [[ $n == "${globbed[i - 1]}" ]] || ok=0
+            fi
+            rn+=("$n") rs+=("$s") ry+=("$y") ra+=("$a") ru+=("$u") rd+=("$d") rf+=("$f")
+            if ((i == 0)); then
+                STATE_PLACE_INO[$key]=$ino
+            fi
+            i=$((i + 1))
+        done < <(stat --printf '%n\0%s\0%Y\0%a\0%u\0%d\0%i\0%F\0' -- "$place" "${globbed[@]}" 2> /dev/null)
+        ((i == ${#globbed[@]} + 1)) || ok=0
+        ((ok == 1)) && break
+        if ((attempt == 2)); then
+            STATE_PLACE_STATE[$key]=changing
+            return 0
+        fi
+    done
+
+    # The place itself: yours, 700, named vpn (else listed, never cleaned)
+    STATE_PLACE_DEV[$key]=${rd[0]}
+    STATE_PLACE_STATE[$key]=ok
+    if [[ ${ru[0]} != "$EUID" ]]; then
+        STATE_PLACE_STATE[$key]=flawed
+        STATE_PLACE_PROBLEM[$key]="not yours"
+        STATE_PLACE_FIX[$key]="sudo chown ${USER:-$(id -un)}: $(printf '%q' "$place")"
+    elif [[ ${ra[0]} != 700 ]]; then
+        STATE_PLACE_STATE[$key]=flawed
+        STATE_PLACE_PROBLEM[$key]="mode ${ra[0]}, should be 700"
+        STATE_PLACE_FIX[$key]="chmod 700 $(printf '%q' "$place")"
+    elif [[ $key != K && ${place##*/} != vpn ]]; then
+        STATE_PLACE_STATE[$key]=flawed
+        STATE_PLACE_PROBLEM[$key]="not named vpn"
+        STATE_PLACE_FIX[$key]="check XDG_*_HOME"
+    fi
+
+    local name idx sz cnt
+    local -a ents=()
+    for ((i = 1; i < ${#rn[@]}; i++)); do
+        name=${rn[i]##*/}
+        _state_type "${rf[i]}"
+        y=$REPLY
+        state_classify "$key" "$name" "$y" "${ra[i]}" "${ru[i]}" "${ry[i]}"
+        sz=${rs[i]}
+        # An old directory: size and count in one pass, metadata only
+        if [[ $STATE_GROUP == old && $y == d ]]; then
+            sz=0 cnt=0
+            while IFS= read -r -d '' s; do
+                sz=$((sz + s))
+                cnt=$((cnt + 1))
+            done < <(find -P "${rn[i]}" -xdev -printf '%s\0' 2> /dev/null)
+            cnt=$((cnt > 0 ? cnt - 1 : 0))
+            if ((cnt == 1)); then
+                STATE_NOTE+=" (1 file)"
+            else
+                STATE_NOTE+=" ($cnt files)"
+            fi
+        fi
+        if [[ $key == K && $name == locations && $y == d ]]; then
+            ents=("${rn[i]}"/*)
+            STATE_NOTE="${#ents[@]} entries"
+        fi
+        _state_add "$key" "$name" "$sz" "${ry[i]}" "${ra[i]}" "${ru[i]}" "${rd[i]}" "$y" \
+            "$STATE_GROUP" "$STATE_REMOVER" "" "" "$STATE_NOTE"
+        idx=$((${#ST_KEY[@]} - 1))
+        case $STATE_GROUP in
+            settings | connection | history | logs | caches) _state_check_entry "$idx" ;;
+        esac
+    done
+    return 0
+}
+
+# Root's runtime directories: whether they exist, and the watcher's state
+_state_scan_system() {
+    local dir line note
+    for dir in "$STATE_SYS_RUN" "$STATE_SYS_SESSION" "$STATE_SYS_WATCH"; do
+        [[ -d $dir ]] || continue
+        note="root's; never changed"
+        if [[ $dir == "$STATE_SYS_WATCH" && -f $dir/state && ! -L $dir/state && -r $dir/state ]]; then
+            line=""
+            { IFS= read -r line || true; } < "$dir/state" 2> /dev/null
+            [[ $line =~ ^[A-Za-z0-9\ ._-]{1,60}$ ]] && note="dead-peer watcher: $line"
+        fi
+        _state_add Y "$dir" 0 "$_STATE_NOW" "" "" "" d system never "" "" "$note"
+    done
+    return 0
+}
+
+# Fill the ST_* arrays (one record per entry) and the place states; prints
+# nothing
+state_scan() {
+    local restore key
+    _state_paths
+    _STATE_NOW=${STATE_NOW:-}
+    [[ $_STATE_NOW =~ ^[0-9]+$ ]] || printf -v _STATE_NOW '%(%s)T' -1
+    ST_KEY=() ST_NAME=() ST_SIZE=() ST_MTIME=() ST_MODE=() ST_UID=() ST_DEV=()
+    ST_TYPE=() ST_GROUP=() ST_REMOVER=() ST_PROBLEM=() ST_FIX=() ST_NOTE=()
+    declare -gA ST_INDEX=() STATE_PLACE_STATE=() STATE_PLACE_PROBLEM=() STATE_PLACE_FIX=()
+    declare -gA STATE_PLACE_DEV=() STATE_PLACE_INO=()
+    restore=$(shopt -p nullglob dotglob) || true
+    shopt -s nullglob dotglob
+    for key in K S C R; do
+        _state_scan_place "$key" || true
+    done
+    _state_content_checks || true
+    eval "$restore"
+    _state_scan_system || true
+    return 0
+}
+
+# The number of problems after a scan (records and places); with
+# "no-config", leaving out the config directory and its files
+_state_count_problems() {
+    local i n=0 key
+    for i in "${!ST_PROBLEM[@]}"; do
+        [[ ${1:-} == no-config && ${ST_KEY[i]} == K ]] && continue
+        [[ -n ${ST_PROBLEM[i]} ]] && n=$((n + 1))
+    done
+    for key in K S C R; do
+        [[ ${1:-} == no-config && $key == K ]] && continue
+        [[ -n ${STATE_PLACE_PROBLEM[$key]:-} ]] && n=$((n + 1))
+    done
+    REPLY=$n
+}
+
+# Scan quietly and print the number of problems. --no-config leaves out the
+# config directory (vpn doctor checks its permissions itself). Returns 0.
+state_problem_count() {
+    state_scan
+    if [[ ${1:-} == --no-config ]]; then
+        _state_count_problems no-config
+    else
+        _state_count_problems
+    fi
+    printf '%s\n' "$REPLY"
+    return 0
+}
+
+# Sizes and ages for people
+_state_human() {
+    local b=$1 unit=B div=1
+    if ((b >= 1073741824)); then
+        unit=G div=1073741824
+    elif ((b >= 1048576)); then
+        unit=M div=1048576
+    elif ((b >= 1024)); then
+        unit=K div=1024
+    fi
+    if ((div == 1)); then
+        REPLY="${b}B"
+    else
+        REPLY="$((b / div)).$(((b % div) * 10 / div))$unit"
+    fi
+}
+_state_age() {
+    local a=$((_STATE_NOW - $1))
+    ((a < 0)) && a=0
+    if ((a < 120)); then
+        REPLY="${a}s"
+    elif ((a < 7200)); then
+        REPLY="$((a / 60))m"
+    elif ((a < 172800)); then
+        REPLY="$((a / 3600))h"
+    else
+        REPLY="$((a / 86400))d"
+    fi
+}
+
+# vpn state / vpn state list. Returns 1 when there's a problem.
+state_list() {
+    local key group i shown total=0 free_clean=0 free_all=0 size age disp label
+    state_scan
+    echo "Directories"
+    for key in K S C R; do
+        label=${_STATE_PLACE_LABEL[$key]}
+        printf '  %-8s %s' "$label" "${STATE_PLACE[$key]}"
+        case ${STATE_PLACE_STATE[$key]:-missing} in
+            missing) printf ' (not created yet)' ;;
+            changing) printf ' (changing while read: run again)' ;;
+        esac
+        echo
+        if [[ -n ${STATE_PLACE_PROBLEM[$key]:-} ]]; then
+            echo "    ! ${STATE_PLACE_PROBLEM[$key]}: ${STATE_PLACE_FIX[$key]}"
+        fi
+    done
+    for group in "${_STATE_GROUPS[@]}"; do
+        shown=0
+        for i in "${!ST_KEY[@]}"; do
+            [[ ${ST_GROUP[i]} == "$group" ]] || continue
+            if ((shown == 0)); then
+                echo
+                echo "${_STATE_GROUP_TITLE[$group]}"
+                shown=1
+            fi
+            if [[ $group == system ]]; then
+                printf '  %-40s %s\n' "${ST_NAME[i]}" "(${ST_NOTE[i]})"
+                continue
+            fi
+            _state_display "$i"
+            disp=$REPLY
+            _state_human "${ST_SIZE[i]}"
+            size=$REPLY
+            _state_age "${ST_MTIME[i]}"
+            age=$REPLY
+            printf '  %-40s %8s %5s' "$disp" "$size" "$age"
+            [[ -n ${ST_NOTE[i]} ]] && printf '  (%s)' "${ST_NOTE[i]}"
+            echo
+            [[ -n ${ST_PROBLEM[i]} ]] && echo "    ! ${ST_PROBLEM[i]}: ${ST_FIX[i]}"
+            total=$((total + ST_SIZE[i]))
+            case ${ST_REMOVER[i]} in
+                clean)
+                    free_clean=$((free_clean + ST_SIZE[i]))
+                    free_all=$((free_all + ST_SIZE[i]))
+                    ;;
+                all) free_all=$((free_all + ST_SIZE[i])) ;;
+            esac
+        done
+        if ((shown == 0)) && [[ $group == settings ]]; then
+            echo
+            echo "${_STATE_GROUP_TITLE[$group]}"
+            echo "  (none: run vpn setup)"
+        fi
+    done
+    _state_count_problems
+    local problems=$REPLY
+    echo
+    _state_human "$total"
+    if ((problems == 1)); then
+        printf 'Total %s; 1 problem' "$REPLY"
+    else
+        printf 'Total %s; %s problems' "$REPLY" "$problems"
+    fi
+    _state_human "$free_clean"
+    printf '; vpn state clean frees %s' "$REPLY"
+    _state_human "$free_all"
+    printf ', clean --all %s\n' "$REPLY"
+    ((problems == 0))
+}
+
+# vpn state locations: label<TAB>path, no scan
+state_locations() {
+    _state_paths
+    printf 'config\t%s\nstate\t%s\ncache\t%s\nruntime\t%s\n' \
+        "${STATE_PLACE[K]}" "${STATE_PLACE[S]}" "${STATE_PLACE[C]}" "${STATE_PLACE[R]}"
+    printf 'system-run\t%s\nsystem-session\t%s\nsystem-watch\t%s\n' \
+        "$STATE_SYS_RUN" "$STATE_SYS_SESSION" "$STATE_SYS_WATCH"
+}
+
+# True if a path is a mount point (from /proc/self/mountinfo: no tool needed).
+# Args: $1 = absolute, physical path
+_state_is_mount() {
+    local -a f
+    [[ -r /proc/self/mountinfo ]] || return 1
+    # Field 5 is the mount point
+    while read -r -a f; do
+        local mp=${f[4]:-}
+        [[ $mp == "$1" ]] && return 0
+    done < /proc/self/mountinfo
+    return 1
+}
+
+# Remove one planned record from inside its place (the current directory),
+# after checking it again. Prints "ok|fail|skip <TAB> index <TAB> reason".
+_state_remove_one() {
+    local i=$1 key=${ST_KEY[$1]} name=${ST_NAME[$1]} rec=() y
+    if _state_protected "${ST_GROUP[i]}"; then
+        printf 'fail\t%s\t%s\n' "$i" "protected"
+        return 0
+    fi
+    mapfile -t -d '' rec < <(stat --printf '%F\0%u\0%d\0%a\0%Y\0' -- "./$name" 2> /dev/null)
+    if ((${#rec[@]} != 5)); then
+        printf 'fail\t%s\t%s\n' "$i" "gone or unreadable"
+        return 0
+    fi
+    _state_type "${rec[0]}"
+    y=$REPLY
+    if [[ $y != "${ST_TYPE[i]}" || ${rec[1]} != "${ST_UID[i]}" || ${rec[2]} != "${ST_DEV[i]}" ]]; then
+        printf 'fail\t%s\t%s\n' "$i" "changed since it was listed"
+        return 0
+    fi
+    state_classify "$key" "$name" "$y" "${rec[3]}" "${rec[1]}" "${rec[4]}"
+    if [[ $STATE_GROUP != "${ST_GROUP[i]}" || $STATE_REMOVER != "${ST_REMOVER[i]}" ]] ||
+        _state_protected "$STATE_GROUP" || [[ $STATE_REMOVER == never ]]; then
+        printf 'fail\t%s\t%s\n' "$i" "changed since it was listed"
+        return 0
+    fi
+    if [[ $y == d ]]; then
+        if [[ ${rec[2]} != "${STATE_PLACE_DEV[$key]}" ]] || _state_is_mount "$PWD/$name"; then
+            printf 'fail\t%s\t%s\n' "$i" "a mount point or another filesystem"
+            return 0
+        fi
+        find -P "./$name" -xdev -depth -delete 2> /dev/null || true
+    else
+        rm -f -- "./$name" 2> /dev/null || true
+    fi
+    if [[ -e ./$name || -L ./$name ]]; then
+        printf 'fail\t%s\t%s\n' "$i" "could not be removed"
+    else
+        printf 'ok\t%s\t\n' "$i"
+    fi
+    return 0
+}
+
+# Remove planned records of one place, in a subshell inside the place
+# (entered with cd -P, checked to be the scanned directory). Speedtest
+# leftovers go first, under the speedtest lock, which is then released.
+_state_remove_place() {
+    local key=$1
+    shift
+    [[ $EUID -ne 0 ]] || return 1
+    (
+        place=${STATE_PLACE[$key]}
+        fail_all() {
+            local j
+            for j in "$@"; do printf 'fail\t%s\t%s\n' "$j" "$reason"; done
+        }
+        reason="its directory changed since it was listed"
+        if [[ -L $place || ! -d $place ]] || ! cd -P -- "$place" 2> /dev/null; then
+            fail_all "$@"
+            exit 0
+        fi
+        mapfile -t -d '' here < <(stat --printf '%u\0%a\0%d\0%i\0' -- . 2> /dev/null)
+        if ((${#here[@]} != 4)) || [[ ${here[0]} != "$EUID" || ${here[1]} != 700 ||
+            ${here[2]} != "${STATE_PLACE_DEV[$key]}" || ${here[3]} != "${STATE_PLACE_INO[$key]}" ]]; then
+            fail_all "$@"
+            exit 0
+        fi
+        speed=() rest=()
+        for i in "$@"; do
+            if [[ $key == R && ${ST_NAME[i]} =~ ^(measure|speedtest)\. ]]; then
+                speed+=("$i")
+            else
+                rest+=("$i")
+            fi
+        done
+        if ((${#speed[@]} > 0)); then
+            if [[ -L vpn_speedtest.lock || (-e vpn_speedtest.lock && ! -f vpn_speedtest.lock) ]]; then
+                for i in "${speed[@]}"; do printf 'skip\t%s\t%s\n' "$i" "the speedtest lock isn't a plain file"; done
+            else
+                lock_rc=0
+                (
+                    umask 077
+                    exec {fd}>> ./vpn_speedtest.lock || exit 4
+                    flock -n "$fd" || exit 3
+                    for i in "${speed[@]}"; do _state_remove_one "$i"; done
+                    exit 0
+                ) || lock_rc=$?
+                if ((lock_rc == 3)); then
+                    reason="a speedtest is running"
+                elif ((lock_rc != 0)); then
+                    reason="the speedtest lock can't be opened"
+                fi
+                if ((lock_rc != 0)); then
+                    for i in "${speed[@]}"; do printf 'skip\t%s\t%s\n' "$i" "$reason"; done
+                fi
+            fi
+        fi
+        for i in "${rest[@]}"; do _state_remove_one "$i"; done
+        exit 0
+    )
+}
+
+# vpn state clean [--all] [--yes] [--dry-run]
+state_clean() {
+    local all=0 yes=0 dry=0 arg i key answer reason kind
+    local -a plan=()
+    if [[ $EUID -eq 0 ]]; then
+        echo "vpn state runs as you, not as root (no sudo)" >&2
+        return 1
+    fi
+    for arg in "$@"; do
+        case $arg in
+            --all) all=1 ;;
+            --yes | -y) yes=1 ;;
+            --dry-run | -n) dry=1 ;;
+            *)
+                _state_usage >&2
+                return 2
+                ;;
+        esac
+    done
+    state_scan
+    for key in S C R; do
+        case ${STATE_PLACE_STATE[$key]:-missing} in
+            ok | missing) ;;
+            changing) echo "Skipping the ${_STATE_PLACE_LABEL[$key]} directory: it changed while being read (run again)" ;;
+            *) echo "Skipping the ${_STATE_PLACE_LABEL[$key]} directory ${STATE_PLACE[$key]}: ${STATE_PLACE_PROBLEM[$key]:-} (${STATE_PLACE_FIX[$key]:-})" ;;
+        esac
+    done
+    for i in "${!ST_KEY[@]}"; do
+        key=${ST_KEY[i]}
+        [[ $key =~ ^[SCR]$ && ${STATE_PLACE_STATE[$key]:-} == ok ]] || continue
+        _state_protected "${ST_GROUP[i]}" && continue
+        if [[ ${ST_REMOVER[i]} == clean ]] || [[ ${ST_REMOVER[i]} == all && $all == 1 ]]; then
+            plan+=("$i")
+        fi
+    done
+    if ((${#plan[@]} == 0)); then
+        echo "Nothing to remove"
+        return 0
+    fi
+    local total=0 note
+    echo "To remove:"
+    for i in "${plan[@]}"; do
+        _state_display "$i"
+        note=${ST_NOTE[i]}
+        [[ ${ST_NAME[i]} == migration-backup ]] && note+=", a backup: cannot be undone"
+        printf '  %-40s' "$REPLY"
+        _state_human "${ST_SIZE[i]}"
+        printf ' %8s' "$REPLY"
+        [[ -n $note ]] && printf '  (%s)' "$note"
+        echo
+        total=$((total + ST_SIZE[i]))
+    done
+    _state_human "$total"
+    echo "${#plan[@]} items, $REPLY"
+    if ((dry == 1)); then
+        echo "Dry run: nothing removed"
+        return 0
+    fi
+    if ((all == 1 && yes == 0)); then
+        if [[ ! -t 0 ]]; then
+            echo "Nothing removed: no terminal to ask on (use --yes)" >&2
+            return 1
+        fi
+        answer=""
+        read -r -p "Remove these ${#plan[@]} items? [y/N] " answer || answer=""
+        case ${answer,,} in
+            y | yes) ;;
+            *)
+                echo "Nothing removed"
+                return 0
+                ;;
+        esac
+    fi
+
+    _state_before_remove
+    local removed=0 failed=0 freed=0
+    local -a idx=()
+    for key in R S C; do
+        idx=()
+        for i in "${plan[@]}"; do
+            [[ ${ST_KEY[i]} == "$key" ]] && idx+=("$i")
+        done
+        ((${#idx[@]} > 0)) || continue
+        while IFS=$'\t' read -r kind i reason; do
+            [[ $i =~ ^[0-9]+$ ]] || continue
+            _state_display "$i"
+            case $kind in
+                ok)
+                    removed=$((removed + 1))
+                    freed=$((freed + ST_SIZE[i]))
+                    echo "  removed $REPLY"
+                    ;;
+                skip) echo "  kept $REPLY: $reason" ;;
+                *)
+                    failed=$((failed + 1))
+                    echo "  not removed $REPLY: $reason"
+                    ;;
+            esac
+        done < <(_state_remove_place "$key" "${idx[@]}")
+    done
+    _state_human "$freed"
+    echo "Removed $removed items ($REPLY)"
+    ((failed == 0))
+}
+
+_state_usage() {
+    cat << 'EOF'
+Usage: vpn state [list]              every file the tool keeps, with problems
+       vpn state locations           the directories (label<TAB>path)
+       vpn state clean [--dry-run]   remove the caches and leftovers
+       vpn state clean --all [--yes] [--dry-run]
+                                     also the logs and older versions' files (asks first)
+Never removed: settings, credentials, profiles, connection state, history,
+locks, files the tool doesn't know, and root's files in /run.
+EOF
+}
+
+# vpn state <subcommand>. Refuses root before anything else.
+state_main() {
+    if [[ $EUID -eq 0 ]]; then
+        echo "vpn state runs as you, not as root (no sudo)" >&2
+        return 1
+    fi
+    local cmd=${1:-list}
+    if (($# > 0)); then
+        shift
+    fi
+    case $cmd in
+        list)
+            if (($# > 0)); then
+                _state_usage >&2
+                return 2
+            fi
+            state_list
+            ;;
+        locations) state_locations ;;
+        clean) state_clean "$@" ;;
+        help | -h | --help) _state_usage ;;
+        *)
+            _state_usage >&2
+            return 2
+            ;;
+    esac
+}

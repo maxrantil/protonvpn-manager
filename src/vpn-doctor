@@ -23,6 +23,11 @@ if [[ -f "$VPN_DIR/vpn-wireguard" ]]; then
     # shellcheck source=src/vpn-wireguard
     source "$VPN_DIR/vpn-wireguard"
 fi
+# The files the tool keeps (#186); an older install without it skips the check
+if [[ -f "$VPN_DIR/vpn-state" ]]; then
+    # shellcheck source=src/vpn-state
+    source "$VPN_DIR/vpn-state"
+fi
 
 # Is this tool's WireGuard up (a trusted record and a real wgproton0)?
 wireguard_session_up() {
@@ -50,6 +55,7 @@ CHECKS=(
     "network"
     "process_health"
     "dns"
+    "state_files"
 )
 
 # Check metadata
@@ -60,6 +66,7 @@ declare -A CHECK_NAMES=(
     ["network"]="Network Connectivity"
     ["process_health"]="VPN Process Health"
     ["dns"]="DNS Leak Protection"
+    ["state_files"]="The Tool's Files"
 )
 
 # Exit codes
@@ -120,6 +127,7 @@ Categories:
   network   - Network connectivity (DNS, VPN servers)
   process   - VPN process health (running state)
   dns       - DNS leak protection (DNS guard, resolv.conf on the VPN's DNS)
+  state     - The tool's files (problems in what vpn state lists)
 EOF
 }
 
@@ -415,6 +423,29 @@ check_dns() {
     store_check_result "dns" "$status" "$details"
 }
 
+# The tool's files: the problems vpn state lists (#186). Unprivileged only;
+# a warning, never a failure
+check_state_files() {
+    if [[ $EUID -eq 0 ]]; then
+        store_check_result "state_files" "INFO" "skipped (root)"
+        return 0
+    fi
+    if ! declare -F state_problem_count > /dev/null; then
+        store_check_result "state_files" "INFO" "skipped (vpn-state not installed)"
+        return 0
+    fi
+    local n
+    # The config directory is the file_permissions check's
+    n=$(state_problem_count --no-config 2> /dev/null) || n=0
+    if [[ $n =~ ^[0-9]+$ ]] && ((n > 0)); then
+        local word=problems
+        ((n == 1)) && word=problem
+        store_check_result "state_files" "WARN" "state files: $n $word, see vpn state"
+    else
+        store_check_result "state_files" "PASS" "no problems in the tool's files"
+    fi
+}
+
 # Display check result
 display_check_result() {
     local check_name="$1"
@@ -586,6 +617,9 @@ run_diagnostics() {
                 ;;
             "dns")
                 check_dns
+                ;;
+            "state_files")
+                check_state_files
                 ;;
         esac
 
