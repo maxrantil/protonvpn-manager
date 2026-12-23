@@ -370,10 +370,13 @@ test_write_user_file() {
 }
 
 # Every file root writes for the user goes through give_to_real_user (or
-# secure_user_dir for directories), so the rules live in one place
+# secure_user_dir for directories), so the rules live in one place. A
+# "sudo chown ..." in quotes is a fix printed for the user (vpn state), not
+# a command.
 test_chown_only_in_utils() {
     local inline
-    inline=$(grep -n '\bchown\b' "$SRC_DIR"/* | grep -v "^$SRC_DIR/vpn-utils:" | grep -v '^[^:]*:[0-9]*:[[:space:]]*#')
+    inline=$(grep -n '\bchown\b' "$SRC_DIR"/* | grep -v "^$SRC_DIR/vpn-utils:" | grep -v '^[^:]*:[0-9]*:[[:space:]]*#' |
+        grep -v '"sudo chown ')
     [[ -z $inline ]]
     report $? "no inline chown outside vpn-utils (give_to_real_user)" "$inline"
 }
