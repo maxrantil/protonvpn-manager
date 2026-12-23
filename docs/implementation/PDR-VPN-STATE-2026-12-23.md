@@ -1,9 +1,9 @@
 # PDR: `vpn state`, see and clean what the tool keeps on disk
 
-**Document Version**: 0.3 (revised after the six-agent review and the re-review, for approval)
+**Document Version**: 0.3 (revised after the six-agent review and the re-review; approved)
 **Date**: 2026-12-23
 **Author**: Doctor Hubert (with Claude Code assistance)
-**Status**: Draft
+**Status**: Approved 2026-12-23 by Doctor Hubert (v0.3), with deviations X1–X4
 **PRD**: `docs/implementation/PRD-VPN-STATE-2026-12-23.md` (approved 2026-12-23, v0.2)
 **Issue**: #186
 
@@ -672,4 +672,4 @@ Re-review of v0.2:
 
 ## 11. Approval
 
-Pending Doctor Hubert's approval.
+Approved 2026-12-23 by Doctor Hubert (v0.3), with deviations X1–X4.
