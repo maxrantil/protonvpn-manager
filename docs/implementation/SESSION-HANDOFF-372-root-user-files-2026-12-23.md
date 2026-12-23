@@ -31,14 +31,17 @@
   - comments on rotation races and the cache fallback.
 
   Not applied: running the connector's setup loop in a test (it's grep-checked; the helper is tested).
-- [x] security-validator: 3.5/5 at first. Applied:
+- [x] security-validator: 3.5/5 at first, 4.5/5 after the fixes (no must-fix). Applied:
   - `secure_user_dir` and the credentials chmod as the user;
   - no `mkdir` of the log directory as root for a user;
   - `timeout 5` against a FIFO swapped in;
   - `cd /`;
   - control characters.
 
-  Not applied: a test with a real second user (none in CI; `as_real_user` itself is covered by #370's tests).
+  Not applied:
+  - a test with a real second user (none in CI; `as_real_user` itself is covered by #370's tests);
+  - dropping `secure_user_dir`'s `chown -h` of a root-owned leftover directory: a parent swapped for a symlink could hand the user a root-owned directory named `vpn` elsewhere, which needs such a directory to exist; without the chown an older install's leftover would stop the scripts;
+  - a FIFO in a log's place makes the connector stop with "Log file security verification failed" after 5 s: accepted.
 
 ## 🚀 Next Session Priorities
 
