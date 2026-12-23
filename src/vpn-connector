@@ -602,7 +602,7 @@ list_profiles() {
             if echo "$name" | grep -E '^[a-z]{2}-[a-z]{2}-[0-9]+' > /dev/null; then
                 # Secure core: extract entry and exit countries
                 if [[ $name =~ ^([a-z]{2})-([a-z]{2})-([0-9]+) ]]; then
-                    country_info=" (${BASH_REMATCH[1]^^} → ${BASH_REMATCH[2]^^})"
+                    country_info=" (${BASH_REMATCH[1]^^} ${MARK_ARROW} ${BASH_REMATCH[2]^^})"
                     secure_core=" [SECURE CORE]"
                 fi
             elif grep -iq "secure\|core" <<< "$name"; then

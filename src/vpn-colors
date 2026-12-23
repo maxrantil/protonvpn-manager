@@ -73,7 +73,12 @@ vpn_accessible_resolve() {
         return 0
     fi
     if [[ $EUID -eq 0 ]]; then
+        # Reused only from the root process right above (a convenience for
+        # `sudo vpn --accessible`, not a trust boundary: a forged pair can
+        # only switch the wording), and handed on to this process's children
         if [[ ${VPN_ACCESSIBLE_RESOLVED:-} =~ ^[01]$ && ${VPN_ACCESSIBLE_PARENT:-} == "$PPID" ]]; then
+            VPN_ACCESSIBLE_PARENT=$$
+            export VPN_ACCESSIBLE_PARENT
             return 0
         fi
         _vpn_accessible_set 0
@@ -157,6 +162,8 @@ if vpn_accessible_mode; then
     MARK_PROGRESS="[PROGRESS]"
     MARK_NONE="[NONE]"
     MARK_BULLET="-"
+    MARK_SKIP="[SKIPPED]"
+    MARK_ARROW="to"
 else
     MARK_OK="✓"
     MARK_FAIL="✗"
@@ -166,8 +173,11 @@ else
     MARK_PROGRESS="⟳"
     MARK_NONE="○"
     MARK_BULLET="•"
+    MARK_SKIP="⊘"
+    MARK_ARROW="→"
 fi
-export MARK_OK MARK_FAIL MARK_WARN MARK_WARN_EMOJI MARK_INFO MARK_PROGRESS MARK_NONE MARK_BULLET
+# The marks hold no % or backslash: callers put them in printf formats
+export MARK_OK MARK_FAIL MARK_WARN MARK_WARN_EMOJI MARK_INFO MARK_PROGRESS MARK_NONE MARK_BULLET MARK_SKIP MARK_ARROW
 
 # Function to colorize text
 # Usage: colorize "color_name" "text"

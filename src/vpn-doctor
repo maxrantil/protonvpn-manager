@@ -480,7 +480,7 @@ display_check_result() {
             echo -e "${BLUE}  ${MARK_NONE} Result: INFO${NC}"
             ;;
         "SKIP")
-            echo -e "${GRAY}  ⊘ Result: SKIPPED${NC}"
+            echo -e "${GRAY}  ${MARK_SKIP} Result: SKIPPED${NC}"
             ;;
     esac
 
