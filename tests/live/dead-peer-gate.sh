@@ -357,10 +357,17 @@ remove_drop() {
     sudo iptables -S INPUT 2> /dev/null | grep -F -- "--comment $RUN_TAG " | sed 's/^-A /-D /' |
         while read -r -a spec; do sudo iptables "${spec[@]}"; done
 }
-# The uplink modes: Wi-Fi back on (the radio unblocked first)
+# The uplink modes: Wi-Fi back on (the radio unblocked first), retried
+# until NetworkManager says it is enabled. Returns 1 if it never is
 wifi_on() {
-    sudo -n rfkill unblock wifi > /dev/null 2>&1
-    sudo -n timeout 10 nmcli radio wifi on > /dev/null 2>&1
+    local i
+    for ((i = 0; i < 5; i++)); do
+        sudo -n rfkill unblock wifi > /dev/null 2>&1
+        sudo -n timeout 10 nmcli radio wifi on > /dev/null 2>&1
+        [[ $(timeout 5 nmcli radio wifi 2> /dev/null) == enabled ]] && return 0
+        sleep 2
+    done
+    return 1
 }
 wifi_off=no
 ks_changed=no
@@ -370,8 +377,7 @@ runner_started=no
 restore() {
     trap - EXIT INT TERM HUP
     # Wi-Fi first: without it nothing else matters to the user
-    if [[ $wifi_off == yes ]]; then
-        wifi_on
+    if [[ $wifi_off == yes ]] && wifi_on; then
         wifi_off=no
     fi
     if [[ $runner_started == yes ]]; then
@@ -384,6 +390,11 @@ restore() {
     kill "$keepalive" 2> /dev/null
     if [[ $ks_changed == yes ]]; then
         sudo env HOME="$HOME" "$KILL_SWITCH" disable > /dev/null 2>&1
+    fi
+    # Wi-Fi still off: leave the watchdog armed (it retries Wi-Fi)
+    if [[ $wifi_off == yes ]]; then
+        echo "Wi-Fi is still off. Turn it on: sudo rfkill unblock wifi; sudo nmcli radio wifi on" >&2
+        return 0
     fi
     sudo touch "$DONE_FLAG"
 }
@@ -686,7 +697,7 @@ uplink_answers() {
             dev) dev=${tok[i + 1]} ;;
         esac
     done
-    [[ -n $gw && -n $dev && $dev != "$tunnel_if" ]] || return 1
+    [[ -n $gw && $dev =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ && $dev != "$tunnel_if" ]] || return 1
     timeout 2 ping -n -c1 -W1 -I "$dev" -- "$gw" > /dev/null 2>&1 && return 0
     [[ $CASE == uplink-on ]] && sudo -n timeout 3 arping -c1 -w1 -I "$dev" -- "$gw" > /dev/null 2>&1
 }
@@ -741,7 +752,10 @@ run_uplink() {
         pass "nothing while Wi-Fi was off grew the backoff"
     fi
     size_on=$(stat -c %s "$log" 2> /dev/null) || size_on=0
-    wifi_on
+    if ! wifi_on; then
+        fail "Wi-Fi did not come back on"
+        return 1
+    fi
     wifi_off=no
     remove_drop
     t_on=$SECONDS
@@ -759,6 +773,14 @@ run_uplink() {
     fi
     info "the uplink works $((t0 - t_on)) s after Wi-Fi on"
     size_t0=$(stat -c %s "$log" 2> /dev/null) || size_t0=0
+    # An attempt that began while Wi-Fi was off and still runs: the watcher
+    # can't try again before it ends, so this run measures nothing
+    new=$(tail -c +"$((size_off + 1))" "$log" 2> /dev/null | head -c "$((size_on - size_off))")
+    if [[ $(grep -E "Attempting reconnect|Reconnect (successful|failed)" <<< "$new" | tail -1) == *"Attempting reconnect"* ]] &&
+        ! tail -c +"$((size_on + 1))" "$log" 2> /dev/null | head -c "$((size_t0 - size_on))" | grep -qE "Reconnect (successful|failed)"; then
+        fail "an attempt from before Wi-Fi came back was still running: this run measured nothing, run it again"
+        return 1
+    fi
     # An attempt already started after Wi-Fi came on counts from T0: the
     # watcher saw the uplink before the gate did
     new=$(tail -c +"$((size_on + 1))" "$log" 2> /dev/null | head -c "$((size_t0 - size_on))")
@@ -842,7 +864,11 @@ fi
 if [[ $CASE == uplink-* ]]; then
     run_uplink
     restore
-    pass "Wi-Fi on, the drop removed$([[ $ks_changed == yes ]] && echo ", kill switch back off")"
+    if [[ $wifi_off == no ]]; then
+        pass "Wi-Fi on, the drop removed$([[ $ks_changed == yes ]] && echo ", kill switch back off")"
+    else
+        fail "Wi-Fi is still off (the watchdog keeps trying)"
+    fi
     echo
     if ((failures == 0)); then
         echo "Dead-peer live gate ($CASE, $proto): all checks passed"

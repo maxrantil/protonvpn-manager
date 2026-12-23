@@ -524,44 +524,60 @@ tw_uplink_ok() {
 }
 
 # W_UPLINK_STATE (#395, PDR-UPLINK-RETRY D1): up, down or unknown.
-#   down:    no default route (or none with a gateway), or a gateway that
-#            doesn't answer ARP: nothing can be routed
+#   down:    no default route, or a gateway that doesn't answer ARP on a
+#            link that uses ARP: nothing can be routed
 #   up:      the gateway answers one ping through the uplink's device, or,
 #            with the kill switch on (which drops that ping), ARP
-#   unknown: anything else (a route through the tunnel, odd values, a
-#            gateway answering ARP but not ping with the kill switch off:
-#            a router blocking ICMP, or a hotspot forwarding nothing)
+#   unknown: anything else (a default route with no gateway, as on a
+#            point-to-point link; a route through the tunnel; odd values;
+#            a link that doesn't use ARP; a gateway answering ARP but not
+#            ping with the kill switch off: a router blocking ICMP, or a
+#            hotspot forwarding nothing)
 # Always returns 0
 tw_uplink_state() {
     local -a tok=()
     local i gw="" dev=""
     W_UPLINK_STATE=unknown
-    read -ra tok < <(ip -4 -o route show default 2> /dev/null 9>&- 200>&-) || true
+    read -ra tok < <(ip -4 -o route show default 2> /dev/null 9>&- 8>&- 200>&-) || true
+    if ((${#tok[@]} == 0)); then
+        W_UPLINK_STATE=down
+        return 0
+    fi
     for ((i = 0; i < ${#tok[@]} - 1; i++)); do
         case ${tok[i]} in
             via) gw=${tok[i + 1]} ;;
             dev) dev=${tok[i + 1]} ;;
         esac
     done
-    if [[ -z $gw ]]; then
-        W_UPLINK_STATE=down
-        return 0
-    fi
-    [[ -n $dev && $dev != "$W_IF" && $dev =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ ]] || return 0
+    [[ -n $gw && -n $dev && $dev != "$W_IF" && $dev =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ ]] || return 0
     is_unicast_ipv4 "$gw" || return 0
     if timeout 2 ping -n -c1 -W1 -I "$dev" -- "$gw" > /dev/null 2>&1 9>&- 8>&- 200>&-; then
         W_UPLINK_STATE=up
         return 0
     fi
     [[ -n $TW_ARPING ]] || return 0
-    if ! timeout 2 "$TW_ARPING" -c1 -w1 -I "$dev" -- "$gw" > /dev/null 2>&1 9>&- 8>&- 200>&-; then
-        W_UPLINK_STATE=down
+    local rc=0
+    timeout 2 "$TW_ARPING" -c1 -w1 -I "$dev" -- "$gw" > /dev/null 2>&1 9>&- 8>&- 200>&- || rc=$?
+    if ((rc != 0)); then
+        # Only "no reply" (1) proves the gateway gone, and only on a link
+        # that uses ARP; an error (2) or a timeout (124) proves nothing
+        if ((rc == 1)) && ! tw_link_noarp "$dev"; then
+            W_UPLINK_STATE=down
+        fi
         return 0
     fi
     if tw_ks_cached; then
         W_UPLINK_STATE=up
     fi
     return 0
+}
+
+# Does <dev> skip ARP (IFF_NOARP, 0x80 in its flags)? Builtins only
+tw_link_noarp() {
+    local flags=""
+    { read -r flags < "$SYS_NET/$1/flags"; } 2> /dev/null || return 1
+    [[ $flags =~ ^0x[0-9a-fA-F]{1,8}$ ]] || return 1
+    ((flags & 0x80))
 }
 
 # The kill switch state, read at most once per pass (W_PASS)
@@ -695,7 +711,7 @@ tw_reconnect_busy() {
 tw_setting_enabled() { recovery_setting_enabled; }
 
 tw_kill_switch_enabled() {
-    HOME="$REAL_HOME" timeout 5 "$KILL_SWITCH" is-enabled > /dev/null 2>&1 9>&- 200>&-
+    HOME="$REAL_HOME" timeout 5 "$KILL_SWITCH" is-enabled > /dev/null 2>&1 9>&- 8>&- 200>&-
 }
 
 tw_kill_switch_refresh() {
