@@ -372,7 +372,7 @@ clear_stale_vpn_state() {
     fi
     local kill_switch="$VPN_DIR/vpn-kill-switch"
     if [[ ${VPN_KEEP_KILL_SWITCH:-} != 1 && -x $kill_switch ]] && "$kill_switch" is-enabled 2> /dev/null; then
-        echo -e "\033[1;33mRemoving a kill switch left from an earlier connection (no VPN is running)\033[0m"
+        echo -e "${BOLD_YELLOW:-}Removing a kill switch left from an earlier connection (no VPN is running)${NC:-}"
     fi
     release_vpn_network_state > /dev/null 2>&1 || true
     # OpenVPN's host route to its server, which a crash leaves behind (#306)

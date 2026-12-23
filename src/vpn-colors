@@ -13,6 +13,11 @@ if [[ -n "${NO_COLOR:-}" ]]; then
     CYAN=""
     GRAY=""
     BOLD=""
+    BOLD_RED=""
+    BOLD_GREEN=""
+    BOLD_YELLOW=""
+    BOLD_CYAN=""
+    BOLD_GRAY=""
     NC=""
 else
     # Enable ANSI color codes
@@ -23,11 +28,18 @@ else
     CYAN='\033[0;36m'
     GRAY='\033[0;90m'
     BOLD='\033[1m'
+    # Bold colours, as the scripts print their messages (#174)
+    BOLD_RED='\033[1;31m'
+    BOLD_GREEN='\033[1;32m'
+    BOLD_YELLOW='\033[1;33m'
+    BOLD_CYAN='\033[1;36m'
+    BOLD_GRAY='\033[1;90m'
     NC='\033[0m' # No Color / Reset
 fi
 
 # Export color variables for use in other scripts
 export RED GREEN YELLOW BLUE CYAN GRAY BOLD NC
+export BOLD_RED BOLD_GREEN BOLD_YELLOW BOLD_CYAN BOLD_GRAY
 
 # Function to colorize text
 # Usage: colorize "color_name" "text"
