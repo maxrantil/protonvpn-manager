@@ -875,6 +875,25 @@ No `sudo`; nothing here touches the VPN until step 5.
      status`, and resolv.conf naming 100.100.100.100);
    - with auto-reconnect on, a suspend and resume reconnects (§11).
 
+> **2026-12-23, results** (Artix, branch feat/issue-186-vpn-state
+> installed):
+>
+> - `vpn state` listed everything:
+>   - the ten older versions' entries;
+>   - the two backups in `~/.config/vpn` under Unknown;
+>   - one problem, `reconnect.log` at 644 (from an older version).
+> - `clean --all` removed the 18 listed items (645K) and nothing else.
+>   Afterwards `vpn state` showed only settings, connection state, history,
+>   locks and the two backups, with 0 problems.
+> - `vpn connect` refused while a WireGuard connection was up, as it should.
+>   `vpn disconnect` worked.
+> - Then `vpn connect` (OpenVPN se-56) connected, with the latency cache
+>   rebuilt. `vpn disconnect` disconnected, and resolv.conf named
+>   100.100.100.100 again (Tailscale DNS back).
+> - `time vpn state`: 0.05 s.
+> - The suspend and resume step wasn't run. Auto-reconnect reads only the
+>   connection-state files, which clean never removes.
+
 ## Running the test suite on this machine
 
 `cd tests && ./run_tests.sh` is safe while you work, also next to a running VPN:

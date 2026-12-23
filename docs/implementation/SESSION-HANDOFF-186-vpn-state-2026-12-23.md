@@ -17,7 +17,7 @@
 ## 🎯 Current Project State
 
 **Tests**: ✅ test_vpn_state 88/88, test_vpn_doctor 39/39, test_throughput 19/19, test_speedtest 34/34, test_quarantine 38/38, test_install_nm_dns 140/140, test_suite_safety 131/131, test_error_handler 47/47. ShellCheck 0.12 and shfmt clean.
-**On this machine** (read-only): `vpn state` 0.2 s; the dry run lists the 18 items `clean --all` would remove.
+**On this machine**: MACHINE-VALIDATION §15 passed 2026-12-23: `clean --all` removed the 18 listed items; connect, disconnect and Tailscale DNS fine afterwards; `vpn state` 0.05 s.
 
 ### Agent Validation Status
 
@@ -29,19 +29,19 @@ Details and what wasn't applied: PDR §11.
 
 ## 🚀 Next Session Priorities
 
-1. Doctor Hubert: MACHINE-VALIDATION §15; then mark PR #402 ready and merge when green.
+1. #186 is done once PR #402 is merged.
 2. Then: #392's resume gate on another network, the OpenVPN `off` run (#385), or the backlog (#174, #191, #167).
 
 ## 📝 Startup Prompt for Next Session
 
-Read CLAUDE.md to understand our workflow, then finish #186 (`vpn state`; code and tests done on feat/issue-186-vpn-state).
+Read CLAUDE.md to understand our workflow, then pick the next item: #392's resume gate on another network, the OpenVPN `off` run (#385), or the backlog (#174, #191, #167).
 
-**Immediate priority**: agent validation and the PR; Doctor Hubert runs MACHINE-VALIDATION §15 (1–2 hours)
+**Immediate priority**: ask Doctor Hubert which one (1 hour)
 **Context**: the table of names, removal only of caches, logs, leftovers and listed older-version files, never as root; `vpn doctor` reports problems
 **Reference docs**: docs/implementation/PDR-VPN-STATE-2026-12-23.md, docs/MACHINE-VALIDATION.md §15
-**Ready state**: branch pushed
+**Ready state**: master with #186 merged
 
-**Expected scope**: reviews applied, §15 recorded, PR merged
+**Expected scope**: one item done
 
 ## 📚 Key Reference Documents
 
