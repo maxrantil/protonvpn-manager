@@ -546,6 +546,19 @@ One issue (#395) and one PR. The PR stays draft until the live runs pass.
     attempts. It is replaced by the waiting branch and the floor.
 - **X3, a safety attempt every 300 s while "down".** This is new. A wrong
   "down" can never block recovery for good.
+- **Implementation notes (2026-12-23, after the implementation reviews).**
+  These are narrower than D1 and D8, and need no new approval:
+  - **Fewer cases count as "down".** A default route without a gateway
+    (`via`) counts as **unknown**, not down: a point-to-point uplink (ppp,
+    wwan) has none and works. So do an `arping` error (2) or timeout (124),
+    and no ARP reply on a link that doesn't use ARP (`IFF_NOARP`). Only no
+    default route at all, or exit 1 ("no reply") on an ARP link, proves the
+    network gone.
+  - **The uplink gate modes run in the user's shell**, not a root runner.
+    There is no suspend, so the sudo keepalive stays valid.
+  - **The restore** turns Wi-Fi on first, retrying until NetworkManager
+    says it is enabled. While it isn't, the run isn't marked done, so the
+    watchdog stays armed and retries it.
 
 ## 9. Requirement trace
 

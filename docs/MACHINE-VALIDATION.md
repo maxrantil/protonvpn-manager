@@ -651,7 +651,7 @@ no server address. To keep the session for the checks below, `touch
 > covered by the namespace lab (a wrong server key times out and rolls back);
 > not yet run live.
 
-## 14. Dead-peer recovery (#373, #383, #390, #392)
+## 14. Dead-peer recovery (#373, #383, #390, #392, #395)
 
 Needs an OpenVPN or WireGuard session of this tool with the dead-peer
 watcher running (`vpn status` shows `Dead-peer recovery: watching`; a fresh
@@ -665,6 +665,8 @@ tests/live/dead-peer-gate.sh on    # turns the kill switch on for the run
 tests/live/dead-peer-gate.sh idle  # 10 min, nothing dropped: no false alarm
 tests/live/dead-peer-gate.sh resume          # WireGuard, kill switch off: suspends 240 s
 tests/live/dead-peer-gate.sh resume-healthy  # WireGuard: suspends 240 s, nothing dropped
+tests/live/dead-peer-gate.sh uplink-off      # Wi-Fi off and on during a recovery, kill switch off
+tests/live/dead-peer-gate.sh uplink-on       # the same with the kill switch on for the run
 ```
 
 The gate reads the session's protocol from its record. It drops the replies
@@ -688,6 +690,15 @@ suspend, so nothing after the wake asks for a sudo password. The watchdog
 counts suspended time (`/proc/uptime`): 15 minutes; it also puts the old
 sleep mode back. Times are uptime seconds: `T0` is when the uplink's
 gateway first answers after the wake.
+
+The uplink modes (#395) **turn Wi-Fi off** during a recovery, until the
+watcher logs "no network", then on again (at most 200 s off), and check
+that the next attempt starts within 30 s of the uplink working, with "the
+uplink works again" in `reconnect.log`. They refuse to run over SSH, when
+the uplink isn't Wi-Fi, without NetworkManager, or when the network isn't
+usable. The gate turns Wi-Fi on first when it ends; the watchdog (20
+minutes here) retries it. If Wi-Fi stays off:
+`sudo rfkill unblock wifi; sudo nmcli radio wifi on`.
 
 If the machine doesn't wake by itself, press the power button: the runner
 goes on and cleans up. If anything is left over:
@@ -716,6 +727,11 @@ echo s2idle | sudo tee /sys/power/mem_sleep     # only if it still says [deep]
 - [ ] `resume` (WireGuard, kill switch off): the fast rule fires; HTTPS over
       the uplink within 60 s of `T0`; after the drop is removed the VPN
       comes back by itself, traffic through the tunnel, DNS resolving.
+- [ ] `uplink-off` and `uplink-on`: "no network" seen while Wi-Fi is off,
+      nothing growing the backoff then, "the uplink works again", the next
+      attempt within 30 s of the uplink working, the VPN back, traffic
+      through the tunnel, DNS resolving; with the kill switch on, nothing
+      out over IPv4, IPv6 or DNS while reconnecting.
 - [ ] `resume-healthy` (WireGuard): the endpoint's route intact, no false
       alarm and no reconnect in the 3 minutes after the wake (a lost
       endpoint route, X3, is reported and needs the tunnel back instead).
@@ -815,6 +831,28 @@ echo s2idle | sudo tee /sys/power/mem_sleep     # only if it still says [deep]
 >   would have come later. Whichever is first wins, as designed.
 > - Still to do: a `resume` and `resume-healthy` pass on a network that
 >   comes back after a sleep (not this hotspot).
+>
+> **2026-12-23, the uplink retry (#395)** (same machine and hotspot,
+> WireGuard wg-SE-174, branch feat/issue-395-uplink-retry installed):
+>
+> - `idle`: all checks passed. No false alarm in 10 minutes; the largest
+>   handshake age seen was 117 s.
+> - `uplink-off`: all checks passed. Not passing after 33 s, fallback at
+>   124 s. With Wi-Fi off the watcher saw no network 1 s later, and
+>   nothing grew the backoff. Wi-Fi came on (drop removed) after 22 s, the
+>   uplink worked 11 s later; the watcher logged it, started the next
+>   attempt 5 s after (target 30 s) and reconnected 20 s after. Traffic
+>   through the tunnel and DNS worked.
+> - `uplink-on`: all checks passed. Not passing after 30 s, reconnecting
+>   (kill switch on) at 138 s, no IPv4, IPv6 or DNS leak while
+>   reconnecting. No network seen 3 s after Wi-Fi off, the backoff kept;
+>   the uplink worked 5 s after Wi-Fi on, the next attempt started 8 s
+>   later and reconnected 21 s after. Kill switch back off at the end.
+> - `off`: all checks passed. Not passing after 30 s, fallback at 151 s,
+>   routes gone at once, the uplink carrying traffic 2 s later, back 6 s
+>   after the drop was removed, Tailscale DNS answering.
+> - `on` wasn't run separately: `uplink-on` runs its leak checks with the
+>   kill switch on.
 
 ## Running the test suite on this machine
 

@@ -83,6 +83,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Dead-peer recovery with no network** (#395): while the network is proven
+  gone (no default route, or the router doesn't answer ARP) the watcher
+  doesn't attempt a reconnect, except once every 5 minutes, and a failed
+  attempt the missing network caused no longer makes the next wait longer.
 - WireGuard sessions in the health checks and reports (#360): the hooks
   recognise them through the session record (`41` restores the endpoint
   route after a resume, a setup in progress is left alone), the probe
@@ -142,6 +146,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Dead-peer recovery retries as soon as the network returns** (#395):
+  while recovering, the watcher checks the uplink every pass, and when the
+  network has been seen down and works again, the next attempt starts at
+  once instead of after the 1, 2 or 5 minute wait.
+  `tests/live/dead-peer-gate.sh` gains `uplink-off` and `uplink-on`, which
+  turn Wi-Fi off and on during a recovery.
 - **Faster WireGuard recovery after a suspend** (#392): a WireGuard peer
   also counts as dead at the second failed probe in a row (one pass, 15 s,
   apart) when, both times, its last handshake is older than 180 s and the
@@ -223,6 +233,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The fast WireGuard dead-peer rule with the kill switch on** (#395): the
+  rule (#392) needs the router to answer, and the kill switch dropped the
+  ping it sent, so the rule never fired with the kill switch on. When the
+  ping fails, one ARP request to the router (iputils `arping`, which the
+  kill switch doesn't filter) now decides with the kill switch on.
 - With `NO_COLOR` set, no command draws boxes or prints escape codes in its
   titles (#173): `vpn help`, logs, config, the kill switch status and
   `vpn doctor` now use one `print_title`, which prints plain text and an

@@ -130,6 +130,13 @@ steps() {
             [[ ! -e $W/hs_age ]] || cat "$W/hs_age"
         }
         tw_uplink_ok() { [[ ! -e $W/uplink_down ]]; }
+        # The uplink state (#395): $W/uplink holds up, down or unknown
+        # (default up); every check is traced
+        tw_uplink_state() {
+            W_UPLINK_STATE=up
+            [[ ! -e $W/uplink ]] || read -r W_UPLINK_STATE < "$W/uplink"
+            trace "uplink $W_UPLINK_STATE"
+        }
         tunnel_gateway_probe() {
             local rc
             read -r rc < "$W/probe_rc"
@@ -297,6 +304,8 @@ recover() {
             local rc=1
             [[ -e $W/reconnect_rc ]] && read -r rc < "$W/reconnect_rc"
             trace "reconnect state=$W_STATE"
+            # The uplink changes during the attempt
+            [[ ! -e $W/uplink_after ]] || command cp -f "$W/uplink_after" "$W/uplink"
             return "$rc"
         }
         attempt() { echo "$1.00 0.00" > "$W/uptime"; tw_now; recover_attempt; echo "$1:$W_ACTION:$W_STATE:att=$W_ATTEMPT:next=$W_NEXT_TRY"; }
@@ -832,8 +841,279 @@ check "uplink: a default route through the tunnel itself: not working, no ping" 
 echo "default via 999.1.1.1 dev wlan0" > "$W/route"
 out=$(uplink_says)
 check "uplink: a gateway that is no unicast address: not working, no ping" "$out" bash -c '[[ $0 == uplink=no && ! -e $1/ping_args ]]' "$out" "$W"
-check "uplink: ip and ping run with the watcher's lock descriptors closed" "" \
-    bash -c 'f=$(sed -n "/^tw_uplink_ok() {\$/,/^}\$/p" "$0"); [[ $(grep "9>&-" <<< "$f" | grep -c "200>&-") -ge 2 ]]' "$WATCH"
+
+echo -e "${T_BLUE}The uplink check: up, down, unknown (#395, PDR-UPLINK-RETRY D1, D2, D6)${T_NC}"
+# state_says: the real tw_uplink_state with fake ip, ping and arping;
+# TW_ARPING from $W/arping_path; the kill switch state from $W/ks_on
+# (each read traced in $W/ks_reads)
+cat > "$W/upbin/arping" << 'EOS'
+#!/bin/bash
+echo "arping $*" >> "$W/arp_args"
+[[ ! -e $W/arp_rc ]] || exit "$(cat "$W/arp_rc")"
+[[ ! -e $W/arp_fails ]]
+EOS
+chmod +x "$W/upbin/arping"
+state_says() {
+    env -i PATH="$W/upbin:/usr/bin:/bin" W="$W" WATCH="$WATCH" UTILS="$UTILS" TWICE="${TWICE:-}" SYSNET_FLAGS="${SYSNET_FLAGS:-}" "$BASH" -c '
+        # shellcheck disable=SC1090
+        source "$UTILS"
+        # shellcheck disable=SC1090
+        source "$WATCH"
+        W_IF=wgproton0
+        [[ ! -e $W/arping_path ]] || read -r TW_ARPING < "$W/arping_path"
+        tw_kill_switch_enabled() { echo x >> "$W/ks_reads"; [[ -e $W/ks_on ]]; }
+        SYS_NET=$W/sysnet
+        [[ -z $SYSNET_FLAGS ]] || { mkdir -p "$W/sysnet/wlan0"; command cp -f "$SYSNET_FLAGS" "$W/sysnet/wlan0/flags"; }
+        tw_uplink_state
+        echo "state=$W_UPLINK_STATE"
+        [[ -z ${TWICE:-} ]] || { tw_uplink_state; echo "state=$W_UPLINK_STATE"; }
+    ' 2>&1
+}
+st_reset() { rm -f "$W/ping_fails" "$W/arp_fails" "$W/ks_on" "$W/ks_reads" "$W/arp_args" "$W/ping_args" "$W/arping_path"; }
+st_reset
+rm -f "$W/route"
+check "state: no default route is down" "" test "$(state_says)" = "state=down"
+echo "default dev ppp0 scope link" > "$W/route"
+check "state: a default route with no gateway (point-to-point) is unknown, not down" "" test "$(state_says)" = "state=unknown"
+echo "default via 10.2.0.1 dev wgproton0" > "$W/route"
+check "state: a default route through the tunnel is unknown" "" test "$(state_says)" = "state=unknown"
+echo "default via 999.1.1.1 dev wlan0" > "$W/route"
+check "state: an invalid gateway is unknown" "" test "$(state_says)" = "state=unknown"
+echo "default via 192.168.1.1 dev wlan0 proto dhcp metric 600" > "$W/route"
+echo "$W/upbin/arping" > "$W/arping_path"
+out=$(state_says)
+check "state: the ping answers: up, no arping, no kill switch read" "$out" \
+    bash -c '[[ $0 == state=up && ! -e $1/arp_args && ! -e $1/ks_reads ]]' "$out" "$W"
+st_reset
+touch "$W/ping_fails"
+out=$(state_says)
+check "state: the ping fails and no trusted arping: unknown" "$out" \
+    bash -c '[[ $0 == state=unknown && ! -e $1/arp_args ]]' "$out" "$W"
+echo "$W/upbin/arping" > "$W/arping_path"
+touch "$W/arp_fails"
+out=$(state_says)
+check "state: the ping fails and the gateway doesn't answer ARP: down, no kill switch read" "$out" \
+    bash -c '[[ $0 == state=down && ! -e $1/ks_reads ]]' "$out" "$W"
+for rc in 2 124; do
+    echo "$rc" > "$W/arp_rc"
+    out=$(state_says)
+    check "state: arping failing with an error ($rc), not a missing reply: unknown, not down" "$out" test "$out" = "state=unknown"
+done
+rm -f "$W/arp_rc"
+mkdir -p "$W/sysnet"
+echo 0x10d1 > "$W/sysnet/noarp0-flags"
+out=$(SYSNET_FLAGS="$W/sysnet/noarp0-flags" state_says)
+check "state: no ARP reply on a link that doesn't use ARP (NOARP) is unknown, not down" "$out" test "$out" = "state=unknown"
+rm -f "$W/arp_fails" "$W/arp_args"
+touch "$W/ks_on"
+out=$(state_says)
+check "state: the ping fails, ARP answers, the kill switch on: up" "$out" test "$out" = "state=up"
+check "state: ARP is asked exactly -c1 -w1 -I <dev> -- <gw>" "$(cat "$W/arp_args")" \
+    test "$(cat "$W/arp_args")" = "arping -c1 -w1 -I wlan0 -- 192.168.1.1"
+rm -f "$W/ks_on" "$W/ks_reads"
+out=$(state_says)
+check "state: the ping fails, ARP answers, the kill switch off: unknown" "$out" test "$out" = "state=unknown"
+rm -f "$W/ks_reads"
+touch "$W/ks_on"
+out=$(TWICE=1 state_says)
+check "state: the kill switch is read at most once per pass" "reads=$(wc -l < "$W/ks_reads")" \
+    bash -c '[[ $0 == *"state=up"*"state=up"* && $(wc -l < "$1/ks_reads") == 1 ]]' "$out" "$W"
+st_reset
+check "state: ip, ping and arping run with every lock descriptor closed, arping under a timeout" "" \
+    bash -c 'f=$(sed -n "/^tw_uplink_state() {\$/,/^}\$/p" "$0"); [[ $(grep "9>&-" <<< "$f" | grep "8>&-" | grep -c "200>&-") -ge 3 ]] && grep -q "timeout 2 \"\$TW_ARPING\"" <<< "$f"' "$WATCH"
+check "state: the kill switch read has a timeout" "" \
+    bash -c 'sed -n "/^tw_kill_switch_enabled() {\$/,/^}\$/p" "$0" | grep -q "timeout 5"' "$WATCH"
+
+# tw_find_arping: a trusted iputils arping only
+mkdir -p "$W/arpbin"
+find_says() {
+    env -i PATH="$W/arpbin:/usr/bin:/bin" W="$W" WATCH="$WATCH" UTILS="$UTILS" TRUST="${TRUST:-}" NOARP="${NOARP:-}" "$BASH" -c '
+        set -euo pipefail
+        # shellcheck disable=SC1090
+        source "$UTILS"
+        # shellcheck disable=SC1090
+        source "$WATCH"
+        [[ -z $TRUST ]] || trusted_exec() { [[ -x $1 ]]; }
+        # No arping anywhere (the machine has one in /usr/bin)
+        [[ -z $NOARP ]] || command() { [[ $* == "-v arping" ]] && return 1; builtin command "$@"; }
+        tw_find_arping
+        echo "arping=[$TW_ARPING]"
+    ' 2>&1
+}
+printf '#!/bin/bash\necho "arping from iputils 20250605"\n' > "$W/arpbin/arping"
+chmod +x "$W/arpbin/arping"
+out=$(TRUST=1 find_says)
+check "find: a trusted iputils arping is used" "$out" test "$out" = "arping=[$W/arpbin/arping]"
+out=$(find_says)
+check "find: an arping that isn't root-owned is not used" "$out" test "$out" = "arping=[]"
+printf '#!/bin/bash\necho "ARPing 2.24, by Thomas Habets"\nexit 1\n' > "$W/arpbin/arping"
+out=$(TRUST=1 find_says)
+check "find: another arping (-V failing) is not used, and the watcher goes on" "$out" test "$out" = "arping=[]"
+printf '#!/bin/bash\necho "arping from iputils 20250605"\n' > "$W/arpbin/real-arping"
+chmod +x "$W/arpbin/real-arping"
+rm -f "$W/arpbin/arping"
+ln -s "$W/arpbin/real-arping" "$W/arpbin/arping"
+out=$(TRUST=1 find_says)
+check "find: a symlink is resolved to the file it names" "$out" test "$out" = "arping=[$W/arpbin/real-arping]"
+rm -f "$W/arpbin/arping" "$W/arpbin/real-arping"
+out=$(TRUST=1 NOARP=1 find_says)
+check "find: no arping at all: none used, and the watcher goes on" "$out" test "$out" = "arping=[]"
+check "find: it runs from tw_setup" "" bash -c 'sed -n "/^tw_setup() {\$/,/^}\$/p" "$0" | grep -q tw_find_arping' "$WATCH"
+
+# The fast rule with the kill switch on (#392's gap): ARP decides
+check "fast rule: tw_uplink_ok means the state is up" "" \
+    bash -c 'sed -n "/^tw_uplink_ok() {\$/,/^}\$/p" "$0" | grep -q "W_UPLINK_STATE == up"' "$WATCH"
+echo "default via 192.168.1.1 dev wlan0" > "$W/route"
+echo "$W/upbin/arping" > "$W/arping_path"
+touch "$W/ping_fails" "$W/ks_on"
+out=$(env -i PATH="$W/upbin:/usr/bin:/bin" W="$W" WATCH="$WATCH" UTILS="$UTILS" "$BASH" -c '
+    source "$UTILS"; source "$WATCH"
+    W_IF=wgproton0; read -r TW_ARPING < "$W/arping_path"
+    tw_kill_switch_enabled() { [[ -e $W/ks_on ]]; }
+    tw_age_cached() { W_AGE=900; }
+    W_NOW=5000
+    if tw_fast_eligible; then echo eligible; else echo not; fi
+    rm -f "$W/ks_on"; W_PASS=$((W_PASS + 1))
+    if tw_fast_eligible; then echo eligible; else echo not; fi' 2>&1)
+check "fast rule: the kill switch on, the ping dropped, ARP answering: eligible" "$out" bash -c '[[ $(head -1 <<< "$0") == eligible ]]' "$out"
+check "fast rule: the kill switch off, only ARP answering: not eligible (the ping decides)" "$out" bash -c '[[ $(tail -1 <<< "$0") == not ]]' "$out"
+st_reset
+
+echo -e "${T_BLUE}Retry when the uplink returns (#395, PDR-UPLINK-RETRY D3-D5)${T_NC}"
+# In recover: $W/uplink is the uplink's state now; $W/uplink_after its
+# state once an attempt has run. attempt prints t:action:state:att=N:next=T
+mem() { echo 'echo "mem=$W_UPLINK_DOWN idx=$W_BACKOFF_IDX"'; }
+ups() { grep -c '^uplink' "$1/trace" 2> /dev/null || true; }
+reconnects() { grep -c '^reconnect' "$1/trace" 2> /dev/null || true; }
+
+W=$(new_world)
+echo down > "$W/uplink"
+out=$(recover "$W" 'attempt 100; '"$(mem)")
+check "skip: the network proven down when an attempt is due: no attempt, next try still due" "$out" \
+    bash -c '[[ $0 == *"100:none:not-passing:att=0:next=0"* && $0 == *"mem=1"* ]] && ! grep -q "^reconnect" "$1"' "$out" "$W/trace"
+check "skip: no kill switch step, no state change, and it says why" "$(cat "$W/trace")" \
+    bash -c '! grep -qE "^(ks-check|ks-refresh)" "$0" && grep -q "no network (no default route, or the gateway doesn.t answer): not trying now" "$0"' "$W/trace"
+W=$(new_world)
+echo down > "$W/uplink"
+out=$(recover "$W" 'attempt 100; attempt 115; attempt 130')
+check "skip: said once per outage, not every pass" "$(cat "$W/trace")" test "$(grep -c 'not trying now' "$W/trace")" = 1
+W=$(new_world)
+echo down > "$W/uplink"
+out=$(recover "$W" 'attempt 100; echo up > "$W/uplink"; attempt 115; echo down > "$W/uplink"; attempt 175; attempt 190')
+check "skip: said again for the next outage" "$(cat "$W/trace")" test "$(grep -c 'not trying now' "$W/trace")" = 2
+W=$(new_world)
+echo down > "$W/uplink"
+out=$(recover "$W" 'W_LAST_ATTEMPT_AT=100; attempt 100; attempt 385; attempt 400; '"$(mem)")
+check "safety: while down, an attempt still runs once 300 s have passed since the last" "$out" \
+    bash -c '[[ $0 == *"385:none:not-passing:att=0:"* && $0 == *"400:none:fallback:att=1:next=460"* ]]' "$out"
+check "safety: that attempt failing with no network keeps the backoff" "$out $(cat "$W/trace")" \
+    bash -c '[[ $0 == *"idx=0"* ]] && grep -q "attempt 1 failed with no network; next try in 60 s (the backoff is kept)" "$1"' "$out" "$W/trace"
+
+W=$(new_world)
+echo down > "$W/uplink_after"
+out=$(recover "$W" 'attempt 100; '"$(mem)"'; echo up > "$W/uplink"; rm -f "$W/uplink_after"; attempt 115; '"$(mem)")
+check "no-network failure: down after a failed attempt: the backoff kept, next try +60 s, counted" "$out" \
+    bash -c '[[ $0 == *"100:none:fallback:att=1:next=160"* && $0 == *"mem=1 idx=0"* ]]' "$out"
+check "return: the uplink up again while waiting: it says so and tries in that pass" "$out $(cat "$W/trace")" \
+    bash -c '[[ $0 == *"115:none:fallback:att=2:"* ]] && grep -q "the uplink works again: trying now" "$1"' "$out" "$W/trace"
+check "return: an early attempt that fails with the uplink up is ordinary: the backoff advances" "$out" \
+    bash -c '[[ $(tail -1 <<< "$0") == "mem=0 idx=1" ]]' "$out"
+
+W=$(new_world)
+echo down > "$W/uplink_after"
+out=$(recover "$W" 'attempt 100; echo up > "$W/uplink"; rm -f "$W/uplink_after"; W_LAST_ATTEMPT_END=105; attempt 115; attempt 120')
+check "floor: an early try waits until a pass after the last attempt ended" "$out" \
+    bash -c '[[ $0 == *"115:none:fallback:att=1:next=160"* && $0 == *"120:none:fallback:att=2:"* ]]' "$out"
+
+W=$(new_world)
+echo down > "$W/uplink_after"
+out=$(recover "$W" 'attempt 100; echo unknown > "$W/uplink"; rm -f "$W/uplink_after"; attempt 115; attempt 130')
+check "unknown never brings an attempt forward" "$out" \
+    bash -c '[[ $0 == *"115:none:fallback:att=1:next=160"* && $0 == *"130:none:fallback:att=1:next=160"* ]]' "$out"
+
+for st in up unknown; do
+    W=$(new_world)
+    echo "$st" > "$W/uplink"
+    out=$(recover "$W" 'attempt 100; attempt 160; attempt 280; attempt 580; '"$(mem)")
+    check "ordinary failures with the uplink $st: today's backoff, 60, 120, 300 s" "$out" \
+        bash -c '[[ $0 == *"160:none:fallback:att=2:next=280"* && $0 == *"280:none:fallback:att=3:next=580"* && $0 == *"idx=2"* ]]' "$out"
+done
+
+W=$(new_world)
+echo down > "$W/uplink_after"
+out=$(recover "$W" 'attempt 100; echo up > "$W/uplink"; rm -f "$W/uplink_after"; touch "$W/speedtest"; attempt 115; rm -f "$W/speedtest"; attempt 130')
+check "a gate holding the early try: still due at the next pass, said once" "$out $(cat "$W/trace")" \
+    bash -c '[[ $0 == *"115:none:fallback:att=1:next=115"* && $0 == *"130:none:fallback:att=2:"* && $(grep -c "the uplink works again" "$1") == 1 ]]' "$out" "$W/trace"
+
+W=$(new_world)
+echo down > "$W/uplink_after"
+out=$(recover "$W" 'attempt 100; echo up > "$W/uplink"; rm -f "$W/uplink_after"; echo 75 > "$W/reconnect_rc"; attempt 115; '"$(mem)"'; echo "end=$W_LAST_ATTEMPT_END at=$W_LAST_ATTEMPT_AT"; rm -f "$W/reconnect_rc"; attempt 130')
+check "rc 75 on the early try: not counted, the memory and the times as before, tried again next pass" "$out" \
+    bash -c '[[ $0 == *"115:none:fallback:att=1:next=115"* && $0 == *"mem=1 idx=0"* && $0 == *"end=100 at=100"* && $0 == *"130:none:fallback:att=2:"* ]]' "$out"
+
+W=$(new_world)
+echo down > "$W/uplink"
+echo 0 > "$W/reconnect_rc"
+out=$(recover "$W" 'W_LAST_ATTEMPT_AT=-1000; attempt 100; '"$(mem)")
+check "rc 0 after a check that said down: recovered, the memory cleared" "$out" \
+    bash -c '[[ $0 == *"100:none:fallback:att=1:next=0"* && $0 == *"mem=0"* ]]' "$out"
+
+W=$(new_world)
+out=$(recover "$W" 'attempt 100 > /dev/null; : > "$W/trace"; attempt 115 > /dev/null; echo "waiting=$(grep -c "^uplink" "$W/trace")"; : > "$W/trace"; attempt 160 > /dev/null; echo "attempt=$(grep -c "^uplink" "$W/trace")"')
+check "checks: one per waiting pass, one before and one after a failed attempt" "$out" \
+    bash -c '[[ $0 == *"waiting=1"* && $0 == *"attempt=2"* ]]' "$out"
+
+W=$(new_world)
+touch "$W/ks_on"
+echo down > "$W/uplink"
+out=$(recover "$W" 'attempt 100')
+check "kill switch on, skipped: no refresh, no reconnecting state" "$out $(cat "$W/trace")" \
+    bash -c '[[ $0 == *"100:none:not-passing:"* ]] && ! grep -qE "^(ks-check|ks-refresh)" "$1"' "$out" "$W/trace"
+W=$(new_world)
+touch "$W/ks_on"
+echo down > "$W/uplink_after"
+out=$(recover "$W" 'attempt 100; echo up > "$W/uplink"; rm -f "$W/uplink_after"; attempt 115')
+check "kill switch on, early try: reconnecting, never fallback" "$out $(cat "$W/trace")" \
+    bash -c '[[ $0 == *"115:none:reconnecting:att=2"* ]] && ! grep -q "state=fallback" "$1"' "$out" "$W/trace"
+
+W=$(new_world)
+echo down > "$W/uplink_after"
+out=$(recover "$W" 'attempt 100')
+check "kill switch off: the first-attempt DNS check runs after a no-network failure too" "$(cat "$W/trace")" grep -q "^dns-check" "$W/trace"
+
+# Flapping: down in even passes, up in odd ones (keyed on the time)
+W=$(new_world)
+out=$(recover "$W" 'for ((t = 100; t <= 385; t += 15)); do if (((t / 15) % 2 == 0)); then echo down > "$W/uplink"; else echo up > "$W/uplink"; fi; attempt $t > /dev/null; done; echo "att=$W_ATTEMPT"')
+check "flapping: exactly one attempt per two passes (each early try after a fresh down)" "$out" \
+    bash -c '[[ ${0##*att=} == 10 ]]' "$out"
+W=$(new_world)
+out=$(recover "$W" 'for ((t = 100; t <= 385; t += 15)); do if (((t / 15) % 2 == 0)); then echo down > "$W/uplink"; else echo up > "$W/uplink"; fi; attempt $t; done')
+# The times at which the attempt count went up
+starts=$(
+    prev=0
+    while IFS=: read -r t _ _ a _; do
+        n=${a#att=}
+        ((n > prev)) && echo "$t"
+        prev=$n
+    done <<< "$out"
+)
+check "flapping: no two attempts closer than two passes" "$starts" \
+    bash -c '[[ $(wc -l <<< "$0") == 10 ]] && p="" && while read -r t; do [[ -z $p ]] || ((t - p >= 30)) || exit 1; p=$t; done <<< "$0"' "$starts"
+
+# Resets, through steps: the memory set, then the event
+W=$(new_world)
+echo 1797500000:wg > "$W/sid"
+out=$(wgsteps "$W" 'pass 0 10 10 > /dev/null; W_UPLINK_DOWN=1; W_LAST_ATTEMPT_END=5; pass 15 10 10 0 1797600000:wg > /dev/null; echo "adopt=$W_UPLINK_DOWN/$W_LAST_ATTEMPT_END"
+    W_RECOVERING=1; W_UPLINK_DOWN=1; pass 30 20 20 > /dev/null; echo "traffic=$W_UPLINK_DOWN"
+    W_RECOVERING=1; W_UPLINK_DOWN=1; pass 200 20 20 1 > /dev/null; echo "resume=$W_UPLINK_DOWN/$W_LAST_ATTEMPT_AT"
+    W_RECOVERING=0; W_UPLINK_DOWN=1; tw_failed_reconnect_recent() { true; }; pass 215 20 20 0 none > /dev/null; echo "takeover=$W_UPLINK_DOWN/$W_LAST_ATTEMPT_AT/$W_RECOVERING"')
+check "reset: adopting a session clears the memory" "$out" has "$out" "adopt=0/0"
+check "reset: the tunnel passing traffic again clears it" "$out" has "$out" "traffic=0"
+check "reset: a resume clears it and starts the 300 s safety over" "$out" has "$out" "resume=0/200"
+check "reset: a take-over begins a recovery with it cleared" "$out" has "$out" "takeover=0/215/1"
+W=$(new_world)
+out=$(fast_run "$W" 181 'fail 1015; fail 1030; echo "begin=$W_LAST_ATTEMPT_AT"')
+check "a recovery begun by the fast rule starts the 300 s safety then" "$out" has "$out" "begin=1030"
 
 echo -e "${T_BLUE}The reconnect: lock and descriptors (PDR D1, D4)${T_NC}"
 W=$(new_world)
@@ -1628,7 +1908,8 @@ check "the root runner's EXIT trap removes the drop, clears the RTC alarm and ma
     bash -c 'r=$(sed -n "/^resume_runner() {\$/,/^}\$/p" "$0"); grep -q "trap runner_cleanup EXIT" <<< "$r" && grep -q "rtcwake -m disable" <<< "$r" && grep -q -- "-D " <<< "$r" && grep -q "touch \"\\\$done_flag\"" <<< "$r"' "$GATE"
 check "after the wake nothing asks sudo: the runner is one root process started before the suspend" "" \
     bash -c 'r=$(sed -n "/^resume_runner() {\$/,/^}\$/p" "$0"); [[ -n $r ]] && ! grep -q sudo <<< "$r" && grep -q "sudo bash -c" "$0"' "$GATE"
-check "both resume modes keep the 15 min watchdog (240 s asleep)" "" bash -c '! grep -q "WATCHDOG_SECONDS=1200" "$0"' "$GATE"
+check "both resume modes keep the 15 min watchdog (240 s asleep); only the uplink modes get 20" "" \
+    bash -c '[[ $(grep -c "WATCHDOG_SECONDS=1200" "$0") == 1 ]] && grep -q "uplink-\*) WATCHDOG_SECONDS=1200" "$0"' "$GATE"
 check "resume modes refuse a machine without deep sleep" "" grep -q 'no deep sleep' "$GATE"
 check "the runner sleeps deep (s2idle wakes early) and puts the old mode back on exit" "" \
     bash -c 'r=$(sed -n "/^resume_runner() {\$/,/^}\$/p" "$0"); c=$(sed -n "/^    runner_cleanup() {\$/,/^    }\$/p" "$0"); grep -q "echo deep > /sys/power/mem_sleep" <<< "$r" && grep -q "mem_before" <<< "$c" && grep -q "> /sys/power/mem_sleep" <<< "$c"' "$GATE"
@@ -1652,6 +1933,32 @@ check "the runner checks the uplink's gateway and device as the watcher does (ne
     bash -c 'sed -n "/^resume_runner() {\$/,/^}\$/p" "$0" | grep -q "\$dev != \"\$tunnel_if\""' "$GATE"
 check "the watchdog clears the RTC alarm only for the resume modes" "" \
     bash -c 'sed -n "/setsid -f bash -c/,/dead-peer-gate \"\\$WATCHDOG_SECONDS\"/p" "$0" | grep -q "\[\[ \$7 == resume\* \]\] && rtcwake -m disable"' "$GATE"
+
+# The uplink modes (#395, PDR-UPLINK-RETRY D8, D9)
+check "the gate takes uplink-off and uplink-on" "" grep -q 'off|on|idle|resume|resume-healthy|uplink-off|uplink-on' "$GATE"
+check "uplink modes refuse a machine without NetworkManager" "" grep -q 'The uplink modes need NetworkManager' "$GATE"
+check "uplink modes refuse an uplink that isn't Wi-Fi" "" grep -q "the uplink isn't Wi-Fi" "$GATE"
+check "uplink modes refuse to run over SSH" "" bash -c 'grep -q "SSH_CONNECTION" "$0" && grep -q "over SSH" "$0"' "$GATE"
+uw_line=$(grep -n 'Wi-Fi goes off for up to' "$GATE" | head -1 | cut -d: -f1)
+off_line=$(grep -n 'nmcli radio wifi off' "$GATE" | head -1 | cut -d: -f1)
+check "the Wi-Fi warning comes before Wi-Fi goes off" "warning $uw_line, off $off_line" \
+    bash -c '[[ -n $0 && -n $1 ]] && (($0 < $1))' "$uw_line" "$off_line"
+check "the restore turns Wi-Fi on first, before the drop and the kill switch" "" \
+    bash -c 'r=$(sed -n "/^restore() {\$/,/^}\$/p" "$0"); w=$(grep -n "wifi_on" <<< "$r" | head -1 | cut -d: -f1); d=$(grep -n "remove_drop" <<< "$r" | head -1 | cut -d: -f1); [[ -n $w && -n $d ]] && ((w < d))' "$GATE"
+check "turning Wi-Fi on unblocks the radio and has a timeout" "" \
+    bash -c 'f=$(sed -n "/^wifi_on() {\$/,/^}\$/p" "$0"); grep -q "rfkill unblock wifi" <<< "$f" && grep -q "timeout 10 nmcli radio wifi on" <<< "$f"' "$GATE"
+check "turning Wi-Fi on retries and checks that it really is on" "" \
+    bash -c 'f=$(sed -n "/^wifi_on() {\$/,/^}\$/p" "$0"); grep -q "for " <<< "$f" && grep -q "nmcli radio wifi 2> /dev/null) == enabled" <<< "$f"' "$GATE"
+check "Wi-Fi still off: the run isn't marked done (the watchdog stays armed) and it says how to fix it" "" \
+    bash -c 'r=$(sed -n "/^restore() {\$/,/^}\$/p" "$0"); grep -q "wifi_off == yes" <<< "$r" && grep -q "sudo rfkill unblock wifi; sudo nmcli radio wifi on" <<< "$r"' "$GATE"
+check "the watchdog turns Wi-Fi on again, retrying, for the uplink modes" "" \
+    bash -c 'w=$(sed -n "/setsid -f bash -c/,/dead-peer-gate \"\\\$WATCHDOG_SECONDS\"/p" "$0"); grep -q "uplink\*" <<< "$w" && grep -q "rfkill unblock wifi" <<< "$w" && grep -q "nmcli radio wifi on" <<< "$w"' "$GATE"
+check "the uplink modes get a 20 min watchdog" "" grep -q 'uplink-\*) WATCHDOG_SECONDS=1200' "$GATE"
+check "an uplink run passes only with 'the uplink works again' in the log" "" \
+    bash -c 'sed -n "/^run_uplink() {\$/,/^}\$/p" "$0" | grep -q "the uplink works again"' "$GATE"
+check "the leak checks are one function, used by on and uplink-on" "" \
+    bash -c '[[ $(grep -c "^    *leak_checks\$" "$0") -ge 2 ]] && grep -q "^leak_checks() {" "$0"' "$GATE"
+check "Wi-Fi is off for at most a bounded time" "" grep -q 'WIFI_OFF_MAX=' "$GATE"
 
 echo -e "${T_BLUE}The watcher's grace after a server route restore (#385)${T_NC}"
 W=$(new_world)
