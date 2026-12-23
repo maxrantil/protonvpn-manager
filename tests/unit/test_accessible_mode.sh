@@ -174,6 +174,13 @@ if unshare -r true 2> /dev/null; then
     check "as root, vpn status --accessible: on, handed to its root child" "$out" grep -q 'vpn-manager ARGS:status RESOLVED=1' <<< "$out"
     out=$(unshare -r "$BASH" -c "$(declare -f envv); STUBS='$STUBS' WORK='$WORK'; envv SCREEN_READER=1 \"\$BASH\" '$BIN/vpn' status" 2>&1)
     check "as root, vpn status with SCREEN_READER=1: off (hooks print as today)" "$out" grep -q 'vpn-manager ARGS:status RESOLVED=0' <<< "$out"
+    # Three levels as root: vpn --accessible -> a child -> its child (e.g. the
+    # connector calling vpn-manager): the decision reaches the grandchild
+    printf 'source "$SRC_DIR/vpn-colors"; echo "R=$VPN_ACCESSIBLE_RESOLVED M=$MARK_OK"\n' > "$WORK/child.sh"
+    printf 'source "$SRC_DIR/vpn-colors"; "$BASH" "$WORK/child.sh"\n' > "$WORK/mid.sh"
+    printf '_VPN_ACCESSIBLE_FLAG_HERE=1; source "$SRC_DIR/vpn-colors"; "$BASH" "$WORK/mid.sh"\n' > "$WORK/top.sh"
+    out=$(unshare -r "$BASH" -c "$(declare -f envv); STUBS='$STUBS' WORK='$WORK' SRC_DIR='$SRC_DIR'; envv \"\$BASH\" '$WORK/top.sh'" 2>&1)
+    check "as root, a grandchild of vpn --accessible keeps the decision" "$out" grep -q 'R=1 M=\[SUCCESS\]' <<< "$out"
 else
     skip "root rules" "no user namespace"
 fi
@@ -220,7 +227,7 @@ deny() {
     LC_ALL=C grep -q $'\x1b' "$f" && hits+=" ESC"
     LC_ALL=C grep -q $'\r' "$f" && hits+=" CR"
     LC_ALL=C grep -qP '\xe2\x94[\x80-\xbf]|\xe2\x95[\x80-\xbf]' "$f" && hits+=" box"
-    grep -qE '✓|✗|⟳|⚠|ℹ|○|•|→|…|—' "$f" && hits+=" symbol"
+    grep -qE '✓|✗|⟳|⚠|ℹ|○|⊘|•|→|…|—' "$f" && hits+=" symbol"
     LC_ALL=C grep -q $'\xef\xb8\x8f' "$f" && hits+=" FE0F"
     grep -qE '(====|----|____|\*\*\*\*)' "$f" && hits+=" separator"
     printf '%s' "$hits"
@@ -239,9 +246,13 @@ envv VPN_ACCESSIBLE_MODE=1 "$BASH" -c 'source "$SRC_DIR/vpn-colors"; set +e +u
     set_config_value() { CFG[$1]=$2; }; get_config_value() { echo "${CFG[$1]:-$2}"; }
     handle_config_auto_reconnect on; handle_config_auto_reconnect status; handle_config_dead_peer_recovery off
     eval "$(sed -n -E "/^(display_check_result|generate_summary)\(\) \{\$/,/^\}\$/p" "$SRC_DIR/vpn-doctor")"
-    declare -A CHECK_RESULTS=([a]=PASS [b]=WARN [c]=FAIL [d]=INFO) CHECK_DETAILS=([a]=x [b]=y [c]=z [d]=w) CHECK_NAMES=([a]=A [b]=B [c]=C [d]=D)
-    CHECKS=(a b c d) JSON_OUTPUT=false QUIET=false VERBOSE=false CRITICAL_COUNT=1 WARNING_COUNT=1 INFO_COUNT=1
-    for c in a b c d; do display_check_result "$c" 1 4; done
+    declare -A CHECK_RESULTS=([a]=PASS [b]=WARN [c]=FAIL [d]=INFO [e]=SKIP) CHECK_DETAILS=([a]=x [b]=y [c]=z [d]=w [e]=v) CHECK_NAMES=([a]=A [b]=B [c]=C [d]=D [e]=E)
+    CHECKS=(a b c d e) JSON_OUTPUT=false QUIET=false VERBOSE=false CRITICAL_COUNT=1 WARNING_COUNT=1 INFO_COUNT=1
+    for c in a b c d e; do display_check_result "$c" 1 5; done
+    eval "$(sed -n -E "/^list_profiles\(\) \{\$/,/^\}\$/p" "$SRC_DIR/vpn-connector")"
+    LOCATIONS_DIR=$WORK/loc; mkdir -p "$LOCATIONS_DIR"; printf "remote 192.0.2.1 1194\n" > "$LOCATIONS_DIR/ch-se-1.ovpn"
+    find_profiles_by_country() { printf "%s\n" "$LOCATIONS_DIR"/*.ovpn; }; quarantine_mark() { :; }
+    list_profiles ch detailed
     generate_summary
     print_title "A title"' > "$A/functions.out" 2>&1
 envv "$BASH" "$SRC_DIR/vpn" --accessible state > "$A/state.out" 2>&1
