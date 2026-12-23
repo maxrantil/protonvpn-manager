@@ -807,6 +807,14 @@ echo s2idle | sudo tee /sys/power/mem_sleep     # only if it still says [deep]
 >   a network that comes back after a sleep.
 > - `idle` with the fast rule installed: all checks passed. 10 minutes
 >   with no false alarm; the largest handshake age seen was 116 s.
+> - `off` with the fast rule installed: all checks passed. Not passing
+>   after 30 s, fallback at 135 s, the routes gone and the uplink working
+>   1 s later, back 6 s after the drop was removed, Tailscale DNS
+>   answering. The 90 s rule fired (106 s, handshake 154 s old): the
+>   handshake was young when the drop began, so the fast rule (over 180 s)
+>   would have come later. Whichever is first wins, as designed.
+> - Still to do: a `resume` and `resume-healthy` pass on a network that
+>   comes back after a sleep (not this hotspot).
 
 ## Running the test suite on this machine
 

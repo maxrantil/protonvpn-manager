@@ -22,7 +22,20 @@
 ## 🎯 Current Project State
 
 **Tests**: ✅ `test_tunnel_watch` 327/327 (62 new or changed). ShellCheck 0.12 `-S warning` and shfmt clean.
-**Live**: not run yet. Needs `./install.sh` from this branch first.
+**Live (2026-12-22/23, WireGuard, iPhone hotspot)**:
+
+- `idle`: pass (largest handshake age 116 s).
+- `off`: pass (fallback at 135 s by the 90 s rule; back 6 s after the drop was removed).
+- `resume` / `resume-healthy`: no verdict.
+  - s2idle woke early (17 s, 359 s), so the gate now sleeps deep (PDR X2).
+  - After each wake the hotspot passed nothing for minutes. A control run with no VPN confirmed it: the gateway was silent 600 s after the wake.
+  - The watcher behaved as designed with no uplink: the fast rule stayed off, the 90 s rule fell back and retried.
+  - A resume pass on another network is still to do (MACHINE-VALIDATION §14).
+- Gate fixes from the runs:
+  - an early wake is an invalid run;
+  - deep sleep for the run, put back on every exit;
+  - 240 s for both modes;
+  - an unusable network refused before any change.
 **Branch**: pushed and rebased on master (PRD/PDR included).
 
 ### Agent Validation Status
@@ -33,19 +46,21 @@
 
 ## 🚀 Next Session Priorities
 
-1. Doctor Hubert: `./install.sh`, then `vpn custom <profile>.conf`, then the §14 runs: `resume`, `resume-healthy`, `idle`, `off`. The resume modes suspend the machine.
-2. Record the runs in §14, then mark the PR ready.
+1. Merge #394 once CI is green (Doctor Hubert agreed to merge on the unit tests, `idle`, `off` and the logs).
+2. When on a network that comes back after a sleep: run `resume` and `resume-healthy` (§14 "Still to do").
+3. Possible follow-up: retry at once when the uplink returns after a fallback (today the backoff can wait up to 5 minutes).
+4. Deferred: the OpenVPN `off` gate run for #385.
 
 ## 📝 Startup Prompt for Next Session
 
-Read CLAUDE.md to understand our workflow, then continue #392 (faster WireGuard recovery after a suspend; code and unit tests done on feat/issue-392-wireguard-resume, live runs pending).
+Read CLAUDE.md to understand our workflow, then continue after #392 (faster WireGuard recovery after a suspend; PR #394 merged, idle and off passed live, resume gates still to pass on a network that survives a sleep).
 
-**Immediate priority**: Doctor Hubert installs the branch and runs the §14 `resume` and `resume-healthy` gates; fix what they find with TDD (1–2 hours)
-**Context**: the fast rule (two stale-handshake failures with the uplink's gateway answering) and a probe at once on resume; the gate suspends with rtcwake from one root runner
-**Reference docs**: docs/implementation/PDR-WIREGUARD-RESUME-2026-12-22.md, docs/MACHINE-VALIDATION.md §14
-**Ready state**: branch pushed, draft PR open, nothing installed from it yet
+**Immediate priority**: decide with Doctor Hubert the next issue: retry at once when the uplink returns after a fallback (follow-up), or the deferred OpenVPN `off` run for #385 (1 hour)
+**Context**: this laptop's iPhone hotspot passes nothing for 10+ minutes after a suspend (control run, no VPN), and s2idle wakes early; the resume gate sleeps deep and refuses an unusable network
+**Reference docs**: docs/MACHINE-VALIDATION.md §14, docs/implementation/PDR-WIREGUARD-RESUME-2026-12-22.md (X1, X2)
+**Ready state**: master after #394; reinstall with ./install.sh
 
-**Expected scope**: the four live runs recorded in §14, PR ready
+**Expected scope**: one follow-up issue opened (with a PRD if it changes behaviour), or the #385 run recorded
 
 ## 📚 Key Reference Documents
 
