@@ -1,9 +1,9 @@
 # PDR: `--accessible` on every command
 
-**Document Version**: 0.3 (revised after the review and the re-review, for approval)
+**Document Version**: 0.3 (revised after the review and the re-review; approved)
 **Date**: 2026-12-23
 **Author**: Doctor Hubert (with Claude Code assistance)
-**Status**: Draft
+**Status**: Approved 2026-12-23 by Doctor Hubert (v0.3), with deviations X1–X3
 **PRD**: `docs/implementation/PRD-ACCESSIBLE-FLAG-2026-12-23.md` (approved 2026-12-23, v0.2)
 **Issue**: #174
 
@@ -477,8 +477,5 @@ Re-review of v0.2:
 
 ## 11. Approval
 
-Pending Doctor Hubert's approval, and a decision: the accessibility
-review's further items (§10) go into this issue, or into a follow-up
-issue. Recommended: a follow-up issue. They change output layouts and
-prompts, which needs its own PRD, and Stage 1 and 2 are useful without
-them.
+Approved 2026-12-23 by Doctor Hubert (v0.3), with deviations X1–X3. The
+accessibility review's further items (§10) went into follow-up issue #403.
