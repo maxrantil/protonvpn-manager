@@ -805,6 +805,8 @@ echo s2idle | sudo tee /sys/power/mem_sleep     # only if it still says [deep]
 >   after a suspend is this hotspot's (or the Wi-Fi's after a sleep), not
 >   the tool's. The live resume gate can't pass on this network: run it on
 >   a network that comes back after a sleep.
+> - `idle` with the fast rule installed: all checks passed. 10 minutes
+>   with no false alarm; the largest handshake age seen was 116 s.
 
 ## Running the test suite on this machine
 
