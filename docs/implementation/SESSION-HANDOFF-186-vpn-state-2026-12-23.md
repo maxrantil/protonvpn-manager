@@ -23,14 +23,14 @@
 
 - [x] code-quality-analyzer: 4.0. Must-fix applied: the empty `speedtest.*` leftover (glob options at removal).
 - [x] security-validator: 4.0. Must-fix applied: directories removable only as older versions' files; the device and mount checks without `mountpoint(1)`.
-- [x] test-automation-qa: 3.5. Must-fix applied: three tests that couldn't fail now do (verified with four mutants).
+- [x] test-automation-qa: 3.5, then 4.5 after the fixes. Must-fix applied: three tests that couldn't fail now do (verified with four mutants).
 
 Details and what wasn't applied: PDR §11.
 
 ## 🚀 Next Session Priorities
 
-1. Re-review by test-automation-qa (3.5 before the fixes), then mark the PR ready.
-2. Doctor Hubert: MACHINE-VALIDATION §15 (`vpn state`, `clean --all`, then a connect, disconnect and auto-reconnect).
+1. Doctor Hubert: MACHINE-VALIDATION §15; then mark PR #402 ready and merge when green.
+2. Then: #392's resume gate on another network, the OpenVPN `off` run (#385), or the backlog (#174, #191, #167).
 
 ## 📝 Startup Prompt for Next Session
 
