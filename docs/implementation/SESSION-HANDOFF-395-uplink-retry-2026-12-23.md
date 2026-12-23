@@ -26,20 +26,38 @@
 
 ## 🎯 Current Project State
 
-**Tests**: ✅ `test_tunnel_watch` 394/394 (58 new or changed), `test_wireguard_connect` 43/43, `test_install_nm_dns` 140/140. ShellCheck 0.12 `-S warning` and shfmt clean.
+**Tests**: ✅ `test_tunnel_watch` 401/401 (65 new or changed), `test_wireguard_connect` 43/43, `test_install_nm_dns` 140/140. ShellCheck 0.12 `-S warning` and shfmt clean.
 **Live**: not run yet. Needs `./install.sh` from this branch first.
 
 ### Agent Validation Status
 
-- [ ] code-quality-analyzer, security-validator, test-automation-qa: running
+- [x] security-validator: 4.3/5. Must-fix applied: the Wi-Fi restore could fail once and still disarm the watchdog. It now retries until NetworkManager says it's enabled; while Wi-Fi is off the run isn't marked done; `run_uplink` checks it. Also applied:
+  - a gateway-less default route is unknown;
+  - NOARP links are unknown;
+  - fd 8 closed on `ip` and the kill switch read;
+  - the gate validates the device.
+
+  Accepted: LAN ARP spoofing causes at most one early attempt per pass; the SSH check is only a guard.
+- [x] code-quality-analyzer: 4.0/5. Applied:
+  - the Wi-Fi restore (as above);
+  - `arping` errors and timeouts are unknown, only exit 1 is down;
+  - an attempt still running from before Wi-Fi came back makes the run invalid;
+  - the final "Wi-Fi on" pass is conditional.
+
+  Not applied: reusing the waiting check's result before the attempt in the same pass. That is a PDR check count; it costs 2–3 s only with the kill switch on.
+- [x] test-automation-qa: 4.0/5. Applied:
+  - the flapping test is exact: 10 attempts in 20 passes, none closer than two passes;
+  - the rc 75 test also checks the attempt start time;
+  - "no network" is said again for the next outage.
+
+  Not applied: a full `fast_run` through the real `tw_uplink_state`. The real chain is tested up to `tw_fast_eligible`, and the fast-rule tests cover eligible → dead.
 
 ## 🚀 Next Session Priorities
 
-1. Apply the agent findings.
-2. Doctor Hubert: `./install.sh`, connect WireGuard, then the §14 runs.
+1. Doctor Hubert: `./install.sh`, connect WireGuard, then the §14 runs.
    - Order: `idle`, `uplink-off`, `uplink-on`, `off`, `on`.
    - The uplink modes turn Wi-Fi off: not over SSH.
-3. Record the runs in §14, then mark the PR ready and merge when green.
+2. Record the runs in §14, then mark the PR ready and merge when green.
 
 ## 📝 Startup Prompt for Next Session
 
