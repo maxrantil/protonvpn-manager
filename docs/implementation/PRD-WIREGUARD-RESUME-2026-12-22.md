@@ -93,7 +93,7 @@ after a resume.
      connect of up to about 15 s.
    - Today it takes about 100 s or more.
 2. **No false alarm after a resume.** After a real suspend of 10 minutes or
-   more, with a healthy server and an intact endpoint route, the watcher
+   more (the live gate uses 240 s: PDR X2, Doctor Hubert 2026-12-23), with a healthy server and an intact endpoint route, the watcher
    doesn't reconnect. A lost endpoint route makes the tunnel dead even
    though the server is up (X3). Recovering it then is correct.
 3. **No false alarm while idle.** The gate's `idle` run (10 minutes) still

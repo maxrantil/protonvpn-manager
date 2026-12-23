@@ -651,7 +651,7 @@ no server address. To keep the session for the checks below, `touch
 > covered by the namespace lab (a wrong server key times out and rolls back);
 > not yet run live.
 
-## 14. Dead-peer recovery (#373, #383, #390)
+## 14. Dead-peer recovery (#373, #383, #390, #392)
 
 Needs an OpenVPN or WireGuard session of this tool with the dead-peer
 watcher running (`vpn status` shows `Dead-peer recovery: watching`; a fresh
@@ -663,6 +663,8 @@ blocks all traffic, this session's too, until the VPN is back.
 tests/live/dead-peer-gate.sh off   # the kill switch must be off
 tests/live/dead-peer-gate.sh on    # turns the kill switch on for the run
 tests/live/dead-peer-gate.sh idle  # 10 min, nothing dropped: no false alarm
+tests/live/dead-peer-gate.sh resume          # WireGuard, kill switch off: suspends 240 s
+tests/live/dead-peer-gate.sh resume-healthy  # WireGuard: suspends 240 s, nothing dropped
 ```
 
 The gate reads the session's protocol from its record. It drops the replies
@@ -672,6 +674,32 @@ tagged iptables INPUT rule each: packets still go out, nothing comes back,
 as with a dead server. `idle` changes nothing. A root watchdog, armed first, removes
 those rules and puts the kill switch back after 15 minutes whatever happens;
 it leaves as soon as the run is done. It prints only the server addresses.
+
+The resume modes (#392) **suspend the machine** with `rtcwake` and wake it
+by themselves; the gate says so, with the time, before it suspends. Close
+what shouldn't sleep first. They need deep sleep (`/sys/power/mem_sleep`
+lists `deep`): the runner switches to it for the run and back afterwards,
+also on Ctrl-C or a failure, because s2idle wakes on interrupts (17 s
+instead of 240, 2026-12-23). They also refuse to start when the network
+doesn't carry traffic (the uplink's gateway or HTTPS failing): use a
+stable network, not a phone hotspot that sleeps. They run the drop, the suspend, the
+measurements and the clean-up in one root process started before the
+suspend, so nothing after the wake asks for a sudo password. The watchdog
+counts suspended time (`/proc/uptime`): 15 minutes; it also puts the old
+sleep mode back. Times are uptime seconds: `T0` is when the uplink's
+gateway first answers after the wake.
+
+If the machine doesn't wake by itself, press the power button: the runner
+goes on and cleans up. If anything is left over:
+
+```bash
+sudo iptables -S INPUT | grep dead-peer-gate   # leftover drop rules
+sudo iptables -S INPUT | grep -F -- '--comment dead-peer-gate' | sed 's/^-A /-D /' |
+    while read -r -a spec; do sudo iptables "${spec[@]}"; done
+sudo rtcwake -m disable                         # a leftover wake alarm
+cat /sys/power/mem_sleep                        # [s2idle] deep is this machine's normal
+echo s2idle | sudo tee /sys/power/mem_sleep     # only if it still says [deep]
+```
 
 - [ ] `off`: not passing traffic noticed, then the fallback within 240 s;
       the tunnel routes and the VPN's DNS gone; the uplink carries traffic;
@@ -685,6 +713,12 @@ it leaves as soon as the run is done. It prints only the server addresses.
 - [ ] WireGuard: `off`, `on` and `idle` as above, and a day of normal use
       with no "the peer is dead" line in `reconnect.log` without a real
       outage.
+- [ ] `resume` (WireGuard, kill switch off): the fast rule fires; HTTPS over
+      the uplink within 60 s of `T0`; after the drop is removed the VPN
+      comes back by itself, traffic through the tunnel, DNS resolving.
+- [ ] `resume-healthy` (WireGuard): the endpoint's route intact, no false
+      alarm and no reconnect in the 3 minutes after the wake (a lost
+      endpoint route, X3, is reported and needs the tunnel back instead).
 
 > **2026-12-21** (se-au-01, five server addresses, phone hotspot, Tailscale
 > running, OpenVPN with DCO):
@@ -739,6 +773,48 @@ it leaves as soon as the run is done. It prints only the server addresses.
 >   Not passing after 31 s, fallback at 151 s (the 150 s handshake rule
 >   sets the pace for WireGuard), the routes gone and the uplink working at
 >   once, back 9 s after the drop was removed, Tailscale DNS answering.
+>
+> **2026-12-22, the resume modes** (#392, wg-SE-174, iPhone hotspot,
+> Tailscale running, `s2idle` suspend):
+>
+> - `resume`: invalid run. The machine woke at once instead of after 240 s:
+>   the watcher logged no resume, so the gap was under 45 s. It recovered
+>   by the 90 s rule (handshake 161 s old) just as the gate's 120 s wait
+>   ran out, so the gate reported no fallback. The gate now measures how
+>   long the machine slept and calls an early wake an invalid run.
+> - `resume-healthy`: no verdict on the watcher. It slept 621 s; afterwards
+>   the hotspot's gateway didn't answer for over 2 minutes (the phone's
+>   hotspot had switched itself off), so the fast rule correctly stayed off,
+>   and the 90 s rule fell back and retried. The internet stayed down until
+>   the hotspot was back: no default route, nothing the VPN held. Keep the
+>   phone's Personal Hotspot screen open during these runs.
+> - Nothing was left over: no drop rules, `rtcwake -m show` said
+>   "alarm: off".
+>
+> **2026-12-23, the resume modes again** (same setup):
+>
+> - Second try: s2idle woke after 17 s (`resume`) and 359 s
+>   (`resume-healthy`): both invalid. After the second, the hotspot again
+>   passed nothing for minutes. The gate now sleeps deep (PDR X2).
+> - `resume` with deep sleep: slept 245 s, then the hotspot's gateway
+>   didn't answer for over 120 s: no verdict. The watcher behaved as
+>   designed: the fast rule stayed off (uplink down), the 90 s rule fell
+>   back, retries after 60, 120 and 300 s failed for lack of a network.
+> - **Control, no VPN at all** (`vpn disconnect`, deep sleep 240 s): the
+>   hotspot's gateway was still silent 600 s after the wake. The outage
+>   after a suspend is this hotspot's (or the Wi-Fi's after a sleep), not
+>   the tool's. The live resume gate can't pass on this network: run it on
+>   a network that comes back after a sleep.
+> - `idle` with the fast rule installed: all checks passed. 10 minutes
+>   with no false alarm; the largest handshake age seen was 116 s.
+> - `off` with the fast rule installed: all checks passed. Not passing
+>   after 30 s, fallback at 135 s, the routes gone and the uplink working
+>   1 s later, back 6 s after the drop was removed, Tailscale DNS
+>   answering. The 90 s rule fired (106 s, handshake 154 s old): the
+>   handshake was young when the drop began, so the fast rule (over 180 s)
+>   would have come later. Whichever is first wins, as designed.
+> - Still to do: a `resume` and `resume-healthy` pass on a network that
+>   comes back after a sleep (not this hotspot).
 
 ## Running the test suite on this machine
 

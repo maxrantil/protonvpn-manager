@@ -87,6 +87,9 @@ new_world() {
     # leaves a mark the suite checks at the end
     printf '#!/bin/bash\necho "wg $*" >> "%s/unplanned"\nexit 1\n' "$W" > "$W/bin/wg"
     chmod +x "$W/bin/wg"
+    # The same for ip: the routes and the uplink check are stubbed (#392)
+    printf '#!/bin/bash\necho "ip $*" >> "%s/unplanned"\nexit 1\n' "$W" > "$W/bin/ip"
+    chmod +x "$W/bin/ip"
     echo "0.00 0.00" > "$W/uptime"
     echo s1 > "$W/sid"
     echo "$W"
@@ -94,7 +97,8 @@ new_world() {
 
 # steps <W> <code>: run code with the watcher sourced and its I/O stubbed
 # (IFACE and PROTO choose the session: tun0/openvpn by default; for
-# WireGuard, $W/hs_age holds the handshake age, empty = unknown):
+# WireGuard, $W/hs_age holds the handshake age, empty = unknown; the
+# uplink works unless $W/uplink_down exists):
 #   pass <t> <rx> <tx> [probe rc] [sid]: one watch_step at uptime t; prints
 #   "t:action:state:fails" (probe rc 0 when not given; "-" = no probe stub)
 # Stub calls go to $W/trace
@@ -125,6 +129,7 @@ steps() {
             echo x >> "$W/hs_calls"
             [[ ! -e $W/hs_age ]] || cat "$W/hs_age"
         }
+        tw_uplink_ok() { [[ ! -e $W/uplink_down ]]; }
         tunnel_gateway_probe() {
             local rc
             read -r rc < "$W/probe_rc"
@@ -519,9 +524,14 @@ for age in 149 150 151; do
     fi
 done
 W=$(new_world)
+touch "$W/uplink_down"
 out=$(wg_dead_run "$W" 151)
-check "the handshake age is read only once the OpenVPN rule holds" "reads=$(wc -l < "$W/hs_calls" 2> /dev/null)" \
+check "the uplink down: the handshake age is read only once the OpenVPN rule holds" "reads=$(wc -l < "$W/hs_calls" 2> /dev/null)" \
     test "$(wc -l < "$W/hs_calls" 2> /dev/null)" = 1
+W=$(new_world)
+out=$(wg_dead_run "$W" 151)
+check "the uplink working: the handshake age is read once per failed probe (the fast rule, #392)" "reads=$(wc -l < "$W/hs_calls" 2> /dev/null)" \
+    test "$(wc -l < "$W/hs_calls" 2> /dev/null)" = 7
 W=$(new_world)
 out=$(wg_dead_run "$W" 0)
 check "a handshake 0 s old: not dead" "$out" has "$out" "105:none:not-passing:7"
@@ -533,7 +543,9 @@ for age in "" abc; do
     check "an unknown handshake age ('$age'): never dead" "$out" bash -c '[[ $0 != *":recover:"* ]]' "$out"
     check "an unknown handshake age ('$age'): logged once, read again at most once a minute" \
         "reads=$(wc -l < "$W/hs_calls" 2> /dev/null) $(grep -c 'handshake age is unknown' "$W/trace" 2> /dev/null)" \
-        bash -c '[[ $(wc -l < "$0/hs_calls") == 2 && $(grep -c "handshake age is unknown" "$0/trace") == 1 ]]' "$W"
+        bash -c '[[ $(wc -l < "$0/hs_calls") == 3 && $(grep -c "handshake age is unknown" "$0/trace") == 1 ]]' "$W"
+    check "an unknown handshake age ('$age'): the warning comes only once the OpenVPN rule holds" "$out" \
+        bash -c 'l=$(grep -n "handshake age is unknown" "$0/trace" | cut -d: -f1); n=$(grep -c "" "$0/trace"); [[ -n $l ]] && sed -n "1,${l}p" "$0/trace" | grep -q "^probe" && [[ $(sed -n "1,${l}p" "$0/trace" | grep -c "^probe") -ge 7 ]]' "$W"
 done
 W=$(new_world)
 echo 1797500000:wg > "$W/sid"
@@ -620,6 +632,208 @@ check "the real reader: wg failing is unknown" "$out" test "$out" = "age=[]"
 rm -f "$W/wg_fails" "$W/wg_args"
 out=$(age_says "-x")
 check "the real reader: a bad interface name runs no wg at all" "$out" bash -c '[[ $0 == "age=[]" && ! -e $1/wg_args ]]' "$out" "$W"
+
+echo -e "${T_BLUE}WireGuard fast rule after a suspend (#392, PDR-WIREGUARD-RESUME D1-D5)${T_NC}"
+# fast_run <W> <age> <code>: a WireGuard session adopted at uptime 1000 (so
+# an age of 181 s is plausible: it is under the uptime), the handshake <age>
+# s old, then <code>. fail <t>: a failed probe at uptime t with handshake
+# retries sent (tx grows by 15 a pass)
+fast_run() {
+    local W=$1
+    echo 1797500000:wg > "$W/sid"
+    printf '%s\n' "$2" > "$W/hs_age"
+    wgsteps "$W" 'fail() { pass "$1" 10 "$1" 1; }; pass 1000 10 10 > /dev/null; '"$3"
+}
+fast_lines() { grep -c 'fast rule' "$1/trace" 2> /dev/null || true; }
+
+W=$(new_world)
+out=$(fast_run "$W" 181 'fail 1015; fail 1030; fail 1045')
+check "fast: a handshake 181 s old at one failed probe is not dead yet" "$out" has "$out" "1015:none:not-passing:1"
+check "fast: the second failed probe one pass later, still 181 s, the uplink working: dead" "$out" has "$out" "1030:recover:not-passing:2"
+check "fast: the log names the fast rule and the age, once" "$(cat "$W/trace")" \
+    bash -c '[[ $(grep -c "fast rule" "$0") == 1 ]] && grep -q "handshake is 181 s old.*fast rule" "$0"' "$W/trace"
+W=$(new_world)
+out=$(fast_run "$W" 180 'fail 1015; fail 1030')
+check "fast: a handshake exactly 180 s old never fires it" "$out" has "$out" "1030:none:not-passing:2"
+W=$(new_world)
+out=$(fast_run "$W" 181 'fail 1015; fail 1029; fail 1030')
+check "fast: a second failure under one pass later keeps the first one's time" "$out" \
+    bash -c '[[ $0 == *"1029:none:"* && $0 == *"1030:recover:"* ]]' "$out"
+W=$(new_world)
+out=$(fast_run "$W" 181 'fail 1015; fail 1075; fail 1090')
+check "fast: a resume between the failures starts the count over" "$out" \
+    bash -c '[[ $0 == *"1075:none:not-passing:1"* && $0 == *"1090:recover:"* ]]' "$out"
+
+# The uplink (X1): both failures need it working
+W=$(new_world)
+out=$(fast_run "$W" 181 'touch "$W/uplink_down"; fail 1015; rm "$W/uplink_down"; fail 1030; fail 1045')
+check "fast: the uplink down at the first failure, working at the second: not dead until one more pass" "$out" \
+    bash -c '[[ $0 == *"1030:none:"* && $0 == *"1045:recover:"* ]]' "$out"
+W=$(new_world)
+out=$(fast_run "$W" 181 'fail 1015; touch "$W/uplink_down"; fail 1030; rm "$W/uplink_down"; fail 1045; fail 1060')
+check "fast: the uplink down at the second failure starts the count over" "$out" \
+    bash -c '[[ $0 == *"1030:none:"* && $0 == *"1045:none:"* && $0 == *"1060:recover:"* ]]' "$out"
+W=$(new_world)
+out=$(fast_run "$W" 181 'touch "$W/uplink_down"; fail 1015; fail 1030; fail 1045; echo "reads=$(wc -l < "$W/hs_calls" 2> /dev/null || echo 0)"')
+check "fast: with the uplink down no handshake is read before the 90 s rule holds" "$out" \
+    bash -c '[[ $0 == *"1045:none:"* && $0 == *"reads=0"* ]]' "$out"
+
+# What starts the count over
+W=$(new_world)
+out=$(fast_run "$W" 181 'fail 1015; pass 1030 11 1030; pass 1045 11 1045 1')
+check "fast: something received between the failures starts over" "$out" has "$out" "1045:none:not-passing:1"
+W=$(new_world)
+out=$(fast_run "$W" 181 'fail 1015; pass 1030 10 1030 0; fail 1045')
+check "fast: a probe that answers between the failures starts over" "$out" has "$out" "1045:none:not-passing:1"
+W=$(new_world)
+out=$(fast_run "$W" 181 'fail 1015; pass 1030 10 1015 0; fail 1045')
+check "fast: an idle pass (nothing sent) whose probe answers between the failures starts over" "$out" has "$out" "1045:none:not-passing:1"
+W=$(new_world)
+out=$(fast_run "$W" 181 'W_RECOVERING=1; fail 1015; fail 1030')
+check "fast: already recovering: no fast rule, no second log line" "$out" \
+    bash -c '[[ $0 == *"1030:recover:"* && $(grep -c "fast rule" "$1") == 0 ]]' "$out" "$W/trace"
+W=$(new_world)
+out=$(fast_run "$W" 181 'fail 1015; pass 1030 10 1030 2; fail 1045; fail 1060')
+check "fast: a probe that can't run (no gateway) between the failures starts over" "$out" \
+    bash -c '[[ $0 == *"1045:none:"* && $0 == *"1060:recover:"* ]]' "$out"
+W=$(new_world)
+out=$(fast_run "$W" 181 'fail 1015; echo 100 > "$W/hs_age"; fail 1030; echo 181 > "$W/hs_age"; fail 1045; fail 1060')
+check "fast: eligible, a fresh handshake, eligible: starts over (the age is read again each pass)" "$out" \
+    bash -c '[[ $0 == *"1030:none:"* && $0 == *"1045:none:"* && $0 == *"1060:recover:"* ]]' "$out"
+
+# The age
+W=$(new_world)
+out=$(fast_run "$W" "" 'fail 1015; echo 181 > "$W/hs_age"; for t in 1030 1045 1060 1075 1090; do fail $t; done')
+check "fast: an unknown age blocks it until it is read again a minute later" "$out" \
+    bash -c '[[ $0 == *"1030:none:"* && $0 == *"1045:none:"* && $0 == *"1060:none:"* && $0 == *"1075:none:"* && $0 == *"1090:recover:"* ]]' "$out"
+W=$(new_world)
+out=$(fast_run "$W" 181 'fail 1015; : > "$W/hs_age"; fail 1030')
+check "fast: an unknown age at the second failure: not dead" "$out" has "$out" "1030:none:"
+W=$(new_world)
+out=$(fast_run "$W" 181 'fail 1015; echo 1030 > "$W/hs_age"; fail 1030')
+check "fast: an age equal to the uptime is plausible (the second failure counts)" "$out" has "$out" "1030:recover:"
+W=$(new_world)
+out=$(fast_run "$W" 1015 'fail 1015; echo 1030 > "$W/hs_age"; fail 1030')
+check "fast: ages equal to the uptime at both failures: dead" "$out" has "$out" "1030:recover:"
+W=$(new_world)
+out=$(fast_run "$W" 1016 'fail 1015; echo 1031 > "$W/hs_age"; fail 1030')
+check "fast: an age over the uptime (a handshake before the boot) is never eligible" "$out" has "$out" "1030:none:"
+W=$(new_world)
+out=$(fast_run "$W" 181 'fail 1015; echo 50 > "$W/hs_age"; fail 1030')
+check "fast: the clock stepped back between the failures (age 50 s): not dead" "$out" has "$out" "1030:none:"
+
+# Where it never applies
+W=$(new_world)
+out=$(fast_run "$W" 181 'rm -f "$W/sys/wgproton0/ifindex"; pass 1015 10 10; pass 1030 10 10')
+check "fast: not on the no-link path (wgproton0 gone)" "$out" has "$out" "1030:none:"
+W=$(new_world)
+printf '181\n' > "$W/hs_age"
+out=$(steps "$W" 'pass 1000 10 10 > /dev/null; pass 1015 10 1015 1; pass 1030 10 1030 1')
+check "fast: never for an OpenVPN session" "$out" bash -c '[[ $0 == *"1030:none:"* && ! -e $1/hs_calls ]]' "$out" "$W"
+for age in 160 170; do
+    W=$(new_world)
+    out=$(fast_run "$W" "$age" 'for ((t = 1015; t <= 1105; t += 15)); do fail $t; done')
+    check "a handshake $age s old throughout: dead at 90 s by the current rule, not the fast one" "$out" \
+        bash -c '[[ $0 == *"1090:none:"* && $0 == *"1105:recover:"* && $(grep -c "fast rule" "$1") == 0 ]]' "$out" "$W/trace"
+done
+W=$(new_world)
+out=$(fast_run "$W" 170 'fail 1015; echo 185 > "$W/hs_age"; fail 1030; echo 200 > "$W/hs_age"; fail 1045')
+check "mid-session: a handshake ageing past 180 s fires the fast rule before 90 s" "$out" \
+    bash -c '[[ $0 == *"1030:none:"* && $0 == *"1045:recover:"* ]]' "$out"
+
+# One age read per pass, shared with the current rule
+W=$(new_world)
+out=$(fast_run "$W" 160 'for ((t = 1015; t <= 1105; t += 15)); do fail $t > /dev/null; done')
+check "the age is read at most once per failed pass, the current rule sharing it" "reads=$(wc -l < "$W/hs_calls")" \
+    test "$(wc -l < "$W/hs_calls")" = 7
+
+# After a resume (D4)
+W=$(new_world)
+out=$(fast_run "$W" 181 'pass 1015 10 11 > /dev/null; pass 1500 10 11 1; pass 1515 10 11 1')
+check "resume: an idle WireGuard tunnel is probed in the resume pass" "$out" has "$out" "1500:none:not-passing:1"
+check "resume: a dead WireGuard peer is found one pass after the resume pass" "$out" has "$out" "1515:recover:"
+W=$(new_world)
+out=$(steps "$W" 'pass 1000 10 10 > /dev/null; pass 1015 10 10 > /dev/null; pass 1500 10 10 1')
+check "resume: an idle OpenVPN tunnel waits, as before" "$out probes=$(probes "$W")" test "$(probes "$W")" = 0
+W=$(new_world)
+out=$(fast_run "$W" 181 'pass 1500 11 11 1')
+check "resume: a WireGuard tunnel that received packets is not probed" "$out probes=$(probes "$W")" \
+    bash -c '[[ $0 == *"1500:none:connected:0"* && $1 == 0 ]]' "$out" "$(probes "$W")"
+W=$(new_world)
+out=$(fast_run "$W" 181 'touch "$W/uplink_down"; pass 1500 10 10 1; rm "$W/uplink_down"; pass 1515 10 10 1; pass 1530 10 10 1')
+check "resume with the uplink not working yet: dead two passes after it works" "$out" \
+    bash -c '[[ $0 == *"1515:none:"* && $0 == *"1530:recover:"* ]]' "$out"
+
+# The log of the current rule gains the age, for WireGuard only
+W=$(new_world)
+out=$(wg_dead_run "$W" 151)
+check "the current rule's log names the handshake age for WireGuard" "$(cat "$W/trace")" \
+    grep -q "peer is dead.*handshake 151 s old\|handshake 151 s old.*peer is dead" "$W/trace"
+W=$(new_world)
+out=$(steps "$W" 'pass 0 10 10; for t in 15 30 45 60 75 90 105; do pass $t 10 $((t + 10)) 1; done')
+check "the current rule's log for OpenVPN names no handshake" "$(cat "$W/trace")" \
+    bash -c 'grep -q "peer is dead" "$0" && ! grep "peer is dead" "$0" | grep -q handshake' "$W/trace"
+
+# The kill switch on: the fast rule leads to reconnecting, never fallback
+W=$(new_world)
+touch "$W/ks_on"
+echo 1797500000:wg > "$W/sid"
+printf '181\n' > "$W/hs_age"
+out=$(IFACE=wgproton0 PROTO=wireguard recover "$W" 'W_RECOVERING=0; W_STATE=""
+    pass 1000 10 10 > /dev/null; pass 1015 10 1015 1 > /dev/null; pass 1030 10 1030 1; attempt 1031')
+check "fast rule, the kill switch on: reconnecting, never fallback" "$out $(cat "$W/trace")" \
+    bash -c '[[ $0 == *"1030:recover:"* ]] && grep -q "^reconnect state=reconnecting" "$1"' "$out" "$W/trace"
+check "fast rule, then a failed reconnect: the usual 60 s backoff" "$out" has "$out" ":reconnecting:att=1:next=1091"
+
+# The real uplink check, with fake ip and ping
+W=$(new_world)
+mkdir -p "$W/upbin"
+cat > "$W/upbin/ip" << 'EOS'
+#!/bin/bash
+echo "ip $*" >> "$W/ip_args"
+[[ -e $W/route ]] && cat "$W/route"
+exit 0
+EOS
+cat > "$W/upbin/ping" << 'EOS'
+#!/bin/bash
+echo "ping $*" >> "$W/ping_args"
+[[ ! -e $W/ping_fails ]]
+EOS
+chmod +x "$W/upbin/ip" "$W/upbin/ping"
+uplink_says() {
+    env -i PATH="$W/upbin:/usr/bin:/bin" W="$W" WATCH="$WATCH" UTILS="$UTILS" "$BASH" -c '
+        # shellcheck disable=SC1090
+        source "$UTILS"
+        # shellcheck disable=SC1090
+        source "$WATCH"
+        W_IF=wgproton0
+        if tw_uplink_ok; then echo uplink=ok; else echo uplink=no; fi
+    ' 2>&1
+}
+echo "default via 192.168.1.1 dev wlan0 proto dhcp metric 600" > "$W/route"
+out=$(uplink_says)
+check "uplink: the default gateway answering a ping through its device is a working uplink" "$out" has "$out" "uplink=ok"
+check "uplink: one ping to the gateway, through the uplink's device" "$(cat "$W/ping_args")" \
+    bash -c '[[ $(wc -l < "$0") == 1 ]] && grep -q -- "-c1 .*-I wlan0 -- 192.168.1.1" "$0"' "$W/ping_args"
+check "uplink: only the default route is read" "$(cat "$W/ip_args")" grep -q "route show default" "$W/ip_args"
+touch "$W/ping_fails"
+out=$(uplink_says)
+check "uplink: the gateway not answering (a route left from before the suspend): not working" "$out" has "$out" "uplink=no"
+rm -f "$W/ping_fails" "$W/ping_args"
+rm -f "$W/route"
+out=$(uplink_says)
+check "uplink: no default route: not working, no ping" "$out" bash -c '[[ $0 == uplink=no && ! -e $1/ping_args ]]' "$out" "$W"
+echo "default dev wlan0 scope link" > "$W/route"
+out=$(uplink_says)
+check "uplink: a default route with no gateway: not working, no ping" "$out" bash -c '[[ $0 == uplink=no && ! -e $1/ping_args ]]' "$out" "$W"
+echo "default via 10.2.0.1 dev wgproton0" > "$W/route"
+out=$(uplink_says)
+check "uplink: a default route through the tunnel itself: not working, no ping" "$out" bash -c '[[ $0 == uplink=no && ! -e $1/ping_args ]]' "$out" "$W"
+echo "default via 999.1.1.1 dev wlan0" > "$W/route"
+out=$(uplink_says)
+check "uplink: a gateway that is no unicast address: not working, no ping" "$out" bash -c '[[ $0 == uplink=no && ! -e $1/ping_args ]]' "$out" "$W"
+check "uplink: ip and ping run with the watcher's lock descriptors closed" "" \
+    bash -c 'f=$(sed -n "/^tw_uplink_ok() {\$/,/^}\$/p" "$0"); [[ $(grep "9>&-" <<< "$f" | grep -c "200>&-") -ge 2 ]]' "$WATCH"
 
 echo -e "${T_BLUE}The reconnect: lock and descriptors (PDR D1, D4)${T_NC}"
 W=$(new_world)
@@ -787,6 +1001,8 @@ tw_session() {
     TW_IF=tun0
 }
 tunnel_gateway_probe() { return 0; }
+tw_gateway() { return 1; }
+tw_uplink_ok() { return 0; }
 tw_run
 EOF
 run_bg() {
@@ -1392,6 +1608,51 @@ check "idle says so when it can't read the handshake" "" \
 check "the gate never prints or lists the session directory" "" \
     bash -c '! grep -qE "(cat|ls|find|tail|head)[^|]*\\\$SESSION_DIR([^/]|\$)" "$0"' "$GATE"
 
+# The resume modes (#392, PDR-WIREGUARD-RESUME D6, D7)
+check "the gate takes resume and resume-healthy" "" grep -q 'off|on|idle|resume|resume-healthy' "$GATE"
+check "resume modes refuse an OpenVPN session" "" grep -q 'resume modes need a WireGuard session' "$GATE"
+check "resume modes refuse a machine without suspend to RAM" "" \
+    bash -c 'grep -q "/sys/power/state" "$0" && grep -q "suspend to RAM" "$0"' "$GATE"
+check "resume refuses the kill switch on" "" grep -q "turn it off for the '\$CASE' case" "$GATE"
+warn_line=$(grep -n 'suspends for .* and wakes by itself' "$GATE" | head -1 | cut -d: -f1)
+rtc_line=$(grep -n 'rtcwake -m mem' "$GATE" | head -1 | cut -d: -f1)
+check "the suspend warning comes before rtcwake" "warning $warn_line, rtcwake $rtc_line" \
+    bash -c '[[ -n $0 && -n $1 ]] && (($0 < $1))' "$warn_line" "$rtc_line"
+check "the suspend times are fixed (240 s both, Doctor Hubert 2026-12-23), no user input" "" \
+    bash -c 'grep -q "RESUME_SLEEP=240" "$0" && grep -q "RESUME_HEALTHY_SLEEP=240" "$0" && ! grep -qE "rtcwake[^#]*\\\$\{?[1-9]" "$0"' "$GATE"
+check "the watchdog counts /proc/uptime (time suspended included), not sleeps" "" \
+    bash -c 'w=$(sed -n "/setsid -f bash -c/,/dead-peer-gate \"\\\$WATCHDOG_SECONDS\"/p" "$0"); grep -q /proc/uptime <<< "$w" && ! grep -q "waited +=" <<< "$w"' "$GATE"
+check "the watchdog also clears the RTC alarm" "" \
+    bash -c 'sed -n "/setsid -f bash -c/,/dead-peer-gate \"\\\$WATCHDOG_SECONDS\"/p" "$0" | grep -q "rtcwake -m disable"' "$GATE"
+check "the root runner's EXIT trap removes the drop, clears the RTC alarm and marks the run done" "" \
+    bash -c 'r=$(sed -n "/^resume_runner() {\$/,/^}\$/p" "$0"); grep -q "trap runner_cleanup EXIT" <<< "$r" && grep -q "rtcwake -m disable" <<< "$r" && grep -q -- "-D " <<< "$r" && grep -q "touch \"\\\$done_flag\"" <<< "$r"' "$GATE"
+check "after the wake nothing asks sudo: the runner is one root process started before the suspend" "" \
+    bash -c 'r=$(sed -n "/^resume_runner() {\$/,/^}\$/p" "$0"); [[ -n $r ]] && ! grep -q sudo <<< "$r" && grep -q "sudo bash -c" "$0"' "$GATE"
+check "both resume modes keep the 15 min watchdog (240 s asleep)" "" bash -c '! grep -q "WATCHDOG_SECONDS=1200" "$0"' "$GATE"
+check "resume modes refuse a machine without deep sleep" "" grep -q 'no deep sleep' "$GATE"
+check "the runner sleeps deep (s2idle wakes early) and puts the old mode back on exit" "" \
+    bash -c 'r=$(sed -n "/^resume_runner() {\$/,/^}\$/p" "$0"); c=$(sed -n "/^    runner_cleanup() {\$/,/^    }\$/p" "$0"); grep -q "echo deep > /sys/power/mem_sleep" <<< "$r" && grep -q "mem_before" <<< "$c" && grep -q "> /sys/power/mem_sleep" <<< "$c"' "$GATE"
+check "deep is set before the suspend" "" \
+    bash -c 'r=$(sed -n "/^resume_runner() {\$/,/^}\$/p" "$0"); d=$(grep -n "echo deep >" <<< "$r" | cut -d: -f1); w=$(grep -n "rtcwake -m mem" <<< "$r" | cut -d: -f1); [[ -n $d && -n $w ]] && ((d < w))' "$GATE"
+check "deep is set before the drop (a refusal changes nothing)" "" \
+    bash -c 'r=$(sed -n "/^resume_runner() {\$/,/^}\$/p" "$0"); d=$(grep -n "echo deep >" <<< "$r" | cut -d: -f1); i=$(grep -n "iptables -I" <<< "$r" | cut -d: -f1); [[ -n $d && -n $i ]] && ((d < i))' "$GATE"
+check "the watchdog puts the old sleep mode back too" "" \
+    bash -c 'sed -n "/setsid -f bash -c/,/dead-peer-gate \"\\\$WATCHDOG_SECONDS\"/p" "$0" | grep -q "/sys/power/mem_sleep"' "$GATE"
+check "before anything changes, the uplink must carry traffic (a bad network stops the run, not the watcher)" "" \
+    bash -c 'p=$(grep -n "the network is not usable" "$0" | head -1 | cut -d: -f1); w=$(grep -n "setsid -f bash -c" "$0" | head -1 | cut -d: -f1); [[ -n $p && -n $w ]] && ((p < w))' "$GATE"
+check "an uplink that never comes back after the wake is reported as the network's fault" "" \
+    grep -q "the network, not the watcher" "$GATE"
+check "the runner measures how long the machine really slept (s2idle can wake early)" "" \
+    bash -c 'r=$(sed -n "/^resume_runner() {\$/,/^}\$/p" "$0"); grep -q "slept=" <<< "$r" && grep -q "pre=\$(up_s)" <<< "$r"' "$GATE"
+check "an early wake makes the run invalid, judged before any other check" "" \
+    bash -c 'f=$(sed -n "/^run_resume() {\$/,/^}\$/p" "$0"); e=$(grep -n "woke early" <<< "$f" | head -1 | cut -d: -f1); c=$(grep -n "uplink.s gateway never answered" <<< "$f" | head -1 | cut -d: -f1); [[ -n $e && -n $c ]] && ((e < c))' "$GATE"
+check "the runner's HTTPS check runs as the user, not as root" "" \
+    bash -c 'sed -n "/^resume_runner() {\$/,/^}\$/p" "$0" | grep "curl" | grep -q "runuser -u"' "$GATE"
+check "the runner checks the uplink's gateway and device as the watcher does (never the tunnel)" "" \
+    bash -c 'sed -n "/^resume_runner() {\$/,/^}\$/p" "$0" | grep -q "\$dev != \"\$tunnel_if\""' "$GATE"
+check "the watchdog clears the RTC alarm only for the resume modes" "" \
+    bash -c 'sed -n "/setsid -f bash -c/,/dead-peer-gate \"\\$WATCHDOG_SECONDS\"/p" "$0" | grep -q "\[\[ \$7 == resume\* \]\] && rtcwake -m disable"' "$GATE"
+
 echo -e "${T_BLUE}The watcher's grace after a server route restore (#385)${T_NC}"
 W=$(new_world)
 mkdir -p "$W/bin"
@@ -1431,7 +1692,7 @@ check "uninstall.sh stops the watcher, then removes it" "" \
     bash -c 's=$(grep -n "vpn-tunnel-watch stop" "$0" | cut -d: -f1); r=$(grep -n "rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch" "$0" | cut -d: -f1); [[ -n $s && -n $r && $s -lt $r ]]' "$PROJECT_ROOT/uninstall.sh"
 check "the watcher has two ABOUTME lines" "" test "$(grep -c '^# ABOUTME:' "$WATCH")" -eq 2
 
-check "isolation: no test reached the real wg (the machine may be on WireGuard)" \
+check "isolation: no test reached the real wg or ip (the machine may be on WireGuard)" \
     "$(find "$WORK" -name unplanned -exec cat {} + 2> /dev/null)" \
     test -z "$(find "$WORK" -name unplanned 2> /dev/null)"
 

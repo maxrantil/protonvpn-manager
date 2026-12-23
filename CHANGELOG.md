@@ -142,6 +142,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Faster WireGuard recovery after a suspend** (#392): a WireGuard peer
+  also counts as dead at the second failed probe in a row (one pass, 15 s,
+  apart) when, both times, its last handshake is older than 180 s and the
+  uplink's gateway answers a ping. After a resume the watcher probes an
+  idle WireGuard tunnel at once. A tunnel that died during a suspend is
+  found about 20–35 s after the uplink works again, instead of 100 s or
+  more; the 90 s rule still applies otherwise, whichever fires first.
+  `tests/live/dead-peer-gate.sh` gains `resume` and `resume-healthy`, which
+  suspend the machine with `rtcwake` and wake it by themselves; the gate's
+  watchdog now counts suspended time.
 - **Dead-peer recovery for WireGuard** (#387, #390): the watcher now also
   follows WireGuard sessions. A WireGuard tunnel counts as dead after 90 s
   of failed probes and a last handshake older than 150 s; keepalives alone
