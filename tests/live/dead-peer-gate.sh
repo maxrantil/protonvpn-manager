@@ -1,8 +1,8 @@
 #!/bin/bash
-# ABOUTME: Live dead-peer gate (#383, #390, #392): drop the VPN server's replies (OpenVPN or WireGuard), watch the watcher recover
+# ABOUTME: Live dead-peer gate (#383, #390, #392, #395): drop the VPN server's replies (OpenVPN or WireGuard), watch the watcher recover
 # ABOUTME: Run by hand only, while connected; a root watchdog removes the drop and restores the kill switch whatever happens
 
-# Usage: tests/live/dead-peer-gate.sh off|on|idle|resume|resume-healthy
+# Usage: tests/live/dead-peer-gate.sh off|on|idle|resume|resume-healthy|uplink-off|uplink-on
 #   off   with the kill switch off: expect "not passing traffic", then the
 #         fallback (traffic NOT protected, through the uplink) within 240 s
 #   on    with the kill switch on (turned on for the run, back off after):
@@ -16,6 +16,12 @@
 #                   uplink working again (#392)
 #   resume-healthy  WireGuard: suspend for 600 s with nothing dropped, then
 #                   3 minutes with no reconnect
+#   uplink-off      the kill switch off: drop the server's replies until the
+#   uplink-on       fallback (on: reconnecting, the kill switch turned on for
+#                   the run), turn Wi-Fi off until the watcher sees no
+#                   network, then turn it on and remove the drop: the next
+#                   attempt must start within 30 s of the uplink working,
+#                   and the log must say the uplink works again (#395)
 # For off, on and resume the drop is then removed and the VPN must come
 # back by itself. The resume modes run the suspend, the measurements and
 # the clean-up in one root process started before the suspend, so nothing
@@ -46,6 +52,16 @@ RESUME_HEALTHY_SLEEP=240
 UPLINK_WAIT=120
 RESUME_DEADLINE=60
 HEALTHY_WATCH=180
+# The uplink modes (#395): Wi-Fi is off at most WIFI_OFF_MAX seconds (it
+# waits for the watcher's "no network", then WIFI_SETTLE more); the next
+# attempt must start within RETRY_TARGET seconds of the uplink working
+# (a pass, the checks, the gate's polling), the tunnel be back within
+# RECOVER_AFTER_RETURN
+WIFI_OFF_MAX=200
+WIFI_SETTLE=20
+RETRY_TARGET=30
+RETRY_WAIT=60
+RECOVER_AFTER_RETURN=120
 # A sleep shorter than the planned one by more than this is an early wake
 # (s2idle wakes on interrupts): the run measured nothing
 EARLY_WAKE_SLACK=30
@@ -84,11 +100,14 @@ watch_session() {
 }
 
 case $CASE in
-    off | on | idle | resume | resume-healthy) ;;
+    off | on | idle | resume | resume-healthy | uplink-off | uplink-on) ;;
     *)
-        echo "Usage: $0 off|on|idle|resume|resume-healthy   (off/on: the kill switch during a drop; idle: no drop; resume*: across a suspend)" >&2
+        echo "Usage: $0 off|on|idle|resume|resume-healthy|uplink-off|uplink-on   (off/on: the kill switch during a drop; idle: no drop; resume*: across a suspend; uplink-*: Wi-Fi off and on)" >&2
         exit 2
         ;;
+esac
+case $CASE in
+    uplink-*) WATCHDOG_SECONDS=1200 ;;
 esac
 VPN=$(command -v vpn) || {
     echo "vpn is not installed (run ./install.sh)" >&2
@@ -161,6 +180,27 @@ if [[ $CASE == resume* ]]; then
         echo "the network is not usable now (the uplink's gateway or HTTPS fails): fix it or switch networks first" >&2
         exit 2
     fi
+fi
+if [[ $CASE == uplink-* ]]; then
+    if [[ -n ${SSH_CONNECTION:-} || -n ${SSH_TTY:-} ]]; then
+        echo "The uplink modes turn Wi-Fi off: not over SSH (the session would be cut)" >&2
+        exit 2
+    fi
+    if ! command -v nmcli > /dev/null 2>&1 || [[ $(nmcli -t -f RUNNING general 2> /dev/null) != running ]]; then
+        echo "The uplink modes need NetworkManager (nmcli) running" >&2
+        exit 2
+    fi
+    up_dev=$(ip -4 route show default 2> /dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1)}' | head -1)
+    if [[ -z $up_dev ]] || ! nmcli -t -f DEVICE,TYPE device 2> /dev/null | grep -qx "$up_dev:wifi"; then
+        echo "the uplink isn't Wi-Fi (${up_dev:-no default route}): the uplink modes turn Wi-Fi off and on" >&2
+        exit 2
+    fi
+    if ! timeout 10 curl -s -o /dev/null https://www.google.com; then
+        echo "the network is not usable now (HTTPS fails): fix it first" >&2
+        exit 2
+    fi
+    echo "Wi-Fi goes off for up to ${WIFI_OFF_MAX} s: this machine loses the network (SSH, Tailscale, this session) until it is back."
+    echo "If it doesn't come back: sudo rfkill unblock wifi; sudo nmcli radio wifi on"
 fi
 # Right after a connect the watcher needs a moment for its first state
 for ((i = 0; i < 20; i++)); do
@@ -297,6 +337,14 @@ sudo setsid -f bash -c '
         [[ $4 == off ]] && HOME=$5 "$6" disable > /dev/null 2>&1
         [[ $7 == resume* ]] && rtcwake -m disable > /dev/null 2>&1
         [[ $7 == resume* && -n $ms ]] && { echo "$ms" > /sys/power/mem_sleep; } 2> /dev/null
+        # The uplink modes: Wi-Fi back on, retrying (NetworkManager may be busy)
+        if [[ $7 == uplink* ]]; then
+            for i in 1 2 3 4 5 6; do
+                rfkill unblock wifi > /dev/null 2>&1
+                timeout 10 nmcli radio wifi on > /dev/null 2>&1 && break
+                sleep 10
+            done
+        fi
         logger -t dead-peer-gate "watchdog removed the drop rules ($3)" 2> /dev/null
     fi
     rm -f "$2"
@@ -309,12 +357,23 @@ remove_drop() {
     sudo iptables -S INPUT 2> /dev/null | grep -F -- "--comment $RUN_TAG " | sed 's/^-A /-D /' |
         while read -r -a spec; do sudo iptables "${spec[@]}"; done
 }
+# The uplink modes: Wi-Fi back on (the radio unblocked first)
+wifi_on() {
+    sudo -n rfkill unblock wifi > /dev/null 2>&1
+    sudo -n timeout 10 nmcli radio wifi on > /dev/null 2>&1
+}
+wifi_off=no
 ks_changed=no
 # The resume modes: once the root runner has started, it removes the drop,
 # clears the RTC alarm and marks the run done itself
 runner_started=no
 restore() {
     trap - EXIT INT TERM HUP
+    # Wi-Fi first: without it nothing else matters to the user
+    if [[ $wifi_off == yes ]]; then
+        wifi_on
+        wifi_off=no
+    fi
     if [[ $runner_started == yes ]]; then
         kill "$keepalive" 2> /dev/null
         # Normally the runner did it; if sudo never started it, no prompt
@@ -332,7 +391,7 @@ trap restore EXIT
 trap 'exit 130' INT TERM HUP
 
 # 2. For "on": the kill switch on for the run
-if [[ $CASE == on && $ks_before == off ]]; then
+if [[ ($CASE == on || $CASE == uplink-on) && $ks_before == off ]]; then
     if sudo env HOME="$HOME" "$KILL_SWITCH" enable > /dev/null 2>&1; then
         ks_changed=yes
         pass "kill switch on for the run"
@@ -340,7 +399,7 @@ if [[ $CASE == on && $ks_before == off ]]; then
         fail "the kill switch could not be turned on"
         exit 1
     fi
-elif [[ ($CASE == off || $CASE == resume) && $ks_before == on ]]; then
+elif [[ ($CASE == off || $CASE == resume || $CASE == uplink-off) && $ks_before == on ]]; then
     echo "The kill switch is on: turn it off for the '$CASE' case (vpn kill-switch off)" >&2
     exit 2
 fi
@@ -591,6 +650,164 @@ if [[ $CASE == resume* ]]; then
     exit $?
 fi
 
+# With the kill switch on and reconnecting: nothing leaves outside the tunnel
+leak_checks() {
+    if timeout 5 ping -c 1 -W 3 1.1.1.1 > /dev/null 2>&1; then
+        fail "IPv4 traffic leaves while reconnecting"
+    else
+        pass "no IPv4 traffic leaves while reconnecting"
+    fi
+    if [[ -n $(ip -6 route show default 2> /dev/null) ]] &&
+        timeout 5 ping -6 -c 1 -W 3 2606:4700:4700::1111 > /dev/null 2>&1; then
+        fail "IPv6 traffic leaves while reconnecting"
+    else
+        pass "no IPv6 traffic leaves while reconnecting"
+    fi
+    if command -v dig > /dev/null 2>&1; then
+        if timeout 6 dig +short +time=2 +tries=1 @1.1.1.1 "$DNS_NAME" > /dev/null 2>&1; then
+            fail "DNS (port 53) leaves while reconnecting"
+        else
+            pass "no DNS (port 53) leaves while reconnecting"
+        fi
+    else
+        info "DNS leak check skipped (dig missing)"
+    fi
+}
+
+# Does the uplink's gateway answer? A ping, or with the kill switch on
+# (which drops that ping) ARP, as the watcher decides
+uplink_answers() {
+    local -a tok=()
+    local i gw="" dev=""
+    read -ra tok < <(ip -4 -o route show default 2> /dev/null) || tok=()
+    for ((i = 0; i < ${#tok[@]} - 1; i++)); do
+        case ${tok[i]} in
+            via) gw=${tok[i + 1]} ;;
+            dev) dev=${tok[i + 1]} ;;
+        esac
+    done
+    [[ -n $gw && -n $dev && $dev != "$tunnel_if" ]] || return 1
+    timeout 2 ping -n -c1 -W1 -I "$dev" -- "$gw" > /dev/null 2>&1 && return 0
+    [[ $CASE == uplink-on ]] && sudo -n timeout 3 arping -c1 -w1 -I "$dev" -- "$gw" > /dev/null 2>&1
+}
+
+# The uplink modes (#395, PDR-UPLINK-RETRY D8): the drop already holds and
+# the watcher is recovering. Wi-Fi off until it sees no network, then on
+# with the drop removed: measure from the uplink working (T0) to the next
+# attempt (T1) and the tunnel back (T2)
+run_uplink() {
+    local log=$HOME/.local/state/vpn/reconnect.log new size_off size_on size_t0
+    local t_off t_on t0="" t1="" t2="" seen_off=no
+    if [[ $CASE == uplink-on ]]; then
+        if [[ -z ${first_seen["reconnecting"]:-} ]]; then
+            fail "never reported 'reconnecting' within ${FALLBACK_DEADLINE} s"
+            return 1
+        fi
+        pass "reconnecting after ${first_seen["reconnecting"]} s, kill switch on"
+        leak_checks
+    else
+        if [[ -z ${first_seen["fallback"]:-} ]]; then
+            fail "no fallback within ${FALLBACK_DEADLINE} s"
+            return 1
+        fi
+        pass "fallback after ${first_seen["fallback"]} s"
+    fi
+    size_off=$(stat -c %s "$log" 2> /dev/null) || size_off=0
+    info "Wi-Fi goes off for up to ${WIFI_OFF_MAX} s now"
+    wifi_off=yes
+    if ! sudo -n nmcli radio wifi off > /dev/null 2>&1; then
+        fail "could not turn Wi-Fi off"
+        return 1
+    fi
+    t_off=$SECONDS
+    while ((SECONDS - t_off < WIFI_OFF_MAX - WIFI_SETTLE)); do
+        new=$(tail -c +"$((size_off + 1))" "$log" 2> /dev/null)
+        if grep -q "no network" <<< "$new"; then
+            seen_off=yes
+            break
+        fi
+        sleep 1
+    done
+    if [[ $seen_off == yes ]]; then
+        pass "the watcher saw no network $((SECONDS - t_off)) s after Wi-Fi went off"
+    else
+        fail "no 'no network' line within $((WIFI_OFF_MAX - WIFI_SETTLE)) s of Wi-Fi going off"
+    fi
+    sleep "$WIFI_SETTLE"
+    new=$(tail -c +"$((size_off + 1))" "$log" 2> /dev/null)
+    if grep -qE "attempt [0-9]+ failed; next try" <<< "$new"; then
+        fail "an ordinary failure while Wi-Fi was off (the backoff grew)"
+    else
+        pass "nothing while Wi-Fi was off grew the backoff"
+    fi
+    size_on=$(stat -c %s "$log" 2> /dev/null) || size_on=0
+    wifi_on
+    wifi_off=no
+    remove_drop
+    t_on=$SECONDS
+    info "Wi-Fi on and the drop removed after $((t_on - t_off)) s"
+    while ((SECONDS - t_on < UPLINK_WAIT)); do
+        if uplink_answers; then
+            t0=$SECONDS
+            break
+        fi
+        sleep 0.5
+    done
+    if [[ -z $t0 ]]; then
+        fail "the uplink's gateway never answered within ${UPLINK_WAIT} s of Wi-Fi on: the network, not the watcher (run again)"
+        return 1
+    fi
+    info "the uplink works $((t0 - t_on)) s after Wi-Fi on"
+    size_t0=$(stat -c %s "$log" 2> /dev/null) || size_t0=0
+    # An attempt already started after Wi-Fi came on counts from T0: the
+    # watcher saw the uplink before the gate did
+    new=$(tail -c +"$((size_on + 1))" "$log" 2> /dev/null | head -c "$((size_t0 - size_on))")
+    if grep -q "Attempting reconnect" <<< "$new"; then
+        t1=$t0
+    fi
+    while [[ -z $t1 ]] && ((SECONDS - t0 < RETRY_WAIT)); do
+        new=$(tail -c +"$((size_t0 + 1))" "$log" 2> /dev/null)
+        if grep -q "Attempting reconnect" <<< "$new"; then
+            t1=$SECONDS
+            break
+        fi
+        sleep 0.5
+    done
+    new=$(tail -c +"$((size_on + 1))" "$log" 2> /dev/null)
+    if grep -q "the uplink works again" <<< "$new"; then
+        pass "the watcher saw the uplink work again"
+    else
+        fail "no 'the uplink works again' line: the attempt did not come from the uplink's return"
+    fi
+    if [[ -n $t1 ]] && ((t1 - t0 <= RETRY_TARGET)); then
+        pass "the next attempt started $((t1 - t0)) s after the uplink worked (target: ${RETRY_TARGET} s)"
+    else
+        fail "no attempt within ${RETRY_TARGET} s of the uplink working (${t1:+after $((t1 - t0)) s}${t1:-none within ${RETRY_WAIT} s})"
+    fi
+    while ((SECONDS - t0 < RECOVER_AFTER_RETURN)); do
+        if [[ $(watch_state) == connected && $(watch_session) != "$session_before" ]]; then
+            t2=$SECONDS
+            break
+        fi
+        sleep 1
+    done
+    if [[ -z $t2 ]]; then
+        fail "not reconnected within ${RECOVER_AFTER_RETURN} s of the uplink working"
+        return 1
+    fi
+    pass "reconnected $((t2 - t0)) s after the uplink worked"
+    if [[ $(ip route get 1.1.1.1 2> /dev/null) == *"dev $tunnel_if"* ]]; then
+        pass "traffic goes through the tunnel again"
+    else
+        fail "traffic does not go through the tunnel"
+    fi
+    if timeout 6 getent hosts "$DNS_NAME" > /dev/null; then
+        pass "DNS resolves"
+    else
+        fail "DNS does not resolve"
+    fi
+}
+
 # 3. The drop: replies from every server address
 for ip in "${servers[@]}"; do
     sudo iptables -I INPUT 1 -s "$ip" -m comment --comment "$RUN_TAG" -j DROP || {
@@ -604,7 +821,7 @@ pass "dropping replies from ${#servers[@]} server address(es)"
 # 4. Watch the states until the expected one (or the deadline)
 declare -A first_seen=()
 want=fallback
-[[ $CASE == on ]] && want=reconnecting
+[[ $CASE == on || $CASE == uplink-on ]] && want=reconnecting
 last=""
 while ((SECONDS - t0 < FALLBACK_DEADLINE)); do
     st=$(watch_state)
@@ -620,6 +837,20 @@ if [[ -n ${first_seen["not-passing"]:-} ]]; then
     pass "not passing traffic noticed after ${first_seen["not-passing"]} s"
 else
     fail "never reported 'not passing traffic'"
+fi
+
+if [[ $CASE == uplink-* ]]; then
+    run_uplink
+    restore
+    pass "Wi-Fi on, the drop removed$([[ $ks_changed == yes ]] && echo ", kill switch back off")"
+    echo
+    if ((failures == 0)); then
+        echo "Dead-peer live gate ($CASE, $proto): all checks passed"
+    else
+        echo "Dead-peer live gate ($CASE, $proto): $failures check(s) failed"
+    fi
+    ((failures == 0))
+    exit $?
 fi
 
 if [[ $CASE == off ]]; then
@@ -680,26 +911,7 @@ else
     fi
     if [[ -n ${first_seen["reconnecting"]:-} ]]; then
         pass "reconnecting after ${first_seen["reconnecting"]} s, kill switch on"
-        if timeout 5 ping -c 1 -W 3 1.1.1.1 > /dev/null 2>&1; then
-            fail "IPv4 traffic leaves while reconnecting"
-        else
-            pass "no IPv4 traffic leaves while reconnecting"
-        fi
-        if [[ -n $(ip -6 route show default 2> /dev/null) ]] &&
-            timeout 5 ping -6 -c 1 -W 3 2606:4700:4700::1111 > /dev/null 2>&1; then
-            fail "IPv6 traffic leaves while reconnecting"
-        else
-            pass "no IPv6 traffic leaves while reconnecting"
-        fi
-        if command -v dig > /dev/null 2>&1; then
-            if timeout 6 dig +short +time=2 +tries=1 @1.1.1.1 "$DNS_NAME" > /dev/null 2>&1; then
-                fail "DNS (port 53) leaves while reconnecting"
-            else
-                pass "no DNS (port 53) leaves while reconnecting"
-            fi
-        else
-            info "DNS leak check skipped (dig missing)"
-        fi
+        leak_checks
         if [[ $("$VPN" status 2> /dev/null) == *"RECONNECTING"* ]]; then
             pass "vpn status says RECONNECTING"
         else

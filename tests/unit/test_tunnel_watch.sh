@@ -1878,7 +1878,8 @@ check "the root runner's EXIT trap removes the drop, clears the RTC alarm and ma
     bash -c 'r=$(sed -n "/^resume_runner() {\$/,/^}\$/p" "$0"); grep -q "trap runner_cleanup EXIT" <<< "$r" && grep -q "rtcwake -m disable" <<< "$r" && grep -q -- "-D " <<< "$r" && grep -q "touch \"\\\$done_flag\"" <<< "$r"' "$GATE"
 check "after the wake nothing asks sudo: the runner is one root process started before the suspend" "" \
     bash -c 'r=$(sed -n "/^resume_runner() {\$/,/^}\$/p" "$0"); [[ -n $r ]] && ! grep -q sudo <<< "$r" && grep -q "sudo bash -c" "$0"' "$GATE"
-check "both resume modes keep the 15 min watchdog (240 s asleep)" "" bash -c '! grep -q "WATCHDOG_SECONDS=1200" "$0"' "$GATE"
+check "both resume modes keep the 15 min watchdog (240 s asleep); only the uplink modes get 20" "" \
+    bash -c '[[ $(grep -c "WATCHDOG_SECONDS=1200" "$0") == 1 ]] && grep -q "uplink-\*) WATCHDOG_SECONDS=1200" "$0"' "$GATE"
 check "resume modes refuse a machine without deep sleep" "" grep -q 'no deep sleep' "$GATE"
 check "the runner sleeps deep (s2idle wakes early) and puts the old mode back on exit" "" \
     bash -c 'r=$(sed -n "/^resume_runner() {\$/,/^}\$/p" "$0"); c=$(sed -n "/^    runner_cleanup() {\$/,/^    }\$/p" "$0"); grep -q "echo deep > /sys/power/mem_sleep" <<< "$r" && grep -q "mem_before" <<< "$c" && grep -q "> /sys/power/mem_sleep" <<< "$c"' "$GATE"
@@ -1902,6 +1903,28 @@ check "the runner checks the uplink's gateway and device as the watcher does (ne
     bash -c 'sed -n "/^resume_runner() {\$/,/^}\$/p" "$0" | grep -q "\$dev != \"\$tunnel_if\""' "$GATE"
 check "the watchdog clears the RTC alarm only for the resume modes" "" \
     bash -c 'sed -n "/setsid -f bash -c/,/dead-peer-gate \"\\$WATCHDOG_SECONDS\"/p" "$0" | grep -q "\[\[ \$7 == resume\* \]\] && rtcwake -m disable"' "$GATE"
+
+# The uplink modes (#395, PDR-UPLINK-RETRY D8, D9)
+check "the gate takes uplink-off and uplink-on" "" grep -q 'off|on|idle|resume|resume-healthy|uplink-off|uplink-on' "$GATE"
+check "uplink modes refuse a machine without NetworkManager" "" grep -q 'The uplink modes need NetworkManager' "$GATE"
+check "uplink modes refuse an uplink that isn't Wi-Fi" "" grep -q "the uplink isn't Wi-Fi" "$GATE"
+check "uplink modes refuse to run over SSH" "" bash -c 'grep -q "SSH_CONNECTION" "$0" && grep -q "over SSH" "$0"' "$GATE"
+uw_line=$(grep -n 'Wi-Fi goes off for up to' "$GATE" | head -1 | cut -d: -f1)
+off_line=$(grep -n 'nmcli radio wifi off' "$GATE" | head -1 | cut -d: -f1)
+check "the Wi-Fi warning comes before Wi-Fi goes off" "warning $uw_line, off $off_line" \
+    bash -c '[[ -n $0 && -n $1 ]] && (($0 < $1))' "$uw_line" "$off_line"
+check "the restore turns Wi-Fi on first, before the drop and the kill switch" "" \
+    bash -c 'r=$(sed -n "/^restore() {\$/,/^}\$/p" "$0"); w=$(grep -n "wifi_on" <<< "$r" | head -1 | cut -d: -f1); d=$(grep -n "remove_drop" <<< "$r" | head -1 | cut -d: -f1); [[ -n $w && -n $d ]] && ((w < d))' "$GATE"
+check "turning Wi-Fi on unblocks the radio and has a timeout" "" \
+    bash -c 'f=$(sed -n "/^wifi_on() {\$/,/^}\$/p" "$0"); grep -q "rfkill unblock wifi" <<< "$f" && grep -q "timeout 10 nmcli radio wifi on" <<< "$f"' "$GATE"
+check "the watchdog turns Wi-Fi on again, retrying, for the uplink modes" "" \
+    bash -c 'w=$(sed -n "/setsid -f bash -c/,/dead-peer-gate \"\\\$WATCHDOG_SECONDS\"/p" "$0"); grep -q "uplink\*" <<< "$w" && grep -q "rfkill unblock wifi" <<< "$w" && grep -q "nmcli radio wifi on" <<< "$w"' "$GATE"
+check "the uplink modes get a 20 min watchdog" "" grep -q 'uplink-\*) WATCHDOG_SECONDS=1200' "$GATE"
+check "an uplink run passes only with 'the uplink works again' in the log" "" \
+    bash -c 'sed -n "/^run_uplink() {\$/,/^}\$/p" "$0" | grep -q "the uplink works again"' "$GATE"
+check "the leak checks are one function, used by on and uplink-on" "" \
+    bash -c '[[ $(grep -c "^    *leak_checks\$" "$0") -ge 2 ]] && grep -q "^leak_checks() {" "$0"' "$GATE"
+check "Wi-Fi is off for at most a bounded time" "" grep -q 'WIFI_OFF_MAX=' "$GATE"
 
 echo -e "${T_BLUE}The watcher's grace after a server route restore (#385)${T_NC}"
 W=$(new_world)
