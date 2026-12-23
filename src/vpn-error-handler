@@ -274,9 +274,22 @@ log_error() {
     log_entry=${log_entry//[[:cntrl:]]/ }
 
     # Ensure log directory exists and is writable
-    if [[ -w "$VPN_LOG_DIR" ]] || (umask 077 && mkdir -p "$VPN_LOG_DIR") 2> /dev/null; then
-        [[ -L "$ERROR_LOG" ]] && return 0
-        (umask 077 && echo "$log_entry" >> "$ERROR_LOG") 2> /dev/null || true
+    # (root acting for a user never creates it by name: its scripts made it
+    # with secure_user_dir already, #372)
+    if [[ -w "$VPN_LOG_DIR" ]] || { ! { declare -F root_for_user > /dev/null && root_for_user; } && (umask 077 && mkdir -p "$VPN_LOG_DIR") 2> /dev/null; }; then
+        # As the user when root runs for one, never through a symlink
+        # (#372). A log the writer can't append to (a root hook's leftover
+        # from before #372) is made safe once and the line tried again.
+        # append_user_line is vpn-utils', which every script that loads this
+        # file loads too. Without it (this file alone) only an unprivileged
+        # caller appends, and never through a symlink; root writes nothing.
+        if declare -F append_user_line > /dev/null; then
+            append_user_line "$ERROR_LOG" "$log_entry" 2> /dev/null ||
+                { prepare_user_file "$ERROR_LOG" 2> /dev/null &&
+                    append_user_line "$ERROR_LOG" "$log_entry" 2> /dev/null; } || true
+        elif [[ $EUID -ne 0 && ! -L $ERROR_LOG ]]; then
+            (umask 077 && printf '%s\n' "$log_entry" >> "$ERROR_LOG") 2> /dev/null || true
+        fi
     fi
 }
 
