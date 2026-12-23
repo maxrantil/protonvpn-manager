@@ -45,7 +45,7 @@
 
 ## 🚀 Next Session Priorities
 
-1. Doctor Hubert: approve the PDR v0.2, including X1–X3.
+1. Done: PDR v0.2 approved 2026-12-23, including X1–X3.
 2. Merge docs PR #396, then implement #395 with TDD per PDR §6.
 3. Still to do from #392: a resume gate pass on a network that survives a sleep.
 

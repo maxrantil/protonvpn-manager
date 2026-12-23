@@ -1,9 +1,9 @@
 # PDR: Retry at once when the uplink returns during a recovery
 
-**Document Version**: 0.2 (revised after the six-agent review)
+**Document Version**: 0.2 (revised after the six-agent review; approved)
 **Date**: 2026-12-23
 **Author**: Doctor Hubert (with Claude Code assistance)
-**Status**: Draft, awaiting Doctor Hubert's approval (deviations X1–X3)
+**Status**: Approved 2026-12-23 by Doctor Hubert (v0.2), with deviations X1–X3
 **PRD**: `docs/implementation/PRD-UPLINK-RETRY-2026-12-23.md` (approved 2026-12-23, v0.2)
 **Issue**: #395
 **Builds on**: PDR-WIREGUARD-RESUME-2026-12-22 (D1, D2, X1, X2), PDR-DEAD-PEER-RECOVERY-2026-12-20 (D4)
@@ -577,4 +577,4 @@ One issue (#395) and one PR. The PR stays draft until the live runs pass.
 
 ## 11. Approval
 
-Pending Doctor Hubert's approval, including X1–X3.
+Approved 2026-12-23 by Doctor Hubert (v0.2), including X1–X3.
