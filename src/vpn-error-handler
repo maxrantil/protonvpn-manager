@@ -20,8 +20,9 @@ readonly ERROR_HIGH=2
 readonly ERROR_MEDIUM=3
 readonly ERROR_INFO=4
 
-# Note: Color variables (RED, YELLOW, BLUE, NC) are defined in vpn-colors
-# They will be available when vpn-colors is sourced before this script
+# Note: Color variables (RED, YELLOW, BLUE, NC, and the BOLD_* message
+# colours) are defined in vpn-colors, which is sourced above; every script
+# that prints a colour sources vpn-colors first (#174)
 
 # Text-based indicators for accessibility (screen readers)
 readonly ERROR_SYMBOLS=(

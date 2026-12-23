@@ -26,15 +26,20 @@ repos:
       - id: trailing-whitespace
         name: Trim trailing whitespace
         description: Remove trailing whitespace from all files
+        # Output fixtures keep their exact bytes (#174)
+        exclude: '^tests/fixtures/'
 
       - id: end-of-file-fixer
         name: Fix end of files
         description: Ensure files end with newline
+        # Output fixtures keep their exact bytes (#174)
+        exclude: '^tests/fixtures/'
 
       - id: mixed-line-ending
         name: Fix mixed line endings
         description: Normalize line endings to LF
         args: ['--fix=lf']
+        exclude: '^tests/fixtures/'
 
       # Syntax validation
       - id: check-yaml

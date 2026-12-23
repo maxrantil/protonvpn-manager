@@ -225,6 +225,7 @@ run_unit_tests() {
         unit/test_kill_switch.sh
         unit/test_kill_switch_cleanup.sh
         unit/test_leak_protection.sh
+        unit/test_color_output.sh
         unit/test_root_user_files.sh
         unit/test_dns_guard.sh
         unit/test_dns_mismatch.sh

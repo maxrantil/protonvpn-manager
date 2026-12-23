@@ -475,7 +475,37 @@ Re-review of v0.2:
 | security-validator | 4.3 | as root, an inherited decision is reused only when handed down by a root `src/vpn` parent (`VPN_ACCESSIBLE_PARENT` is `$PPID`); the flag is a shell variable, not exported; test 7 covers inherited variables as root |
 | code-quality-analyzer | 4.5 | the same root rule; plain `set -- "${VPN_ARGS[@]}"`; stubs record their calls in a file |
 
-## 11. Approval
+## 11. Implementation notes
+
+**Stage 1 (2026-12-23):**
+
+- **Fixtures (D2):** five real outputs:
+  - `vpn help`;
+  - `show_status`;
+  - the connector's progress (`announce_connection_status`);
+  - `list_profiles`;
+  - the auto-reconnect and dead-peer config messages.
+
+  `vpn-kill-switch` and `vpn-error-handler` have no hard-coded codes (they
+  already use `vpn-colors`), so they have nothing to characterise. The
+  identical bytes elsewhere rest on four checks instead of a fixture per
+  path (the codes are spread over about 35 functions):
+  - `BOLD_*` and `NC` are exactly the old literals;
+  - no literal is left;
+  - every use is in a double-quoted `echo -e`, where the variable expands
+    to the same bytes;
+  - a one-time check in the PR: master with the same substitution applied
+    equals the new files, for all four files.
+- **Counts:** 74 + 48 + 7 + 1 = 130 resets became `${NC}`; no literal is
+  left.
+- **Pre-commit:** `trailing-whitespace`, `end-of-file-fixer` and
+  `mixed-line-ending` skip `tests/fixtures/`. The progress fixture has
+  real carriage returns and trailing spaces. `.gitattributes` marks them
+  `-text`.
+- **Red evidence:** before the conversion, the grep found 130 lines, and
+  the `NO_COLOR` and `BOLD_*` checks failed. 13 of 17 passed.
+
+## 12. Approval
 
 Approved 2026-12-23 by Doctor Hubert (v0.3), with deviations X1–X3. The
 accessibility review's further items (§10) went into follow-up issue #403.

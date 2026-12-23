@@ -109,8 +109,11 @@ extract_lock_functions() {
     # Extract function definitions from vpn-connector
     local temp_script="$TEST_LOCK_DIR/lock_functions.sh"
 
-    # Extract acquire_lock function
+    # Extract acquire_lock function. Its messages use vpn-colors' variables
+    # (#174), so the colours come first; the shell options stay as they were
+    # (vpn-colors sets its own when sourced)
     {
+        printf '_vpn_opts=$(set +o); source %q; eval "$_vpn_opts"\n' "$(dirname "$VPN_CONNECTOR")/vpn-colors"
         sed -n '/^acquire_lock() {/,/^}/p' "$VPN_CONNECTOR"
         echo ""
         sed -n '/^release_lock() {/,/^}/p' "$VPN_CONNECTOR"

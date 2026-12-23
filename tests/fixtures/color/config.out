@@ -1,0 +1,18 @@
+Auto-reconnect: [1;33mDISABLED[0m
+Cooldown: 30s between attempts
+Max attempts: 3 per 5-minute window
+[1;32m✓ Auto-reconnect enabled[0m
+  [1;33mNote: Requires kill switch to be enabled for security[0m
+  Enable kill switch with: vpn kill-switch enable
+Auto-reconnect: [1;32mENABLED[0m
+Kill switch: [1;31mDISABLED[0m
+  [1;33m⚠ Auto-reconnect will not work without kill switch enabled[0m
+Cooldown: 30s between attempts
+Max attempts: 3 per 5-minute window
+[1;32m✓ Auto-reconnect disabled[0m
+Dead-peer recovery: [1;32mON[0m (reconnects when the VPN server stops answering)
+Recovery watcher: not running (it starts with the next OpenVPN connect)
+[1;32m✓ Dead-peer recovery disabled[0m
+  If the VPN server stops answering, the VPN is no longer reconnected.
+  A recovery watcher already running stops before its next reconnect attempt.
+Dead-peer recovery: [1;33mOFF[0m (if the VPN server stops answering, the VPN is not reconnected)
