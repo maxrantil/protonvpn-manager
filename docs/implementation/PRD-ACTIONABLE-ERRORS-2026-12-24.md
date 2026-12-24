@@ -1,6 +1,6 @@
 # PRD: error messages that say what to do next
 
-**Document Version**: 0.1 (draft)
+**Document Version**: 0.2 (revised after agent review)
 **Date**: 2026-12-24
 **Author**: Doctor Hubert (with Claude Code assistance)
 **Status**: Draft, awaiting Doctor Hubert's review
@@ -25,12 +25,17 @@ commands in NEXT STEPS. The source on 2026-12-24 shows where the gaps are:
     say that Proton wants the **OpenVPN/IKEv2 username and password** from
     the account page, not the account login. That is the most likely
     mistake.
-  - The kill switch's `Error: Failed to apply IPv4 kill switch rules` doesn't
-    say whether traffic is now blocked, open, or unchanged.
+  - The kill switch's `Error: Failed to apply IPv6 kill switch rules` doesn't
+    say that IPv4 is already blocked and IPv6 is still open. Nothing rolls
+    back, and no state file is written, so `vpn kill-switch status`
+    reports it enabled (it checks the live rules).
   - Process cleanup ends with `FAILED: Cannot cleanup processes <pids>`,
     with no next step.
+  - `OpenVPN could not be started` says only `See <log>`, and `Cannot read
+    profile` and `Cannot read credentials` say nothing more.
 - **Some next steps are generic, or wrong.**
-  - `vpn` reports a missing component in 18 places with the same message:
+  - `vpn` reports a missing component in 18 of its 19 `file_not_found_error`
+    calls with the same message:
     `[ERROR] FILE_ACCESS: Configuration file not found`, then `NEXT STEPS:
     Check installation and file permissions`. The missing file is a script,
     not a configuration file, and the fix is to run `install.sh` again.
@@ -110,14 +115,15 @@ How it looks keeps the existing styles (#179, #174):
 
 - The `COMPONENT:` line is no longer printed. The log entry keeps the
   component.
-- The error-ID parameter and the `vpn help error` line are removed. The
-  callers don't change: none passes an ID.
+- The error-ID parameter and the `vpn help error` line are removed. No
+  caller passes an ID, so no call changes for this.
 - The generic templates that are wrong for their callers go:
   - `FILE_NOT_FOUND` = "Configuration file not found";
   - `PROCESS_FAILED` and its next step "restart VPN service" (there is no
     service).
   - Each helper (`file_not_found_error`, `process_error`, …) takes the
-    specific message from its caller.
+    specific message from its caller, so their calls change (the 19 in
+    `vpn` included).
 - A call without a next step fails a static test (R5). A failure with no
   useful next step is the exception and says so in a comment where it is
   raised.
@@ -129,18 +135,19 @@ the PDR. Each one gets a test that triggers it and checks its next step.
 
 | # | Failure | Where | Next step (outline) |
 |---|---|---|---|
-| 1 | OpenVPN connect fails after every attempt | vpn-connector | by OpenVPN's reason: timeout or no answer → another server (`vpn best`, `vpn connect <cc>`); TLS or certificate error → download the profile again; anything else → `vpn logs` |
+| 1 | OpenVPN connect fails after every attempt | vpn-connector | the last attempt's reason (kept for the final message); the server didn't answer → another server (`vpn best`, `vpn connect <cc>`); a certificate or key the profile carries can't be used (matched on specific OpenVPN strings only, set in the PDR) → download the profile again; anything else → `vpn logs`. `TLS key negotiation failed` means no answer, not a bad certificate |
 | 2 | Authentication failed | vpn-connector | the OpenVPN/IKEv2 username and password from account.protonvpn.com (Account → OpenVPN / IKEv2), not the account login; the file to put them in |
-| 3 | WireGuard connect fails | vpn-connector, vpn-wireguard | why (no handshake, setup failed), that the setup was rolled back, and → another server or `vpn logs` |
-| 4 | A component is missing or not executable | vpn (18 places) | one function: "the installation is incomplete (<file> is missing)" → run `./install.sh` again, then `vpn doctor` |
-| 5 | Credentials file: missing, symlink, wrong owner or permissions | vpn-connector, vpn-validators | the exact command: create it (two lines, `chmod 600`), `chown`, `chmod 600` |
-| 6 | Profile: missing, outside the profiles directory, wrong extension, wrong owner | vpn-connector, vpn-validators | `vpn list`; where profiles go; the command for the owner |
-| 7 | No profiles, or no profiles for a country | vpn, vpn-connector | where to put them and where to download them; for a country, the countries the user **has** profiles for, from the profiles directory, not a fixed list |
-| 8 | The kill switch fails to apply its rules | vpn-kill-switch | the state the failure leaves (blocked, open, or rolled back), and → `vpn kill-switch status`, then `vpn kill-switch off` if traffic is stuck |
-| 9 | Process cleanup fails | vpn-manager | the PIDs, and → `vpn emergency-reset` |
+| 3 | WireGuard connect fails | vpn-connector, vpn-wireguard | why (no handshake, setup failed), that the setup was rolled back (the PDR checks that `wg_setup` rolls back on every failure path), and → another server or `vpn logs` |
+| 4 | A component is missing or not executable | vpn (18 calls) | one function: "the installation is incomplete (<file> is missing)" → run `./install.sh` again, then `vpn doctor` |
+| 5 | Credentials file: missing, unreadable, symlink, wrong owner or permissions | vpn-connector, vpn-validators | the exact command: create it (two lines, `chmod 600`), `chown`, `chmod 600` |
+| 6 | Profile: missing, unreadable, outside the profiles directory, wrong extension, wrong owner | vpn-connector, vpn-validators | `vpn list`; where profiles go; the command for the owner |
+| 7 | No profiles, an invalid country code, or no profiles for a country | vpn, vpn-connector, best-vpn-profile | where to put them and where to download them; for a country, the countries the user **has** profiles for, from the profiles directory, not a fixed list |
+| 8 | The kill switch fails to apply its rules | vpn-kill-switch | the state it leaves: IPv4 failed → nothing changed; IPv6 failed → IPv4 blocked, IPv6 not. Then → `vpn kill-switch off` to remove the half, or connect again. The PDR decides whether the IPv6 failure also writes the state file, so `status` and the file agree |
+| 9 | Process cleanup fails | vpn-manager | the PIDs, and → `vpn kill`; if that fails, `vpn emergency-reset`, saying that it restarts NetworkManager |
 | 10 | A required program is missing | vpn-connector, vpn-doctor | `sudo pacman -S <package>`, with the package name (not only the program's name) |
-| 11 | Unknown command | vpn | `vpn help`; and, when one is close, the command meant (`vpn conect` → "did you mean `vpn connect`?") |
+| 11 | Unknown command | vpn | `vpn help` (no "did you mean": Q3) |
 | 12 | Session files can't be prepared (`/run/protonvpn-manager-session`) | vpn-connector | whether `sudo` asked and failed, and → `vpn doctor` |
+| 13 | OpenVPN could not be started | vpn-connector | the last lines of OpenVPN's own log, and → by those: `sudo` denied → `vpn doctor`; an option OpenVPN refuses → the profile (download it again) |
 
 The catalogue is fixed in the PDR from a full list of every failure
 message in `src/`. A message not in the catalogue keeps its text, unless it
@@ -150,7 +157,7 @@ breaks the rule plainly, for example by naming the wrong file.
 
 - Unchanged. Every failure keeps its exit status (`vpn-connector` returns 2
   when every attempt timed out, and so on). Scripts that test the status
-  keep working.
+  keep working. A reason added to a message (R2 #1) changes only the text.
 
 ### R4. Docs
 
@@ -163,16 +170,26 @@ breaks the rule plainly, for example by naming the wrong file.
 
 - **Static:** every `vpn_error` and helper call in `src/` passes a next
   step, or has the exception comment of R1.
-- **Static:** every `vpn <command>` named in a next step is a command that
-  `vpn help` lists.
+- **Static:** the first word after `vpn` in every next step (`vpn
+  kill-switch off` → `kill-switch`) is a command that `vpn help` lists.
+- **Libraries:** the static test covers `vpn_error` calls only. A library
+  failure in the catalogue gets its `Fix:` line checked by that item's
+  unit test.
 - **Unit and integration:** each catalogue failure (R2), triggered in a
   sandbox (fake OpenVPN log, temp home, stubbed `sudo`), prints its next
   step. No live VPN: the failures are triggered from fakes.
 - **Accessible:** with `--accessible` and with `NO_COLOR`, the catalogue's
   output has no escape codes and no symbols, and each line carries its own
   label.
-- The existing tests of the wording (e2e "Invalid country code", the
-  #179 error-log test) are updated, not removed.
+- These existing tests assert on text that changes. They are updated,
+  except the error-ID test, which goes with the error ID:
+  - `tests/unit/test_error_handler.sh:83`: the component is displayed (it
+    moves to the log only);
+  - `tests/unit/test_error_handler.sh:95`: "Configuration file not found";
+  - `tests/unit/test_error_handler.sh:220`: the error ID `ERR-001`;
+  - `tests/e2e_tests.sh:183`: "Invalid country code" (from
+    `best-vpn-profile`);
+  - the #179 test that a failed OpenVPN start is in the error log.
 
 ## 5. Non-goals
 
@@ -192,7 +209,8 @@ breaks the rule plainly, for example by naming the wrong file.
 
 1. Every failure in the catalogue prints a next step, checked by its test.
 2. The static tests of R5 pass on `src/`.
-3. No `COMPONENT:` or `vpn help error` text on the user's screen.
+3. No `COMPONENT:` or `vpn help error` text on the user's screen. The
+   error log still records the component.
 4. `vpn` has one "installation incomplete" function in place of the 18
    copies.
 5. The full suite passes. The exit status of every changed failure is
@@ -216,14 +234,14 @@ breaks the rule plainly, for example by naming the wrong file.
   - If codes are wanted later, the catalogue (R2) is the list to number.
 - **Q2. Drop the `COMPONENT:` line from the screen?** Recommended: yes.
   The log keeps it, and the user can't act on it.
-- **Q3. "Did you mean" for an unknown command (R2 #11)?**
-  Recommended: yes, as an exact match only: a known command one letter
-  off, or an alias's prefix. No fuzzy matching library.
+- **Q3. "Did you mean" for an unknown command?** Recommended: not in this
+  PRD. It is a new feature, and this PRD changes only the text of existing
+  failures (§5). A separate issue if wanted.
 - **Q4. One PR, or two?** Recommended: two.
   - PR 1: `vpn_error` (R1), the static tests, and catalogue items 4, 10,
     11 and 12 (the CLI and the dependencies).
   - PR 2: the connect, credentials, profile, kill-switch and cleanup items
-    (1–3, 5–9), which need the fake OpenVPN logs and the most testing.
+    (1–3, 5–9, 13), which need the fake OpenVPN logs and the most testing.
 - **Q5. Library messages: an indented `Fix: <command>`, or `NEXT STEPS:` as
   `vpn_error` prints?** Recommended: `Fix:`.
   - `NEXT STEPS:` would make library output look like a `vpn_error`
