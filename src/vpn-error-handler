@@ -34,9 +34,11 @@ readonly ERROR_SYMBOLS=(
 
 # Error categories for better organization
 readonly ERR_FILE_ACCESS="FILE_ACCESS"
+# shellcheck disable=SC2034  # read by the scripts that source this file
 readonly ERR_PERMISSION="PERMISSION"
 readonly ERR_NETWORK="NETWORK"
 readonly ERR_PROCESS="PROCESS"
+# shellcheck disable=SC2034  # read by the scripts that source this file
 readonly ERR_CONFIG="CONFIG"
 readonly ERR_DEPENDENCY="DEPENDENCY"
 
@@ -47,29 +49,23 @@ export COMP_VPN_MANAGER="VPN-MANAGER"
 export COMP_VPN_LOGGER="VPN-LOGGER"
 export COMP_FIX_OVPN="OVPN-FIXER"
 
-# Error message templates for common scenarios
+# Messages the helpers below use. Every key is read somewhere
+# (test_error_messages.sh fails on one nothing reads, #191).
 declare -A ERROR_TEMPLATES=(
-    ["FILE_NOT_FOUND"]="Configuration file not found"
-    ["PERMISSION_DENIED"]="Permission denied for operation"
     ["NETWORK_UNAVAILABLE"]="Network connection not available"
-    ["PROCESS_FAILED"]="Process operation failed"
-    ["CONFIG_INVALID"]="Configuration file contains errors"
-    ["DEPENDENCY_MISSING"]="Required system dependencies missing"
-    ["CREDENTIALS_MISSING"]="VPN credentials file not found"
+    ["DEPENDENCY_MISSING"]="Required programs missing"
     ["MULTIPLE_PROCESSES"]="Multiple VPN processes detected"
 )
 
-# Action suggestions for common error scenarios
+# Next steps the helpers below pass by default. vpn_error itself never
+# falls back to one: each caller says what to do next (#191).
 declare -A ERROR_ACTIONS=(
-    ["FILE_NOT_FOUND"]="Verify file path exists and check read permissions"
-    ["PERMISSION_DENIED"]="Run with 'sudo' or check file ownership and permissions"
     ["NETWORK_UNAVAILABLE"]="Check network connection and DNS settings"
-    ["PROCESS_FAILED"]="Try running cleanup command or restart VPN service"
-    ["CONFIG_INVALID"]="Check configuration file syntax and required fields"
-    ["DEPENDENCY_MISSING"]="Install missing packages with your system package manager"
-    ["CREDENTIALS_MISSING"]="Create credentials file with username and password (one per line)"
-    ["MULTIPLE_PROCESSES"]="Run 'vpn cleanup' to resolve process conflicts"
 )
+
+# What vpn_error prints when a caller gave no next step: the real error
+# is still shown, and the missing step is reported as the bug it is
+readonly ERROR_NO_NEXT_STEP="none given (a bug: please report it)"
 
 # Central error logging directory (allow override for testing)
 # Private per-user state dir, never the shared /tmp (symlink/clobber target)
@@ -77,16 +73,25 @@ VPN_LOG_DIR="${VPN_LOG_DIR:-${XDG_STATE_HOME:-${HOME:-/root}/.local/state}/vpn}"
 ERROR_LOG="$VPN_LOG_DIR/vpn_errors.log"
 
 # Main error reporting function - WCAG AA compliant
+# Prints, on stderr:
+#   [ERROR] <CATEGORY>: <message>
+#   DETAILS: <context>          (only when given)
+#   NEXT STEPS: <next step>
+# The component goes to the error log only.
+# Args: $1 = severity ($ERROR_CRITICAL..$ERROR_INFO), $2 = component,
+#       $3 = category, $4 = message, $5 = context (may be empty),
+#       $6 = next step (required: what the user does now, #191)
+# Returns: 1 critical or error, 2 warning, 0 info
 vpn_error() {
-    local severity="$1"
-    local component="$2"
-    local category="$3"
-    local message="$4"
+    local severity="${1:-}"
+    local component="${2:-}"
+    local category="${3:-}"
+    local message="${4:-}"
     local context="${5:-}"
     local suggestion="${6:-}"
-    local error_id="${7:-}"
 
-    # Input validation - allow empty context, suggestion, error_id
+    # Input validation - context may be empty; a missing next step is
+    # reported below, after the error itself
     if [[ -z "$severity" || -z "$component" || -z "$category" || -z "$message" ]]; then
         echo "[INTERNAL ERROR] vpn_error called with insufficient parameters (severity='$severity' component='$component' category='$category' message='$message')" >&2
         return 1
@@ -122,20 +127,14 @@ vpn_error() {
 
     # Primary error message - always shown
     echo -e "${color_code}${symbol} ${category}: ${message}${NC}" >&2
-    echo "COMPONENT: $component" >&2
 
     # Additional context if provided
-    [[ -n "$context" ]] && echo "DETAILS: $context" >&2
-
-    # Action guidance - critical for accessibility
-    if [[ -n "$suggestion" ]]; then
-        echo -e "${YELLOW}NEXT STEPS: $suggestion${NC}" >&2
-    elif [[ -n "${ERROR_ACTIONS[$category]:-}" ]]; then
-        echo -e "${YELLOW}NEXT STEPS: ${ERROR_ACTIONS[$category]}${NC}" >&2
+    if [[ -n "$context" ]]; then
+        echo "DETAILS: $context" >&2
     fi
 
-    # Error ID for help system
-    [[ -n "$error_id" ]] && echo "ERROR ID: $error_id (run 'vpn help error $error_id' for details)" >&2
+    # Action guidance - critical for accessibility
+    echo -e "${YELLOW}NEXT STEPS: ${suggestion:-$ERROR_NO_NEXT_STEP}${NC}" >&2
 
     # Always log errors for debugging and analytics
     log_error "$level_text" "$component" "$category" "$message" "$context"
@@ -148,32 +147,29 @@ vpn_error() {
     esac
 }
 
-# Specialized error functions for common scenarios
+# Specialized error functions for common scenarios. Every argument is
+# read with a default, so set -u can't abort before the error prints.
+
+# A file or directory is missing
+# Args: $1 = component, $2 = what is missing ("The profiles directory"),
+#       $3 = its path, $4 = next step
 file_not_found_error() {
-    local component="$1"
-    local file_path="$2"
-    local suggestion="${3:-}"
+    local component="${1:-}"
+    local what="${2:-}"
+    local file_path="${3:-}"
+    local suggestion="${4:-}"
 
     vpn_error "$ERROR_HIGH" "$component" "$ERR_FILE_ACCESS" \
-        "${ERROR_TEMPLATES[FILE_NOT_FOUND]}" \
-        "Location: $file_path" \
+        "${what:-A file} not found" \
+        "$file_path" \
         "$suggestion"
 }
 
-permission_error() {
-    local component="$1"
-    local operation="$2"
-    local resource="$3"
-
-    vpn_error "$ERROR_HIGH" "$component" "$ERR_PERMISSION" \
-        "${ERROR_TEMPLATES[PERMISSION_DENIED]}" \
-        "Operation: $operation on $resource" \
-        "${ERROR_ACTIONS[PERMISSION_DENIED]}"
-}
-
+# Args: $1 = component, $2 = details, $3 = next step (default: check the
+#       network)
 network_error() {
-    local component="$1"
-    local details="$2"
+    local component="${1:-}"
+    local details="${2:-}"
     local suggestion="${3:-${ERROR_ACTIONS[NETWORK_UNAVAILABLE]}}"
 
     vpn_error "$ERROR_HIGH" "$component" "$ERR_NETWORK" \
@@ -182,49 +178,50 @@ network_error() {
         "$suggestion"
 }
 
+# A process could not be signalled or stopped
+# Args: $1 = component, $2 = message, $3 = details, $4 = next step
 process_error() {
-    local component="$1"
-    local operation="$2"
-    local details="$3"
-    local suggestion="${4:-${ERROR_ACTIONS[PROCESS_FAILED]}}"
+    local component="${1:-}"
+    local message="${2:-}"
+    local details="${3:-}"
+    local suggestion="${4:-}"
 
     vpn_error "$ERROR_HIGH" "$component" "$ERR_PROCESS" \
-        "${ERROR_TEMPLATES[PROCESS_FAILED]}" \
-        "Operation: $operation - $details" \
+        "${message:-A process could not be stopped}" \
+        "$details" \
         "$suggestion"
 }
 
-config_error() {
-    local component="$1"
-    local config_type="$2"
-    local issue="$3"
-    local suggestion="${4:-${ERROR_ACTIONS[CONFIG_INVALID]}}"
-
-    vpn_error "$ERROR_HIGH" "$component" "$ERR_CONFIG" \
-        "${ERROR_TEMPLATES[CONFIG_INVALID]}" \
-        "Type: $config_type - Issue: $issue" \
-        "$suggestion"
-}
-
+# Programs are missing: names them, and the pacman command that installs
+# their packages, each package once. The package comes from vpn-utils'
+# package_for_program when it is loaded, otherwise it is the program's
+# own name (the handler doesn't depend on vpn-utils' load order).
+# Args: $1 = component, $2... = the missing programs (ip, not iproute2)
 dependency_error() {
-    local component="$1"
-    local missing_deps="$2"
-    local install_cmd="${3:-}"
-
-    local suggestion="${ERROR_ACTIONS[DEPENDENCY_MISSING]}"
-    [[ -n "$install_cmd" ]] && suggestion="Install with: $install_cmd"
+    local component="${1:-}"
+    shift || true
+    local program pkg packages=""
+    for program in "$@"; do
+        pkg=$program
+        if declare -F package_for_program > /dev/null; then
+            pkg=$(package_for_program "$program")
+        fi
+        if [[ " $packages " != *" $pkg "* ]]; then
+            packages+="${packages:+ }$pkg"
+        fi
+    done
 
     vpn_error "$ERROR_HIGH" "$component" "$ERR_DEPENDENCY" \
         "${ERROR_TEMPLATES[DEPENDENCY_MISSING]}" \
-        "Missing: $missing_deps" \
-        "$suggestion"
+        "Missing: $*" \
+        "${packages:+sudo pacman -S $packages}"
 }
 
 # Critical process health error
 critical_process_error() {
-    local component="$1"
-    local process_count="$2"
-    local impact="$3"
+    local component="${1:-}"
+    local process_count="${2:-}"
+    local impact="${3:-}"
 
     vpn_error "$ERROR_CRITICAL" "$component" "$ERR_PROCESS" \
         "${ERROR_TEMPLATES[MULTIPLE_PROCESSES]} ($process_count active)" \

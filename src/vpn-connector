@@ -428,18 +428,19 @@ check_internet() {
 }
 
 # Are the programs connecting needs installed (openvpn, ip, flock)?
-# Reports the missing ones with the install command. Returns: 0 all found
+# Reports the missing programs, and the packages that install them
+# (dependency_error). Returns: 0 all found
 check_dependencies() {
     local missing_deps=()
 
     # Only what connecting needs; wg-quick is checked when a WireGuard
     # profile is used (curl/bc/notify-send are not used by the connector)
     command -v openvpn > /dev/null || missing_deps+=("openvpn")
-    command -v ip > /dev/null || missing_deps+=("iproute2")
-    command -v flock > /dev/null || missing_deps+=("util-linux")
+    command -v ip > /dev/null || missing_deps+=("ip")
+    command -v flock > /dev/null || missing_deps+=("flock")
 
     if [[ ${#missing_deps[@]} -gt 0 ]]; then
-        dependency_error "$COMP_VPN_CONNECTOR" "${missing_deps[*]}" "sudo pacman -S ${missing_deps[*]}"
+        dependency_error "$COMP_VPN_CONNECTOR" "${missing_deps[@]}"
         return 1
     fi
 
@@ -564,7 +565,7 @@ list_profiles() {
     local show_details="${2:-}"
 
     if [[ ! -d $LOCATIONS_DIR ]]; then
-        file_not_found_error "$COMP_VPN_CONNECTOR" "$LOCATIONS_DIR" "Create the directory and add VPN configuration files (.ovpn or .conf)"
+        file_not_found_error "$COMP_VPN_CONNECTOR" "The profiles directory" "$LOCATIONS_DIR" "Create the directory and add VPN configuration files (.ovpn or .conf)"
         return 1
     fi
 
@@ -801,7 +802,8 @@ find_profiles_raw() {
 
     # Security: CRITICAL - Validate country code format and reject dangerous inputs
     if ! validate_country_code "$country_code"; then
-        vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_CONFIG" "Invalid country code '$country_code' - security validation failed"
+        vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_CONFIG" "Invalid country code '$country_code' - security validation failed" "" \
+            "Use a two-letter country code, such as se (vpn list shows your profiles)"
         echo -e "Supported country codes: se, dk, no, nl, de, ch, us, uk, fr, ca, jp, au" >&2
         echo -e "${BOLD_YELLOW}Note: Only alphanumeric 2-character codes are allowed${NC}" >&2
         return 1
@@ -918,7 +920,7 @@ connect_to_profile() {
     local max_attempts="${2:-3}"
 
     if [[ ! -f $profile_path ]]; then
-        file_not_found_error "$COMP_VPN_CONNECTOR" "$profile_path" "Check filename spelling and ensure file exists in locations directory"
+        file_not_found_error "$COMP_VPN_CONNECTOR" "The profile" "$profile_path" "Check filename spelling and ensure file exists in locations directory"
         return 1
     fi
 
@@ -985,7 +987,7 @@ validate_connection_prerequisites() {
     local profile_path="$1"
 
     if [[ ! -f $CREDENTIALS_FILE ]]; then
-        file_not_found_error "$COMP_VPN_CONNECTOR" "$CREDENTIALS_FILE" "Create file with: echo -e 'username\\npassword' > $CREDENTIALS_FILE"
+        file_not_found_error "$COMP_VPN_CONNECTOR" "The credentials file" "$CREDENTIALS_FILE" "Create file with: echo -e 'username\\npassword' > $CREDENTIALS_FILE"
         return 1
     fi
 
@@ -1010,8 +1012,10 @@ validate_connection_prerequisites() {
     # Security: Verify OpenVPN binary exists at trusted path (Issue #165, HIGH-severity)
     # Prevents privilege escalation via PATH manipulation
     if [[ ! -x $OPENVPN_BINARY ]]; then
+        local openvpn_package
+        openvpn_package=$(package_for_program openvpn)
         vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_DEPENDENCY" \
-            "OpenVPN not found at trusted path: $OPENVPN_BINARY" "" "Install it: sudo pacman -S openvpn"
+            "OpenVPN not found at trusted path: $OPENVPN_BINARY" "" "Install it: sudo pacman -S $openvpn_package"
         log_message "SECURITY: OpenVPN binary not found at trusted path" "$CONNECTION_LOG"
         return 1
     fi
@@ -1058,7 +1062,8 @@ start_openvpn_daemon() {
     # and then letting root read it again would be a time-of-check/time-of-use
     # race (anything running as the user could swap the file in between).
     profile_text=$(head -c 1048576 "$profile_path" 2> /dev/null) || {
-        vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_FILE_ACCESS" "Cannot read profile: $profile_path"
+        vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_FILE_ACCESS" "Cannot read profile: $profile_path" "" \
+            "Check its owner and mode: ls -l \"$profile_path\""
         return 1
     }
     if ! validate_profile_content "$profile_path" "$profile_text"; then
@@ -1066,14 +1071,15 @@ start_openvpn_daemon() {
         return 1
     fi
     credentials_text=$(head -c 4096 "$CREDENTIALS_FILE" 2> /dev/null) || {
-        vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_FILE_ACCESS" "Cannot read credentials: $CREDENTIALS_FILE"
+        vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_FILE_ACCESS" "Cannot read credentials: $CREDENTIALS_FILE" "" \
+            "Check its owner and mode: ls -l \"$CREDENTIALS_FILE\"; it must be yours, mode 600: chmod 600 \"$CREDENTIALS_FILE\""
         return 1
     }
 
     if ! prepare_session_dir ||
         ! printf '%s\n' "$profile_text" | write_session_file profile.ovpn 600 ||
         ! printf '%s\n' "$credentials_text" | write_session_file credentials 600; then
-        vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_PERMISSION" "Cannot prepare root-owned session files in $SESSION_DIR"
+        vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_PERMISSION" "Cannot prepare root-owned session files in $SESSION_DIR" "" "$(session_files_step)"
         return 1
     fi
     keep_previous_openvpn_log
@@ -1081,11 +1087,11 @@ start_openvpn_daemon() {
     # the tunnel is up (handle_connection_success)
     SESSION_STARTED=$(date +%s)
     if ! session_record_text openvpn tun0 "$SESSION_STARTED" pending | write_session_file vpn.state 640; then
-        vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_PERMISSION" "Cannot write the session record in $SESSION_DIR"
+        vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_PERMISSION" "Cannot write the session record in $SESSION_DIR" "" "$(session_files_step)"
         return 1
     fi
     if ! write_session_file openvpn.log 640 < /dev/null; then
-        vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_PERMISSION" "Cannot prepare root-owned session files in $SESSION_DIR"
+        vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_PERMISSION" "Cannot prepare root-owned session files in $SESSION_DIR" "" "$(session_files_step)"
         drop_session_record
         return 1
     fi
@@ -1139,6 +1145,12 @@ session_group() {
 # Create the root-owned session directory (group-readable for the user)
 prepare_session_dir() {
     sudo install -d -m 750 -o root -g "$(session_group)" "$SESSION_DIR"
+}
+
+# The next step when a session file can't be written (#191): sudo is what
+# writes them, and vpn doctor checks the sudoers rule
+session_files_step() {
+    echo "sudo could not write in $SESSION_DIR. Check that sudo works for you: sudo -v; then: vpn doctor"
 }
 
 # Write stdin to a root-owned file in the session directory
@@ -1649,11 +1661,12 @@ connect_wireguard_profile() {
     fi
 
     if ! declare -F wg_setup wg_profile_parse session_record_text > /dev/null; then
-        dependency_error "$COMP_VPN_CONNECTOR" "vpn-wireguard" "Run ./install.sh"
+        file_not_found_error "$COMP_VPN_CONNECTOR" "A component of vpn" "$VPN_DIR/vpn-wireguard" \
+            "The installation is incomplete. Reinstall: from the source directory, ./install.sh; from a package, reinstall the package. Then: vpn doctor"
         return 1
     fi
     if ! command -v wg > /dev/null 2>&1; then
-        dependency_error "$COMP_VPN_CONNECTOR" "wireguard-tools" "sudo pacman -S wireguard-tools"
+        dependency_error "$COMP_VPN_CONNECTOR" wg
         return 1
     fi
     if ! validate_profile_path "$profile_path" "$LOCATIONS_DIR"; then
@@ -1696,7 +1709,7 @@ connect_wireguard_profile() {
         ! session_record_text wireguard wgproton0 "$SESSION_STARTED" pending \
             "endpoint=$endpoint" "port=$port" "address=$address" "dns=$dns" |
         write_session_file vpn.state 640; then
-        vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_PERMISSION" "Cannot prepare root-owned session files in $SESSION_DIR"
+        vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_PERMISSION" "Cannot prepare root-owned session files in $SESSION_DIR" "" "$(session_files_step)"
         unset conf_text all
         [[ -n $xtrace_was ]] && set -x
         sudo rm -f "$SESSION_DIR/wg.conf" 2> /dev/null || true

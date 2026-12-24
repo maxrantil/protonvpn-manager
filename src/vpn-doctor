@@ -186,7 +186,13 @@ check_dependencies() {
     done
 
     if [[ ${#missing[@]} -gt 0 ]]; then
-        details="Missing: ${missing[*]}\nFound: ${found[*]}\nInstall with: sudo pacman -S ${missing[*]}"
+        # The packages, not the programs: ip is in iproute2 (#191)
+        local program pkg packages=""
+        for program in "${missing[@]}"; do
+            pkg=$(package_for_program "$program")
+            [[ " $packages " == *" $pkg "* ]] || packages+="${packages:+ }$pkg"
+        done
+        details="Missing: ${missing[*]}\nFound: ${found[*]}\nInstall with: sudo pacman -S $packages"
     else
         details="All dependencies installed:\n$(printf "  ${MARK_OK} %s\n" "${found[@]}")"
     fi
@@ -695,6 +701,7 @@ post_install_check() {
     for component in "${required_components[@]}"; do
         if [[ ! -f "$install_dir/$component" ]]; then
             echo "ERROR: Component missing: $component" >&2
+            echo "  Fix: reinstall (./install.sh from the source directory)" >&2
             failed=$((failed + 1))
         fi
     done
@@ -704,6 +711,7 @@ post_install_check() {
         if [[ -f "$install_dir/$component" ]]; then
             if [[ ! -x "$install_dir/$component" ]]; then
                 echo "ERROR: Component not executable: $component" >&2
+                echo "  Fix: reinstall (./install.sh from the source directory)" >&2
                 failed=$((failed + 1))
             fi
 

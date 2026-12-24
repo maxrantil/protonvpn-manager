@@ -62,6 +62,14 @@ LOCATIONS_DIR="${LOCATIONS_DIR:-$CONFIG_DIR/locations}"
 # Source centralized error handling
 source "$VPN_DIR/vpn-error-handler"
 
+# A component of the tool is missing or not executable: the install is
+# incomplete. Args: $1 = path. Exits 1.
+component_missing() {
+    file_not_found_error "$COMP_VPN_MAIN" "A component of vpn" "$1" \
+        "The installation is incomplete. Reinstall: from the source directory, ./install.sh; from a package, reinstall the package. Then: vpn doctor"
+    exit 1
+}
+
 # The dead-peer watcher (#379) acts on the session it follows: every
 # command that connects, disconnects or cleans up stops it first, and waits
 # for it, so the user's own command has the last word (PDR D5). With no
@@ -178,8 +186,7 @@ case "${1:-}" in
             done
             VPN_KILL_SWITCH="$enable_kill_switch" "$VPN_CONNECTOR" connect "$country"
         else
-            file_not_found_error "$COMP_VPN_MAIN" "$VPN_CONNECTOR" "Check installation and file permissions"
-            exit 1
+            component_missing "$VPN_CONNECTOR"
         fi
         ;;
     "disconnect" | "d")
@@ -187,8 +194,7 @@ case "${1:-}" in
         if [[ -x "$VPN_MANAGER" ]]; then
             "$VPN_MANAGER" stop
         else
-            file_not_found_error "$COMP_VPN_MAIN" "$VPN_MANAGER" "Check installation and file permissions"
-            exit 1
+            component_missing "$VPN_MANAGER"
         fi
         ;;
     "reconnect" | "r")
@@ -198,8 +204,7 @@ case "${1:-}" in
             sleep 2
             "$VPN_CONNECTOR" connect "${2:-}"
         else
-            file_not_found_error "$COMP_VPN_MAIN" "$VPN_MANAGER" "Check installation and file permissions"
-            exit 1
+            component_missing "$VPN_MANAGER"
         fi
         ;;
     "status" | "s")
@@ -207,8 +212,7 @@ case "${1:-}" in
             # --accessible is a global flag (#174), already applied
             "$VPN_MANAGER" status
         else
-            file_not_found_error "$COMP_VPN_MAIN" "$VPN_MANAGER" "Check installation and file permissions"
-            exit 1
+            component_missing "$VPN_MANAGER"
         fi
         ;;
     "best" | "b")
@@ -216,8 +220,7 @@ case "${1:-}" in
         if [[ -x "$VPN_CONNECTOR" ]]; then
             "$VPN_CONNECTOR" best "${2:-}"
         else
-            file_not_found_error "$COMP_VPN_MAIN" "$VPN_CONNECTOR" "Check installation and file permissions"
-            exit 1
+            component_missing "$VPN_CONNECTOR"
         fi
         ;;
     "fast" | "f")
@@ -225,8 +228,7 @@ case "${1:-}" in
         if [[ -x "$VPN_CONNECTOR" ]]; then
             "$VPN_CONNECTOR" fast "${2:-}"
         else
-            file_not_found_error "$COMP_VPN_MAIN" "$VPN_CONNECTOR" "Check installation and file permissions"
-            exit 1
+            component_missing "$VPN_CONNECTOR"
         fi
         ;;
     "secure")
@@ -234,8 +236,7 @@ case "${1:-}" in
         if [[ -x "$VPN_CONNECTOR" ]]; then
             "$VPN_CONNECTOR" secure
         else
-            file_not_found_error "$COMP_VPN_MAIN" "$VPN_CONNECTOR" "Check installation and file permissions"
-            exit 1
+            component_missing "$VPN_CONNECTOR"
         fi
         ;;
     "custom")
@@ -243,8 +244,7 @@ case "${1:-}" in
         if [[ -x "$VPN_CONNECTOR" ]]; then
             "$VPN_CONNECTOR" custom "${2:-}"
         else
-            file_not_found_error "$COMP_VPN_MAIN" "$VPN_CONNECTOR" "Check installation and file permissions"
-            exit 1
+            component_missing "$VPN_CONNECTOR"
         fi
         ;;
     "list" | "l")
@@ -263,7 +263,7 @@ case "${1:-}" in
                     fi
                 done
         else
-            file_not_found_error "$COMP_VPN_MAIN" "$LOCATIONS_DIR" "Create locations directory and add VPN profile files"
+            file_not_found_error "$COMP_VPN_MAIN" "The profiles directory" "$LOCATIONS_DIR" "Create locations directory and add VPN profile files"
             exit 1
         fi
         ;;
@@ -272,8 +272,7 @@ case "${1:-}" in
         if [[ -x "$VPN_MANAGER" ]]; then
             "$VPN_MANAGER" kill-all
         else
-            file_not_found_error "$COMP_VPN_MAIN" "$VPN_MANAGER" "Check installation and file permissions"
-            exit 1
+            component_missing "$VPN_MANAGER"
         fi
         ;;
     "cleanup")
@@ -281,8 +280,7 @@ case "${1:-}" in
         if [[ -x "$VPN_MANAGER" ]]; then
             "$VPN_MANAGER" cleanup
         else
-            file_not_found_error "$COMP_VPN_MAIN" "$VPN_MANAGER" "Check installation and file permissions"
-            exit 1
+            component_missing "$VPN_MANAGER"
         fi
         ;;
     "emergency-reset")
@@ -290,24 +288,21 @@ case "${1:-}" in
         if [[ -x "$VPN_MANAGER" ]]; then
             "$VPN_MANAGER" emergency-reset
         else
-            file_not_found_error "$COMP_VPN_MAIN" "$VPN_MANAGER" "Check installation and file permissions"
-            exit 1
+            component_missing "$VPN_MANAGER"
         fi
         ;;
     "health")
         if [[ -x "$VPN_MANAGER" ]]; then
             "$VPN_MANAGER" health
         else
-            file_not_found_error "$COMP_VPN_MAIN" "$VPN_MANAGER" "Check installation and file permissions"
-            exit 1
+            component_missing "$VPN_MANAGER"
         fi
         ;;
     "config" | "cfg")
         if [[ -x "$VPN_MANAGER" ]]; then
             "$VPN_MANAGER" config "${@:2}"
         else
-            file_not_found_error "$COMP_VPN_MAIN" "$VPN_MANAGER" "Check installation and file permissions"
-            exit 1
+            component_missing "$VPN_MANAGER"
         fi
         ;;
     "doctor" | "diag" | "diagnose")
@@ -315,8 +310,7 @@ case "${1:-}" in
         if [[ -x "$DOCTOR_SCRIPT" ]]; then
             "$DOCTOR_SCRIPT" "${@:2}"
         else
-            file_not_found_error "$COMP_VPN_MAIN" "$DOCTOR_SCRIPT" "Check installation and file permissions"
-            exit 1
+            component_missing "$DOCTOR_SCRIPT"
         fi
         ;;
     "state")
@@ -328,24 +322,21 @@ case "${1:-}" in
             state_main "${@:2}" || state_rc=$?
             exit "$state_rc"
         else
-            file_not_found_error "$COMP_VPN_MAIN" "$VPN_DIR/vpn-state" "Check installation and file permissions"
-            exit 1
+            component_missing "$VPN_DIR/vpn-state"
         fi
         ;;
     "logs" | "log")
         if [[ -x "$VPN_MANAGER" ]]; then
             "$VPN_MANAGER" logs "${2:-50}"
         else
-            file_not_found_error "$COMP_VPN_MAIN" "$VPN_MANAGER" "Check installation and file permissions"
-            exit 1
+            component_missing "$VPN_MANAGER"
         fi
         ;;
     "test" | "t")
         if [[ -x "$VPN_CONNECTOR" ]]; then
             "$VPN_CONNECTOR" test
         else
-            file_not_found_error "$COMP_VPN_MAIN" "$VPN_CONNECTOR" "Check installation and file permissions"
-            exit 1
+            component_missing "$VPN_CONNECTOR"
         fi
         ;;
     "setup")
@@ -384,8 +375,7 @@ case "${1:-}" in
                     ;;
             esac
         else
-            file_not_found_error "$COMP_VPN_MAIN" "$KILL_SWITCH_SCRIPT" "Check installation and file permissions"
-            exit 1
+            component_missing "$KILL_SWITCH_SCRIPT"
         fi
         ;;
     "speedtest")
@@ -451,7 +441,7 @@ case "${1:-}" in
         show_help
         ;;
     *)
-        vpn_error "$ERROR_HIGH" "$COMP_VPN_MAIN" "INVALID_COMMAND" "Unknown command '${1:-}'" "" "Run 'vpn help' for usage information"
+        vpn_error "$ERROR_HIGH" "$COMP_VPN_MAIN" "INVALID_COMMAND" "Unknown command '${1:-}'" "" "Run 'vpn help' for the list of commands"
         exit 1
         ;;
 esac
