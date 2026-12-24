@@ -259,8 +259,50 @@ connect_to_server() {
 
 **Purpose**: Centralized error handling
 **Key Functions**: `vpn_error` and its helpers (`file_not_found_error`,
-`permission_error`, `dependency_error`, ...): a severity marker, the message,
-a suggestion, and one line in `~/.local/state/vpn/vpn_errors.log`
+`process_error`, `dependency_error`, `network_error`,
+`critical_process_error`): a severity marker, the message, the next step,
+and one line in `~/.local/state/vpn/vpn_errors.log`
+
+**Every error says what to do next** (#191, PRD and PDR
+`ACTIONABLE-ERRORS-2026-12-24`). The rule: a message names what failed, why
+when it is known, and the command or action that fixes it. "Check X" alone
+isn't a step; a step that names a `vpn` command names one that exists.
+
+```text
+[ERROR] <CATEGORY>: <message>
+DETAILS: <context>
+NEXT STEPS: <next step>
+```
+
+- **`vpn_error severity component category message context next_step`**:
+  the 6th argument is required. A call without one still prints the error,
+  then `NEXT STEPS: none given (a bug: please report it)`. There is no
+  default per category. The component goes to the log only.
+- **Helpers** (every argument read with a default, so `set -u` can't abort
+  before the error prints):
+  - `file_not_found_error component what path next_step` prints
+    `<what> not found`;
+  - `process_error component message details next_step`;
+  - `dependency_error component program...` takes program names (`ip`, not
+    `iproute2`) and prints `sudo pacman -S <packages>`, through
+    `package_for_program` (`vpn-utils`) when it is loaded;
+  - `network_error component details [next_step]`.
+- **A missing component of the tool** in `vpn` goes through
+  `component_missing <path>`: one message, how to reinstall.
+
+**Which label where:**
+
+- scripts that use `vpn_error` (`vpn`, `vpn-connector`, `vpn-manager`,
+  `vpn-state`) label the step `NEXT STEPS:`, also in their plain `echo`
+  failures;
+- everything else (libraries and root code) adds an indented `Fix:` line.
+
+**Checked by `tests/unit/test_error_messages.sh`**: every `vpn_error` call
+has a step (at run time, and a static lint; a call that may stay without one
+carries `# no next step: <why>` on the line above); every helper call has its
+arguments; every `vpn <command>` in a step is one `vpn help` lists; nothing
+prints `COMPONENT:`; root code calls no handler function; every key of
+`ERROR_TEMPLATES` and `ERROR_ACTIONS` is read somewhere.
 
 **Which style where** (#179):
 

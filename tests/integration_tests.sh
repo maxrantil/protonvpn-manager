@@ -207,8 +207,10 @@ test_dependency_checking() {
     local dep_output
     dep_output=$(PATH="$stripped_path" "$connector_script" test 2>&1)
 
-    assert_contains "$dep_output" "dependencies" "Should detect missing dependencies"
+    assert_contains "$dep_output" "Required programs missing" "Should detect missing dependencies"
     assert_contains "$dep_output" "openvpn" "Should name the missing tool"
+    # The step installs packages, not programs: ip is in iproute2 (#191)
+    assert_contains "$dep_output" "sudo pacman -S openvpn iproute2" "Should name the packages to install"
 }
 
 test_lock_file_mechanism() {

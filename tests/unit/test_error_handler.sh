@@ -58,7 +58,7 @@ echo -e "${T_BLUE}========================================${T_NC}"
 # Test Suite 1: Error Severity Levels
 #############################################
 
-echo -e "\n${T_BLUE}Testing Error Severity Levels (11 tests)${T_NC}"
+echo -e "\n${T_BLUE}Testing Error Severity Levels (12 tests)${T_NC}"
 
 output=$(run_test "vpn_error 1 'TEST' 'PROCESS' 'Critical test'")
 if [[ "$output" == *"[CRITICAL]"* ]]; then test_pass "Critical shows [CRITICAL] marker"; else test_fail "Critical shows [CRITICAL] marker"; fi
@@ -79,8 +79,10 @@ if [[ "$output" == *"Info message"* ]]; then test_pass "Info shows message"; els
 output=$(run_test "vpn_error 99 'TEST' 'PROCESS' 'Unknown'")
 if [[ "$output" == *"[ERROR]"* ]]; then test_pass "Unknown severity defaults to [ERROR]"; else test_fail "Unknown severity defaults to [ERROR]"; fi
 
-output=$(run_test "vpn_error 1 'COMP' 'PROCESS' 'Test'")
-if [[ "$output" == *"COMP"* ]]; then test_pass "Component name displayed"; else test_fail "Component name displayed"; fi
+# The component goes to the log only, never on screen (#191)
+output=$(run_test "set +e; vpn_error 1 'COMP-X' 'PROCESS' 'Test' '' 'Step'; cat \"\$VPN_LOG_DIR/vpn_errors.log\" | sed 's/^/LOG: /'")
+if grep -q '^LOG: .*\[COMP-X\]' <<< "$output"; then test_pass "Component name in the log"; else test_fail "Component name in the log"; fi
+if ! grep -v '^LOG: ' <<< "$output" | grep -q 'COMP-X'; then test_pass "Component name not on screen"; else test_fail "Component name not on screen"; fi
 
 output=$(run_test "vpn_error 1 'TEST' 'NETWORK' 'Test'")
 if [[ "$output" == *"NETWORK"* ]]; then test_pass "Category displayed"; else test_fail "Category displayed"; fi
@@ -91,13 +93,13 @@ if [[ "$output" == *"NETWORK"* ]]; then test_pass "Category displayed"; else tes
 
 echo -e "\n${T_BLUE}Testing Error Templates & Actions (6 tests)${T_NC}"
 
-output=$(run_test "file_not_found_error 'TEST' '/missing/file'")
-if [[ "$output" == *"Configuration file not found"* ]]; then test_pass "FILE_NOT_FOUND template used"; else test_fail "FILE_NOT_FOUND template used"; fi
-if [[ "$output" == *"/missing/file"* ]]; then test_pass "File path shown"; else test_fail "File path shown"; fi
+output=$(run_test "file_not_found_error 'TEST' 'The test file' '/missing/file' 'Create it'")
+if [[ "$output" == *"The test file not found"* ]]; then test_pass "file_not_found_error names what is missing"; else test_fail "file_not_found_error names what is missing"; fi
+if [[ "$output" == *"DETAILS: /missing/file"* ]]; then test_pass "File path shown"; else test_fail "File path shown"; fi
+if [[ "$output" == *"NEXT STEPS: Create it"* ]]; then test_pass "file_not_found_error shows the caller's step"; else test_fail "file_not_found_error shows the caller's step"; fi
 
-output=$(run_test "permission_error 'TEST' 'read' '/etc/vpn'")
-if [[ "$output" == *"Permission denied"* ]]; then test_pass "PERMISSION_DENIED template used"; else test_fail "PERMISSION_DENIED template used"; fi
-if [[ "$output" == *"sudo"* ]]; then test_pass "Permission error suggests sudo"; else test_fail "Permission error suggests sudo"; fi
+output=$(run_test "declare -F permission_error || echo removed")
+if [[ "$output" == *"removed"* ]]; then test_pass "permission_error is removed (no caller)"; else test_fail "permission_error is removed (no caller)"; fi
 
 output=$(run_test "network_error 'TEST' 'DNS failed'")
 if [[ "$output" == *"Network connection not available"* ]]; then test_pass "NETWORK template used"; else test_fail "NETWORK template used"; fi
@@ -195,14 +197,14 @@ if [[ "$output" != *"unbound variable"* ]]; then test_pass "No unbound variable 
 
 echo -e "\n${T_BLUE}Testing Specialized Error Functions (5 tests)${T_NC}"
 
-output=$(run_test "process_error 'TEST' 'connect' 'timeout occurred'")
-if [[ "$output" == *"Process operation failed"* ]]; then test_pass "process_error uses correct template"; else test_fail "process_error uses correct template"; fi
+output=$(run_test "process_error 'TEST' 'The process did not stop' 'PID 7' 'vpn kill'")
+if [[ "$output" == *"PROCESS: The process did not stop"* ]]; then test_pass "process_error shows the caller's message"; else test_fail "process_error shows the caller's message"; fi
 
-output=$(run_test "config_error 'TEST' 'OpenVPN' 'missing auth'")
-if [[ "$output" == *"Configuration file contains errors"* ]]; then test_pass "config_error uses correct template"; else test_fail "config_error uses correct template"; fi
+output=$(run_test "declare -F config_error || echo removed")
+if [[ "$output" == *"removed"* ]]; then test_pass "config_error is removed (no caller)"; else test_fail "config_error is removed (no caller)"; fi
 
-output=$(run_test "dependency_error 'TEST' 'openvpn, curl'")
-if [[ "$output" == *"Required system dependencies missing"* ]]; then test_pass "dependency_error uses correct template"; else test_fail "dependency_error uses correct template"; fi
+output=$(run_test "dependency_error 'TEST' openvpn curl")
+if [[ "$output" == *"Required programs missing"* && "$output" == *"Missing: openvpn curl"* ]]; then test_pass "dependency_error names the programs"; else test_fail "dependency_error names the programs"; fi
 
 output=$(run_test "critical_process_error 'TEST' 3 'data leak'")
 if [[ "$output" == *"[CRITICAL]"* ]]; then test_pass "critical_process_error is CRITICAL"; else test_fail "critical_process_error is CRITICAL"; fi
@@ -214,10 +216,14 @@ if [[ "$output" == *"vpn cleanup"* ]]; then test_pass "critical_process_error su
 
 echo -e "\n${T_BLUE}Testing Additional Features (3 tests)${T_NC}"
 
-output=$(run_test "vpn_error 2 'TEST' 'PROCESS' 'Msg' 'Context' 'Suggestion' 'ERR-001'")
-if [[ "$output" == *"Context"* ]]; then test_pass "Optional context shown"; else test_fail "Optional context shown"; fi
-if [[ "$output" == *"Suggestion"* ]]; then test_pass "Optional suggestion shown"; else test_fail "Optional suggestion shown"; fi
-if [[ "$output" == *"ERR-001"* ]]; then test_pass "Optional error ID shown"; else test_fail "Optional error ID shown"; fi
+output=$(run_test "vpn_error 2 'TEST' 'PROCESS' 'Msg' 'Context' 'Suggestion'")
+if [[ "$output" == *"DETAILS: Context"* ]]; then test_pass "Optional context shown"; else test_fail "Optional context shown"; fi
+if [[ "$output" == *"NEXT STEPS: Suggestion"* ]]; then test_pass "Next step shown"; else test_fail "Next step shown"; fi
+
+# The next step is required: without one, the error still prints, and
+# the missing step is reported as a bug (#191)
+output=$(run_test "vpn_error 2 'TEST' 'PROCESS' 'Msg'")
+if [[ "$output" == *"Msg"* && "$output" == *"NEXT STEPS: none given (a bug: please report it)"* ]]; then test_pass "A call without a step says none given"; else test_fail "A call without a step says none given"; fi
 
 #############################################
 # Test Suite: the error log file (#170)

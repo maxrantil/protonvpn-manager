@@ -589,12 +589,12 @@ stop_vpn_process() {
                 wait_for_pids_exit "$pid" 20 || true
             fi
         else
-            process_error "$COMP_VPN_MANAGER" "terminate VPN process" "Unable to send termination signal to process $pid" "Check if process still exists or requires elevated permissions"
+            process_error "$COMP_VPN_MANAGER" "Could not send the termination signal to the VPN process" "PID $pid" "Check it: ps -p $pid; then: vpn kill"
             return 1
         fi
 
         if is_vpn_running; then
-            process_error "$COMP_VPN_MANAGER" "stop VPN process" "Process $pid refused to terminate gracefully" "Try 'vpn kill-all' or manual process termination"
+            process_error "$COMP_VPN_MANAGER" "The VPN process did not stop" "PID $pid refused to terminate gracefully" "vpn kill"
             log_message "Failed to stop VPN process $pid" "$VPN_LOG_FILE"
             log_vpn_event "ERROR" "VPN process refused to terminate (PID: $pid)"
             return 1

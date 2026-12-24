@@ -1388,3 +1388,19 @@ uplink_device() {
     done
     return 0
 }
+
+# The Arch package that provides a program, for "sudo pacman -S" in a next
+# step (#191): ip is in iproute2, flock in util-linux and so on; any other
+# program is its own package. Pure: prints the name, always returns 0.
+# Assign it (pkg=$(package_for_program ip)), never use it in an && list.
+package_for_program() {
+    case "${1:-}" in
+        ip) echo "iproute2" ;;
+        flock) echo "util-linux" ;;
+        wg | wg-quick) echo "wireguard-tools" ;;
+        resolvconf) echo "openresolv" ;;
+        iptables | ip6tables | iptables-restore | ip6tables-restore) echo "iptables" ;;
+        *) echo "${1:-}" ;;
+    esac
+    return 0
+}
