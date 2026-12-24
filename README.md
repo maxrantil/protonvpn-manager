@@ -1334,6 +1334,13 @@ vpn config auto-reconnect on|off|status # 50-vpn-reconnect (needs the kill switc
 
 ## Troubleshooting
 
+Every error from `vpn` ends with `NEXT STEPS:`, the command or action that
+fixes it. A part
+of the tool missing says how to reinstall; a missing program names the
+package (`sudo pacman -S iproute2`). The rule and its catalogue:
+[PRD](docs/implementation/PRD-ACTIONABLE-ERRORS-2026-12-24.md),
+[PDR](docs/implementation/PDR-ACTIONABLE-ERRORS-2026-12-24.md) (#191).
+
 ### Connection Issues
 
 **No VPN and no internet right after a resume from suspend:** run

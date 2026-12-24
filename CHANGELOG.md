@@ -93,6 +93,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Error messages say what to do next** (#191, first part):
+  - an error prints its message, `DETAILS:` when there are any, and
+    `NEXT STEPS:`. The `COMPONENT:` line is gone from the screen (the error
+    log keeps it), and so is the `ERROR ID` line;
+  - a missing or non-executable part of the tool now says the installation
+    is incomplete and how to reinstall (`./install.sh`, or the package),
+    then `vpn doctor`, instead of "Configuration file not found";
+  - a missing program names the package to install: `ip` is in `iproute2`,
+    `flock` in `util-linux`, `wg` in `wireguard-tools`. `vpn doctor`'s
+    `Install with:` line uses the same names;
+  - an unknown command points to `vpn help`; a VPN process that won't stop
+    points to `vpn kill` (not `vpn kill-all`, which doesn't exist); a failure
+    to write the session files says to check `sudo -v`, then `vpn doctor`.
 - **Accessible output** (#174):
   - `NO_COLOR` on its own no longer switches `vpn connect` to the bracketed
     progress lines: it only removes colour;
