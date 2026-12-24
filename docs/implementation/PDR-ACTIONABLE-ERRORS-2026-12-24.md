@@ -1,9 +1,9 @@
 # PDR: error messages that say what to do next
 
-**Document Version**: 0.2 (revised after the six-agent review)
+**Document Version**: 0.2 (revised after the six-agent review; approved)
 **Date**: 2026-12-24
 **Author**: Doctor Hubert (with Claude Code assistance)
-**Status**: Draft, awaiting Doctor Hubert's approval
+**Status**: Approved 2026-12-24 by Doctor Hubert (v0.2)
 **PRD**: `docs/implementation/PRD-ACTIONABLE-ERRORS-2026-12-24.md` (approved 2026-12-24, v0.2)
 **Issue**: #191
 
