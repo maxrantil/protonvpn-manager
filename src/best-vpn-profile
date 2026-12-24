@@ -235,6 +235,7 @@ list_profiles() {
 	local country="${1:-}"
 	if [[ -n $country && ! $country =~ ^[A-Za-z]{2}$ ]]; then
 		echo "Invalid country code: $country" >&2
+		echo "  Fix: a two-letter code, such as se; vpn list shows yours" >&2
 		return 1
 	fi
 	country="${country,,}"

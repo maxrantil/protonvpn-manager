@@ -859,9 +859,14 @@ perform_emergency_process_group_cleanup() {
     else
         final_check=$(pgrep -f "$OPENVPN_PGREP_PATTERN" 2> /dev/null || true)
         echo -e "${BOLD_RED}FAILED: Cannot cleanup processes $(echo "$final_check" | tr '\n' ' ')${NC}"
-        echo -e "${BOLD_YELLOW}Recommendation: Run 'vpn emergency-reset' or consider system reboot${NC}"
+        echo -e "${BOLD_YELLOW}$(cleanup_failed_step)${NC}"
         return 1
     fi
+}
+
+# The next step when OpenVPN processes outlive cleanup (#191 PDR D10)
+cleanup_failed_step() {
+    echo "NEXT STEPS: vpn kill. If processes remain: vpn emergency-reset (it also restarts NetworkManager). A reboot last."
 }
 
 # Stop every validated OpenVPN process, escalating TERM, KILL, sudo KILL
@@ -906,7 +911,7 @@ hierarchical_process_cleanup() {
         local final_check
         final_check=$(pgrep -f "$OPENVPN_PGREP_PATTERN" 2> /dev/null || true)
         echo -e "${BOLD_RED}FAILED: Cannot cleanup processes $(echo "$final_check" | tr '\n' ' ')${NC}"
-        echo -e "${BOLD_YELLOW}Recommendation: Run 'vpn cleanup' with force mode or 'vpn emergency-reset'${NC}"
+        echo -e "${BOLD_YELLOW}$(cleanup_failed_step)${NC}"
         return 1
     fi
 }
