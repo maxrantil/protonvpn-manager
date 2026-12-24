@@ -1,9 +1,9 @@
 # PRD: error messages that say what to do next
 
-**Document Version**: 0.2 (revised after agent review)
+**Document Version**: 0.2 (revised after agent review; approved)
 **Date**: 2026-12-24
 **Author**: Doctor Hubert (with Claude Code assistance)
-**Status**: Draft, awaiting Doctor Hubert's review
+**Status**: Approved 2026-12-24 by Doctor Hubert (v0.2), with the recommended answers to all five open questions
 **Issue**: #191
 
 ---
