@@ -18,6 +18,7 @@ validate_profile_path() {
     # Must exist
     if [[ ! -e "$path" ]]; then
         echo "ERROR: Profile does not exist: $path" >&2
+        echo "  Fix: vpn list" >&2
         return 1
     fi
 
@@ -45,12 +46,14 @@ validate_profile_path() {
         echo "ERROR: Profile path outside allowed directory" >&2
         echo "  Profile: $canonical" >&2
         echo "  Allowed: $allowed_canonical" >&2
+        echo "  Fix: put the profile in $allowed_dir" >&2
         return 1
     fi
 
     # Must have safe extension
     if [[ ! "$canonical" =~ \.(ovpn|conf)$ ]]; then
         echo "ERROR: Invalid profile extension (must be .ovpn or .conf)" >&2
+        echo "  Fix: profiles are .ovpn (OpenVPN) or .conf (WireGuard)" >&2
         return 1
     fi
 
@@ -66,6 +69,7 @@ validate_profile_path() {
     file_owner=$(stat -c "%U" "$canonical" 2> /dev/null)
     if ! profile_owner_allowed "$file_owner" "$(profile_owner_expected)"; then
         echo "ERROR: Profile file has suspicious ownership: $file_owner" >&2
+        echo "  Fix: $(not_yours_step)" >&2
         return 1
     fi
 
@@ -209,6 +213,39 @@ validate_profile_content() {
     return 1
 }
 
+# The step for a missing credentials file (#191 PDR D9), the file quoted.
+# Only for a missing file: install empties a file that exists.
+# Args: $1 = credentials file path
+credentials_create_step() {
+    echo "Create it (private from the start): umask 077; install -D -m 600 /dev/null \"${1:-}\""
+    echo "Then put the username on line 1 and the password on line 2 with an editor,"
+    echo "in that same shell, so its backup files are private too."
+}
+
+# The step for a credentials file that is a symlink (#191 PDR D9): a
+# private copy of what it points to, in its place. The $(readlink ...) is
+# printed as it is, for the user's shell to run. Args: $1 = file path
+credentials_symlink_step() {
+    local q="\"${1:-}\""
+    echo "check where it points: ls -l $q. If that is your credentials file:"
+    # shellcheck disable=SC2016  # printed for the user's shell
+    printf '%s\n' '(umask 077 && cp --remove-destination -- "$(readlink -f -- '"$q"')" '"$q"')'
+}
+
+# The step for a file someone else owns (#191 PDR D9)
+not_yours_step() {
+    echo "a file someone else owns may not be yours to trust: check its content, remove it, then create it again"
+}
+
+# Lines on stdin as a Fix: (the first) and its indented continuation
+fix_lines() {
+    local line prefix="  Fix: "
+    while IFS= read -r line; do
+        echo "$prefix$line"
+        prefix="       "
+    done
+}
+
 # Validate credentials file (stricter than regular profiles)
 # Args: $1 = credentials file path
 # Returns: 0 on success, 1 on failure
@@ -222,12 +259,14 @@ validate_credentials_file() {
 
     if [[ ! -f "$cred_file" ]]; then
         echo "ERROR: Credentials file not found: $cred_file" >&2
+        credentials_create_step "$cred_file" | fix_lines >&2
         return 1
     fi
 
     # Must not be symlink (strict security)
     if [[ -L "$cred_file" ]]; then
         echo "ERROR: Credentials file must not be a symlink" >&2
+        credentials_symlink_step "$cred_file" | fix_lines >&2
         return 1
     fi
 
@@ -235,7 +274,11 @@ validate_credentials_file() {
     local owner
     owner=$(stat -c "%U" "$cred_file" 2> /dev/null)
     if [[ "$owner" != "$(whoami)" ]] && [[ "$(whoami)" != "root" ]]; then
-        echo "ERROR: Credentials file must be owned by current user" >&2
+        echo "ERROR: Credentials file must be owned by $(id -un) (owner: $owner)" >&2
+        {
+            echo "$(not_yours_step):"
+            credentials_create_step "$cred_file"
+        } | fix_lines >&2
         return 1
     fi
 
@@ -244,6 +287,7 @@ validate_credentials_file() {
     perms=$(stat -c "%a" "$cred_file" 2> /dev/null)
     if [[ "$perms" != "600" ]]; then
         echo "ERROR: Credentials file must have 600 permissions, has $perms" >&2
+        echo "  Fix: chmod 600 \"$cred_file\"" >&2
         return 1
     fi
 
@@ -258,12 +302,14 @@ validate_and_secure_credentials() {
 
     if [[ ! -f "$cred_file" ]]; then
         echo "ERROR: Credentials file not found: $cred_file" >&2
+        credentials_create_step "$cred_file" | fix_lines >&2
         return 1
     fi
 
     # Check for symlink
     if [[ -L "$cred_file" ]]; then
         echo "ERROR: Credentials file must not be a symlink" >&2
+        credentials_symlink_step "$cred_file" | fix_lines >&2
         return 1
     fi
 
@@ -271,7 +317,11 @@ validate_and_secure_credentials() {
     local owner
     owner=$(stat -c "%U" "$cred_file" 2> /dev/null)
     if [[ "$owner" != "$(whoami)" ]] && [[ "$(whoami)" != "root" ]]; then
-        echo "ERROR: Credentials file must be owned by current user (owner: $owner)" >&2
+        echo "ERROR: Credentials file must be owned by $(id -un) (owner: $owner)" >&2
+        {
+            echo "$(not_yours_step):"
+            credentials_create_step "$cred_file"
+        } | fix_lines >&2
         return 1
     fi
 
@@ -294,7 +344,7 @@ validate_and_secure_credentials() {
             echo "  File: $cred_file" >&2
             echo "  Current permissions: $perms" >&2
             echo "  Required permissions: 600" >&2
-            echo "  Fix manually: chmod 600 $cred_file" >&2
+            echo "  Fix: chmod 600 \"$cred_file\"" >&2
             return 1
         fi
 
@@ -546,6 +596,7 @@ export -f validate_profile_path
 export -f profile_owner_expected
 export -f profile_owner_allowed
 export -f validate_profile_content
+export -f credentials_create_step credentials_symlink_step not_yours_step fix_lines
 export -f validate_credentials_file
 export -f validate_and_secure_credentials
 export -f validate_country_code
