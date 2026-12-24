@@ -2,6 +2,7 @@
 
 **Date**: 2026-12-24 (previous: SESSION-HANDOFF-191-errors-pr1-2026-12-24.md)
 **Issue**: #191 Improve error message actionability
+**PR**: #409 (draft)
 **Branch**: `feat/issue-191-messages`
 
 ## ✅ Completed Work
@@ -82,7 +83,10 @@ PR 2 of PDR-ACTIONABLE-ERRORS-2026-12-24 v0.2: D6–D10, catalogue items
   `test_hardening.sh` 106/106, `test_error_handler.sh` 48/48,
   `test_accessible_mode.sh` 36/36, e2e and integration pass.
 - Full suite (`tests/run_tests.sh`): 171/171, unit 96/0, with WireGuard
-  connected.
+  connected. A second run after the review fixes had 2 failures: the
+  Ctrl+C tests of `test_kill_switch_cleanup.sh` and
+  `test_wireguard_connect.sh`. Both pass alone, 6 times out of 6, and CI's
+  suite passes: timing under load, not this change.
 
 **Lint**: ShellCheck 0.12.0 `-S warning`, shfmt and pre-commit are clean.
 
