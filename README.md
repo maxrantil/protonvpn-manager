@@ -1341,6 +1341,26 @@ package (`sudo pacman -S iproute2`). The rule and its catalogue:
 [PRD](docs/implementation/PRD-ACTIONABLE-ERRORS-2026-12-24.md),
 [PDR](docs/implementation/PDR-ACTIONABLE-ERRORS-2026-12-24.md) (#191).
 
+### When something fails
+
+- **A connect fails** after every attempt: the message keeps OpenVPN's
+  reason (`Reason: …`) and says what to try by its kind:
+  - the server didn't answer: another server, `vpn best`, or another
+    country, `vpn connect <cc>`;
+  - the network: check the connection, then `vpn doctor`;
+  - the certificate or the profile was refused: download the profile again
+    from account.protonvpn.com/downloads (not over a network you don't
+    trust);
+  - anything else: `vpn best`, and the details with `vpn logs`.
+- **Authentication failed**: Proton wants the **OpenVPN / IKEv2** username
+  and password from account.protonvpn.com (Account → OpenVPN / IKEv2
+  username), not your Proton login. Put the username on line 1 and the
+  password on line 2 of `~/.config/vpn/vpn-credentials.txt` (mode 600).
+- **No profiles**: download OpenVPN profiles from
+  account.protonvpn.com/downloads into `~/.config/vpn/locations`. A country
+  with none lists the countries you have profiles for
+  (`vpn-connector countries` too).
+
 ### Connection Issues
 
 **No VPN and no internet right after a resume from suspend:** run

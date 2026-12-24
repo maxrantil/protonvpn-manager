@@ -106,6 +106,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - an unknown command points to `vpn help`; a VPN process that won't stop
     points to `vpn kill` (not `vpn kill-all`, which doesn't exist); a failure
     to write the session files says to check `sudo -v`, then `vpn doctor`.
+- **Error messages say what to do next** (#191, second part):
+  - a failed OpenVPN connect ends with the last attempt's reason and a next
+    step by its kind: no answer (`vpn best`), the network (`vpn doctor`), a
+    refused certificate or profile (download it again), or anything else
+    (`vpn best`, `vpn logs`). OpenVPN lines about authentication, pushed
+    options and peer info never reach the screen or the logs;
+  - `OpenVPN could not be started` shows OpenVPN's own line and, by it,
+    "download the profile again" or `vpn doctor`;
+  - authentication failure names the OpenVPN / IKEv2 credentials from the
+    Proton account page, not the Proton login, and the file's two lines;
+  - a failed WireGuard connect says the setup was rolled back and what to
+    try (`vpn best`, a new WireGuard configuration);
+  - every credentials and profile check adds a `Fix:` line: how to create
+    the credentials file private from the start, `chmod 600`, what to do
+    with a symlink or a file someone else owns, `vpn list`, where profiles
+    go;
+  - no profiles, or none for a country: the countries you have profiles
+    for, or where to download profiles. `vpn-connector countries` lists
+    OpenVPN countries only, without Secure Core and quarantined profiles;
+  - any two-letter country code is accepted (`vpn connect be`). A fixed
+    list of 12 countries refused the others, and `vpn-connector countries`
+    stopped at the first one it refused;
+  - a kill switch that fails to load says what it left: IPv4 failed, no
+    new rules; IPv6 failed, IPv4 blocked and IPv6 not, and what
+    `vpn kill-switch off` does then;
+  - a cleanup that leaves processes: `vpn kill`, then
+    `vpn emergency-reset` (it restarts NetworkManager), a reboot last.
+    "`vpn cleanup` with force mode", which doesn't exist, is gone.
 - **Accessible output** (#174):
   - `NO_COLOR` on its own no longer switches `vpn connect` to the bracketed
     progress lines: it only removes colour;
