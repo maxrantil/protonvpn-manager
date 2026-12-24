@@ -1,5 +1,5 @@
 #!/bin/bash
-# ABOUTME: Tests that error messages say what to do next (#191, PDR-ACTIONABLE-ERRORS D1-D5, D11): vpn_error, its helpers, their callers
+# ABOUTME: Tests that error messages say what to do next (#191, PDR-ACTIONABLE-ERRORS D1-D11): vpn_error, its helpers, the catalogue
 # ABOUTME: Runs a temp copy of src/ with fakes and stubs (no root, no network, no live VPN); static checks read src/ itself
 # shellcheck disable=SC2016  # snippets are expanded by the inner bash
 
@@ -66,7 +66,9 @@ cat >> "$COPY/vpn-error-handler" << 'EOF'
 if [[ -n ${VPN_ERROR_CALLS:-} ]] && declare -F vpn_error > /dev/null; then
     eval "_recorded_$(declare -f vpn_error)"
     vpn_error() {
-        printf '%s\t%s\n' "$#" "${6:-}" >> "$VPN_ERROR_CALLS"
+        # One line per call: a step of several lines keeps its newlines as \n
+        local step=${6:-}
+        printf '%s\t%s\n' "$#" "${step//$'\n'/\\n}" >> "$VPN_ERROR_CALLS"
         _recorded_vpn_error "$@"
     }
 fi
@@ -306,6 +308,458 @@ out=$(manager 'signal_openvpn_process() { return 0; }; wait_for_pids_exit() { re
 check "process still running: vpn kill" "$out" has "$out" "vpn kill"
 check "process still running: never vpn kill-all" "$out" lacks "$out" "vpn kill-all"
 check "process still running: returns 1" "$out" has "$out" "rc=1"
+
+#############################################
+echo -e "\n${T_BLUE}OpenVPN connect: the reason and its kind (D6, item 1)${T_NC}"
+#############################################
+
+# noesc <text>: no ESC byte (NO_COLOR alone keeps the marks, #174)
+noesc() { [[ $1 != *$'\033'* ]]; }
+# from <text> <marker>: the text from the first line with the marker on
+from() { awk -v m="$2" 'index($0, m) { on = 1 } on' <<< "$1"; }
+
+# The case functions below run inside $(...): call fresh before each
+# reason_of <log line...>: openvpn_failure_reason, then the kind, on a fake
+# openvpn.log written with timestamps, as OpenVPN writes it
+reason_of() {
+    local line
+    for line in "$@"; do printf '2026-12-24 10:00:00 %s\n' "$line"; done > "$T/session/openvpn.log"
+    connector 'lines=$(openvpn_failure_reason); printf "%s\n" "$lines"
+        printf "kind=%s\n" "$(openvpn_reason_kind <<< "$lines")"'
+}
+for spec in \
+    "profile|VERIFY ERROR: depth=0, error=certificate has expired: CN=node-se-01.protonvpn.net" \
+    "profile|OpenSSL: error:0A000086:SSL routines::certificate verify failed" \
+    "profile|Options error: Unrecognized option or missing or extra parameter(s) in profile.ovpn:12: frobnicate (2.6.12)" \
+    "network|RESOLVE: Cannot resolve host address: node-se-01.protonvpn.net:1194 (Name or service not known)" \
+    "network|write UDPv4 []: Network is unreachable (fd=5,code=101)" \
+    "network|write UDPv4 []: No route to host (fd=5,code=113)" \
+    "timeout|TLS Error: TLS key negotiation failed to occur within 60 seconds (check your network connectivity)" \
+    "timeout|TCP: connect to [AF_INET]192.0.2.1:443 failed: Connection timed out" \
+    "timeout|[node-se-01] Inactivity timeout (--ping-restart), restarting" \
+    "other|Cannot load inline certificate file" \
+    "other|Exiting due to fatal error"; do
+    kind=${spec%%|*} line=${spec#*|}
+    fresh
+    out=$(reason_of "$line")
+    check "kind $kind: ${line:0:60}" "$out" has "$out" "kind=$kind"$'\n'
+    check "... the line survives the keep filter" "$out" has "$out" "$line"
+done
+fresh
+out=$(reason_of "TLS Error: TLS key negotiation failed to occur within 60 seconds (check your network connectivity)" \
+    "SIGUSR1[soft,tls-error] received, process restarting")
+check "TLS key negotiation failed is timeout, not profile, with a restart notice" "$out" has "$out" "kind=timeout"
+fresh
+out=$(reason_of "VERIFY ERROR: depth=1, error=unable to get issuer certificate" "TLS Error: TLS key negotiation failed to occur within 60 seconds")
+check "a certificate refused with a timeout after it is profile (the order of D6)" "$out" has "$out" "kind=profile"
+fresh
+out=$(reason_of)
+check "no log lines: other" "$out" has "$out" "kind=other"
+
+fresh
+out=$(reason_of "AUTH: Received control message: AUTH_FAILED,FAKESECRET1" \
+    "PUSH: Received control message: 'PUSH_REPLY,ifconfig FAKESECRET2' error" \
+    "peer-info IV_HWADDR=FAKESECRET3 error" \
+    "Error reading auth-user-pass file FAKESECRET4" \
+    "TLS Error: TLS key negotiation failed to occur within 60 seconds")
+check "the reason keeps the safe line" "$out" has "$out" "TLS key negotiation failed"
+for word in FAKESECRET AUTH_FAILED PUSH peer-info auth-user-pass; do
+    check "the reason drops lines with $word" "$out" lacks "$out" "$word"
+done
+
+# connect_loop <log line> [VAR=value...]: connect_openvpn_profile, 2
+# attempts, the monitor stubbed to time out; the first attempt's log has
+# the line, the second's is empty (the kept reason is the last one seen)
+connect_loop() {
+    printf '2026-12-24 10:00:00 %s\n' "$1" > "$T/session/openvpn.log"
+    connector 'validate_connection_prerequisites() { return 0; }
+        initialize_connection_attempt() { echo se-1; }
+        n=0; start_openvpn_daemon() { n=$((n + 1)); if ((n > 1)); then : > "$OPENVPN_LOG"; fi; }
+        monitor_connection_establishment_with_backoff() { return 2; }
+        cleanup_failed_connection_processes() { :; }; notify_event() { :; }; sleep() { :; }
+        connect_openvpn_profile "$LOCATIONS_DIR/se-1.ovpn" 2' "${@:2}"
+}
+TLS_LINE="TLS Error: TLS key negotiation failed to occur within 60 seconds (check your network connectivity)"
+for mode in NO_COLOR VPN_ACCESSIBLE_MODE; do
+    fresh
+    out=$(connect_loop "$TLS_LINE" "$mode=1")
+    final=$(from "$out" "Failed to connect to OpenVPN se-1")
+    check "connect failed ($mode): the final message" "$out" has "$out" "Failed to connect to OpenVPN se-1 after 2 attempts"
+    check "connect failed ($mode): the kept reason under it" "$final" has "$final" "Reason: $TLS_LINE"
+    check "connect failed ($mode): timeout → vpn best" "$final" has "$final" "vpn best"
+    check "connect failed ($mode): ... or vpn connect <cc>" "$final" has "$final" "vpn connect"
+    check "connect failed ($mode): ... details in vpn logs" "$final" has "$final" "vpn logs"
+    check "connect failed ($mode): returns 2" "$out" has "$out" "rc=2"
+    if [[ $mode == NO_COLOR ]]; then
+        check "connect failed ($mode): no escape codes" "$final" noesc "$out"
+    else
+        check "connect failed ($mode): plain text" "$final" plain "$final"
+    fi
+done
+fresh
+out=$(connect_loop "VERIFY ERROR: depth=0, error=certificate has expired: CN=node-se-01" NO_COLOR=1)
+final=$(from "$out" "Failed to connect to OpenVPN")
+check "connect failed, profile kind: download the profile again" "$final" has "$final" "account.protonvpn.com/downloads"
+check "... and replace the profile file" "$final" has "$final" "se-1.ovpn"
+check "... warns about untrusted networks" "$final" has "$final" "network you don't trust"
+fresh
+out=$(connect_loop "RESOLVE: Cannot resolve host address: node-se-01.protonvpn.net:1194" NO_COLOR=1)
+final=$(from "$out" "Failed to connect to OpenVPN")
+check "connect failed, network kind: vpn doctor" "$final" has "$final" "vpn doctor"
+check "... check the network connection" "$final" has "$final" "network connection"
+fresh
+out=$(connect_loop "Exiting due to fatal error" NO_COLOR=1)
+final=$(from "$out" "Failed to connect to OpenVPN")
+check "connect failed, other kind: vpn best" "$final" has "$final" "vpn best"
+check "connect failed, other kind: vpn logs" "$final" has "$final" "vpn logs"
+check "connect failed, other kind: no download step" "$final" lacks "$final" "downloads"
+
+#############################################
+echo -e "\n${T_BLUE}Authentication failed (D7, item 2)${T_NC}"
+#############################################
+
+STUBS="$WORK/stubs"
+mkdir -p "$STUBS"
+printf '#!/bin/bash\nexit 0\n' > "$STUBS/vpn-manager"
+chmod +x "$STUBS/vpn-manager"
+for mode in NO_COLOR VPN_ACCESSIBLE_MODE; do
+    fresh
+    printf '2026-12-24 10:00:00 AUTH: Received control message: AUTH_FAILED\n' > "$T/session/openvpn.log"
+    out=$(connector 'VPN_DIR=$STUBS; notify_event() { :; }; check_authentication_failure se-1' "$mode=1" STUBS="$STUBS")
+    cred="$T/home/.config/vpn/vpn-credentials.txt"
+    check "auth ($mode): Proton refused the username or password in the file" "$out" \
+        has "$out" "Authentication failed: Proton refused the username or password in $cred"
+    check "auth ($mode): the OpenVPN / IKEv2 credentials" "$out" has "$out" "OpenVPN / IKEv2 username and password"
+    check "auth ($mode): where to get them" "$out" has "$out" "account.protonvpn.com"
+    check "auth ($mode): the Account page label" "$out" has "$out" "Account → OpenVPN / IKEv2 username"
+    check "auth ($mode): not the Proton login" "$out" has "$out" "not your Proton login"
+    check "auth ($mode): the file's layout" "$out" has "$out" "Line 1: username. Line 2: password."
+    check "auth ($mode): returns 1" "$out" has "$out" "rc=1"
+    if [[ $mode == NO_COLOR ]]; then
+        check "auth ($mode): no escape codes" "$out" noesc "$out"
+    else
+        check "auth ($mode): [ERROR] VPN connection failed: first" "$out" has "$out" "[ERROR] VPN connection failed: Authentication failed"
+        check "auth ($mode): plain text" "$out" plain "$out"
+    fi
+done
+
+#############################################
+echo -e "\n${T_BLUE}WireGuard connect fails (D8, item 3)${T_NC}"
+#############################################
+
+printf '#!/bin/bash\nexit 0\n' > "$FAKES/wg"
+chmod +x "$FAKES/wg"
+for mode in NO_COLOR VPN_ACCESSIBLE_MODE; do
+    fresh
+    printf '[Interface]\n' > "$T/home/.config/vpn/locations/wg-SE-1.conf"
+    out=$(connector 'validate_profile_path() { return 0; }
+        wg_profile_parse() { printf "endpoint=192.0.2.1\nport=51820\naddress=10.2.0.2/32\nmtu=1420\ndns=10.2.0.1\n" >&3; printf "[Interface]\n" >&3; }
+        check_vpn_processes() { return 0; }; prepare_session_dir() { return 0; }
+        write_session_file() { cat > /dev/null; }; drop_session_record() { :; }; notify_event() { :; }
+        wg_setup() { echo "WireGuard: no handshake within 20s (the key may be expired or revoked, the endpoint wrong, or UDP 51820 blocked)" >&2; return 1; }
+        connect_wireguard_profile "$LOCATIONS_DIR/wg-SE-1.conf"' "$mode=1")
+    check "wireguard ($mode): the failure line stays" "$out" has "$out" "Failed to connect to WireGuard wg-SE-1"
+    check "wireguard ($mode): wg_setup's reason stays" "$out" has "$out" "no handshake within 20s"
+    check "wireguard ($mode): the setup was rolled back" "$out" has "$out" "rolled back"
+    check "wireguard ($mode): nothing is left behind" "$out" has "$out" "no interface, route or DNS"
+    check "wireguard ($mode): vpn best" "$out" has "$out" "vpn best"
+    check "wireguard ($mode): a new WireGuard configuration" "$out" has "$out" "account.protonvpn.com/downloads"
+    check "wireguard ($mode): returns 1" "$out" has "$out" "rc=1"
+    final=$(from "$out" "Failed to connect to WireGuard")
+    if [[ $mode == NO_COLOR ]]; then
+        check "wireguard ($mode): no escape codes" "$out" noesc "$out"
+    else
+        check "wireguard ($mode): plain text" "$final" plain "$final"
+    fi
+done
+
+#############################################
+echo -e "\n${T_BLUE}Credentials and profiles: the validators (D9, items 5, 6)${T_NC}"
+#############################################
+
+# validators <shell code>: vpn-validators alone (plain stderr, #179)
+validators() {
+    in_env "$COPY" 'source "$D/vpn-validators"; set +e
+        '"$1"'
+        echo "rc=$?"' NO_COLOR=1 "${@:2}"
+}
+fresh
+CRED="$T/home/.config/vpn/vpn-credentials.txt"
+for fn in validate_credentials_file validate_and_secure_credentials; do
+    out=$(validators "$fn \"\$F\"" F="$CRED")
+    check "$fn, missing: create it private: umask 077; install -D -m 600" "$out" \
+        has "$out" "umask 077; install -D -m 600 /dev/null \"$CRED\""
+    check "$fn, missing: the lines of the file" "$out" has "$out" "username on line 1 and the password on line 2"
+    check "$fn, missing: a Fix: line" "$out" has "$out" "  Fix: "
+    check "$fn, missing: returns 1" "$out" has "$out" "rc=1"
+done
+printf 'u\np\n' > "$T/real-cred"
+chmod 600 "$T/real-cred"
+ln -s "$T/real-cred" "$CRED"
+for fn in validate_credentials_file validate_and_secure_credentials; do
+    out=$(validators "$fn \"\$F\"" F="$CRED")
+    check "$fn, symlink: check where it points" "$out" has "$out" "ls -l \"$CRED\""
+    check "$fn, symlink: replace it with a private copy" "$out" has "$out" "cp --remove-destination"
+    check "$fn, symlink: returns 1" "$out" has "$out" "rc=1"
+done
+rm -f "$CRED"
+printf 'u\np\n' > "$CRED"
+chmod 600 "$CRED"
+for fn in validate_credentials_file validate_and_secure_credentials; do
+    out=$(validators 'stat() { if [[ $2 == %U ]]; then echo mallory; else command stat "$@"; fi; }
+        '"$fn"' "$F"' F="$CRED")
+    check "$fn, not yours: may not be yours to trust" "$out" has "$out" "may not be yours to trust"
+    check "$fn, not yours: returns 1" "$out" has "$out" "rc=1"
+done
+chmod 644 "$CRED"
+out=$(validators 'validate_credentials_file "$F"' F="$CRED")
+check "validate_credentials_file, mode 644: Fix: chmod 600" "$out" has "$out" "Fix: chmod 600 \"$CRED\""
+check "validate_credentials_file, mode 644: returns 1" "$out" has "$out" "rc=1"
+out=$(validators 'chmod() { return 1; }; validate_and_secure_credentials "$F"' F="$CRED")
+check "chmod failed: Fix: chmod 600" "$out" has "$out" "Fix: chmod 600 \"$CRED\""
+check "chmod failed: no 'Fix manually'" "$out" lacks "$out" "Fix manually"
+check "chmod failed: returns 1" "$out" has "$out" "rc=1"
+out=$(validators 'validate_credentials_file "$F"' F="$CRED" NO_COLOR=1)
+check "the validators' text is plain (NO_COLOR)" "$out" plain "$out"
+
+LOC="$T/home/.config/vpn/locations"
+out=$(validators 'validate_profile_path "$LOCATIONS_DIR/xx-9.ovpn"')
+check "profile not found: Fix: vpn list" "$out" has "$out" "Fix: vpn list"
+check "profile not found: returns 1" "$out" has "$out" "rc=1"
+printf 'client\n' > "$T/elsewhere.ovpn"
+out=$(validators 'validate_profile_path "$F"' F="$T/elsewhere.ovpn")
+check "profile outside the directory: Fix: put it in the profiles directory" "$out" has "$out" "Fix: put the profile in $LOC"
+printf 'client\n' > "$LOC/se-1.txt"
+out=$(validators 'validate_profile_path "$LOCATIONS_DIR/se-1.txt"')
+check "profile with a wrong extension: Fix: .ovpn or .conf" "$out" has "$out" "Fix: profiles are .ovpn (OpenVPN) or .conf (WireGuard)"
+printf 'client\n' > "$LOC/se-1.ovpn"
+out=$(validators 'stat() { if [[ $2 == %U ]]; then echo mallory; else command stat "$@"; fi; }
+    validate_profile_path "$LOCATIONS_DIR/se-1.ovpn"')
+check "profile not yours: may not be yours to trust" "$out" has "$out" "may not be yours to trust"
+check "profile not yours: returns 1" "$out" has "$out" "rc=1"
+
+#############################################
+echo -e "\n${T_BLUE}Credentials and profiles: the connector (D9, items 5, 6)${T_NC}"
+#############################################
+
+for mode in NO_COLOR VPN_ACCESSIBLE_MODE; do
+    fresh
+    CRED="$T/home/.config/vpn/vpn-credentials.txt"
+    printf 'client\n' > "$T/home/.config/vpn/locations/se-1.ovpn"
+    out=$(connector 'validate_connection_prerequisites "$LOCATIONS_DIR/se-1.ovpn"' "$mode=1")
+    check "no credentials file ($mode): the create step" "$out" has "$out" "umask 077; install -D -m 600 /dev/null \"$CRED\""
+    check "no credentials file ($mode): no echo -e into the file" "$out" lacks "$out" "echo -e"
+    check "no credentials file ($mode): returns 1" "$out" has "$out" "rc=1"
+    check "no credentials file ($mode): plain text" "$out" plain "$out"
+
+    printf 'u\np\n' > "$CRED"
+    chmod 000 "$CRED"
+    out=$(connector 'validate_profile_content() { return 0; }; start_openvpn_daemon "$LOCATIONS_DIR/se-1.ovpn"' "$mode=1")
+    check "credentials unreadable ($mode): ls -l" "$out" has "$out" "ls -l \"$CRED\""
+    check "credentials unreadable ($mode): chmod 600" "$out" has "$out" "chmod 600 \"$CRED\""
+    check "credentials unreadable ($mode): returns 1" "$out" has "$out" "rc=1"
+    chmod 600 "$CRED"
+    chmod 000 "$T/home/.config/vpn/locations/se-1.ovpn"
+    out=$(connector 'start_openvpn_daemon "$LOCATIONS_DIR/se-1.ovpn"' "$mode=1")
+    check "profile unreadable ($mode): ls -l" "$out" has "$out" "ls -l \"$T/home/.config/vpn/locations/se-1.ovpn\""
+    check "profile unreadable ($mode): returns 1" "$out" has "$out" "rc=1"
+    chmod 600 "$T/home/.config/vpn/locations/se-1.ovpn"
+    out=$(connector 'connect_to_profile "$LOCATIONS_DIR/xx-9.ovpn"' "$mode=1")
+    check "profile not found ($mode): vpn list" "$out" has "$out" "vpn list"
+    check "profile not found ($mode): returns 1" "$out" has "$out" "rc=1"
+    check "profile not found ($mode): plain text" "$out" plain "$out"
+done
+
+#############################################
+echo -e "\n${T_BLUE}Countries and missing profiles (D9, item 7)${T_NC}"
+#############################################
+
+# profiles_dir: se-1, nl-2 (quarantined), wg-DE-3 (WireGuard), ch-se-1
+# (Secure Core)
+profiles_dir() {
+    fresh
+    local l="$T/home/.config/vpn/locations"
+    for p in se-1.ovpn nl-2.ovpn ch-se-1.ovpn; do printf 'client\nremote 192.0.2.1 1194\n' > "$l/$p"; done
+    printf '[Interface]\n' > "$l/wg-DE-3.conf"
+    chmod 600 "$l"/*
+    mkdir -p "$T/home/.local/state/vpn"
+    echo nl-2 > "$T/home/.local/state/vpn/quarantine"
+}
+
+profiles_dir
+out=$(connector 'for n in se-1.ovpn nl-2.ovpn wg-DE-3.conf ch-se-1.ovpn us-ca-11.protonvpn.udp.ovpn test-se-2.ovpn SE-66.ovpn /a/b/ca/se-3.ovpn; do
+        REPLY=x; profile_country "/x/$n"; printf "%s=[%s]\n" "$n" "$REPLY"
+    done')
+for row in "se-1.ovpn=[se]" "nl-2.ovpn=[nl]" "wg-DE-3.conf=[de]" "ch-se-1.ovpn=[]" "us-ca-11.protonvpn.udp.ovpn=[us]" \
+    "test-se-2.ovpn=[se]" "SE-66.ovpn=[se]" "se-3.ovpn=[se]"; do
+    check "profile_country ${row%%=*} → ${row#*=}" "$out" has "$out" "$row"
+done
+out=$(connector 'get_available_countries')
+check "get_available_countries: se" "$out" has "$out" "se"$'\n'
+check "get_available_countries: not the quarantined nl" "$out" lacks "$out" "nl"
+check "get_available_countries: not WireGuard's de" "$out" lacks "$out" "de"
+check "get_available_countries: not Secure Core's ch" "$out" lacks "$out" "ch"
+
+for mode in NO_COLOR VPN_ACCESSIBLE_MODE; do
+    profiles_dir
+    out=$(connector 'connect_by_country de' "$mode=1")
+    check "no profiles for de, only WireGuard's ($mode): the countries you can connect to" "$out" has "$out" "Countries you can connect to: se."
+    check "no profiles for de, only WireGuard's ($mode): returns 1" "$out" has "$out" "rc=1"
+    check "no profiles for de, only WireGuard's ($mode): plain text" "$out" plain "$out"
+    out=$(connector 'connect_random de' "$mode=1")
+    check "connect_random de ($mode): the countries" "$out" has "$out" "Countries you can connect to: se."
+    out=$(connector 'list_profiles de' "$mode=1")
+    check "list de ($mode): the countries" "$out" has "$out" "Countries you can connect to: se."
+    out=$(connector 'find_profiles_by_country "x;"' "$mode=1")
+    check "invalid code ($mode): the countries" "$out" has "$out" "Countries you can connect to: se."
+    check "invalid code ($mode): keeps the alphanumeric note" "$out" has "$out" "Only alphanumeric 2-character codes are allowed"
+    check "invalid code ($mode): no fixed list" "$out" lacks "$out" "Supported country codes"
+    check "invalid code ($mode): returns 1" "$out" has "$out" "rc=1"
+    check "invalid code ($mode): plain text" "$out" plain "$out"
+done
+# Any two-letter code is valid (a fixed list of 12 refused be, so the
+# countries listed above could name one vpn connect refused); the format
+# check stays
+fresh
+out=$(connector 'for c in be BE it se "b;" bel "" "../"; do validate_country_code "$c"; printf "[%s]=%s\n" "$c" "$?"; done')
+for row in "[be]=0" "[BE]=0" "[it]=0" "[se]=0" "[b;]=1" "[bel]=1" "[]=1" "[../]=1"; do
+    check "validate_country_code ${row}" "$out" has "$out" "$row"
+done
+fresh
+printf 'client\n' > "$T/home/.config/vpn/locations/be-1.ovpn"
+printf 'client\n' > "$T/home/.config/vpn/locations/se-1.ovpn"
+out=$(in_env "$COPY" 'bash "$D/vpn-connector" countries; echo "rc=$?"' NO_COLOR=1)
+check "vpn-connector countries: a be profile is listed" "$out" has "$out" "BE  (1 profiles)"
+check "vpn-connector countries: and the next country too" "$out" has "$out" "SE  (1 profiles)"
+check "vpn-connector countries: no error" "$out" lacks "$out" "Invalid country code"
+
+profiles_dir
+out=$(in_env "$COPY" 'bash "$D/vpn" connect xx; echo "rc=$?"' NO_COLOR=1)
+check "vpn connect xx: lists se only" "$out" has "$out" "Countries you can connect to: se."
+
+DOWNLOAD="account.protonvpn.com/downloads"
+for mode in NO_COLOR VPN_ACCESSIBLE_MODE; do
+    fresh
+    LOC="$T/home/.config/vpn/locations"
+    for call in "connect_by_country de" "connect_by_country" "connect_random de" "best_server_connect fast" \
+        "list_profiles" "list_profiles de" "interactive_profile_selection ''"; do
+        out=$(connector "$call < /dev/null" "$mode=1")
+        check "no profiles, $call ($mode): where to download them" "$out" has "$out" "$DOWNLOAD"
+        check "no profiles, $call ($mode): into the profiles directory" "$out" has "$out" "$LOC"
+        check "no profiles, $call ($mode): returns 1" "$out" has "$out" "rc=1"
+    done
+    rmdir "$LOC"
+    out=$(connector 'list_profiles' "$mode=1")
+    check "no profiles directory, connector ($mode): The profiles directory not found" "$out" has "$out" "The profiles directory not found"
+    check "no profiles directory, connector ($mode): where to download them" "$out" has "$out" "$DOWNLOAD"
+    check "no profiles directory, connector ($mode): plain text" "$out" plain "$out"
+    out=$(in_env "$COPY" 'bash "$D/vpn" list; echo "rc=$?"' "$mode=1")
+    check "no profiles directory, vpn list ($mode): where to download them" "$out" has "$out" "$DOWNLOAD"
+    check "no profiles directory, vpn list ($mode): returns 1" "$out" has "$out" "rc=1"
+    check "no profiles directory, vpn list ($mode): plain text" "$out" plain "$out"
+done
+fresh
+out=$(in_env "$COPY" 'bash "$D/best-vpn-profile" test xyz; echo "rc=$?"' NO_COLOR=1)
+check "best-vpn-profile: keeps Invalid country code" "$out" has "$out" "Invalid country code: xyz"
+check "best-vpn-profile: Fix: a two-letter code; vpn list" "$out" has "$out" "  Fix: a two-letter code, such as se; vpn list shows yours"
+check "best-vpn-profile: returns 1" "$out" has "$out" "rc=1"
+
+#############################################
+echo -e "\n${T_BLUE}Process cleanup fails (D10, item 9)${T_NC}"
+#############################################
+
+# cleanup_case <shell code>: vpn-manager with OpenVPN 4242 that never goes
+cleanup_case() {
+    in_env "$COPY" 'source "$D/vpn-manager" > /dev/null 2>&1; set +e
+        pgrep() { if [[ $1 == -g ]]; then return 1; fi; echo 4242; }
+        discover_and_validate_vpn_processes() { echo 4242; }
+        attempt_escalated_cleanup_with_timeout() { return 1; }
+        verify_cleanup_success() { return 1; }; wait_for_pids_exit() { return 1; }
+        validate_openvpn_process() { return 1; }; log_message() { :; }; notify_event() { :; }
+        kill() { return 1; }
+        '"$1"'
+        echo "rc=$?"' NO_COLOR=1 "${@:2}"
+}
+for spec in "hierarchical_process_cleanup false" "hierarchical_process_cleanup true" "kill_all_vpn" "full_cleanup"; do
+    for mode in NO_COLOR VPN_ACCESSIBLE_MODE; do
+        fresh
+        out=$(cleanup_case "$spec" "$mode=1")
+        check "$spec ($mode): the PIDs" "$out" has "$out" "4242"
+        check "$spec ($mode): NEXT STEPS:" "$out" has "$out" "NEXT STEPS: vpn kill"
+        check "$spec ($mode): then vpn emergency-reset" "$out" has "$out" "vpn emergency-reset"
+        check "$spec ($mode): which restarts NetworkManager" "$out" has "$out" "restarts NetworkManager"
+        check "$spec ($mode): a reboot last" "$out" has "$out" "reboot"
+        check "$spec ($mode): no Recommendation:" "$out" lacks "$out" "Recommendation:"
+        check "$spec ($mode): no force mode" "$out" lacks "$out" "force mode"
+        check "$spec ($mode): returns 1" "$out" has "$out" "rc=1"
+        if [[ $mode == NO_COLOR ]]; then
+            check "$spec ($mode): no escape codes" "$out" noesc "$out"
+        else
+            check "$spec ($mode): plain text" "$out" plain "$out"
+        fi
+    done
+done
+
+fresh
+out=$(handler 'critical_process_error TEST 3 "System stability at risk"')
+check "critical_process_error with a count: (3 active)" "$out" has "$out" "Multiple VPN processes detected (3 active)"
+check "critical_process_error: vpn cleanup" "$out" has "$out" "vpn cleanup"
+check "critical_process_error: then vpn kill" "$out" has "$out" "vpn kill"
+out=$(handler 'critical_process_error TEST "" "System stability at risk"')
+check "critical_process_error without a count: no parenthesis" "$out" lacks "$out" "active)"
+check "critical_process_error without a count: no 'unknown'" "$out" lacks "$out" "unknown"
+HEALTH="$WORK/health"
+mkdir -p "$HEALTH"
+command cp -a "$COPY/." "$HEALTH/"
+cat > "$HEALTH/vpn-manager" << 'EOF'
+#!/bin/bash
+case "$1" in
+    health) echo "CRITICAL WARNING: 3 OpenVPN processes detected!" >&2; exit 1 ;;
+    *) exit 1 ;;
+esac
+EOF
+fresh
+out=$(in_env "$HEALTH" 'bash "$D/vpn" connect se; echo "rc=$?"' NO_COLOR=1)
+check "vpn connect, cleanup failed: the count from vpn-manager health" "$out" has "$out" "(3 active)"
+check "vpn connect, cleanup failed: then vpn kill" "$out" has "$out" "vpn kill"
+check "vpn connect, cleanup failed: exit status 1" "$out" has "$out" "rc=1"
+
+#############################################
+echo -e "\n${T_BLUE}OpenVPN could not be started (D10, item 13)${T_NC}"
+#############################################
+
+# start_fails <log line> [VAR=value...]: start_openvpn_daemon with sudo
+# failing (the fake) and openvpn.log holding the line
+start_fails() {
+    printf 'client\nremote 192.0.2.1 1194\n' > "$T/home/.config/vpn/locations/se-1.ovpn"
+    printf 'u\np\n' > "$T/home/.config/vpn/vpn-credentials.txt"
+    chmod 600 "$T/home/.config/vpn/vpn-credentials.txt"
+    [[ -n $1 ]] && printf '2026-12-24 10:00:00 %s\n' "$1" > "$T/session/openvpn.log"
+    connector 'validate_profile_content() { return 0; }; prepare_session_dir() { return 0; }
+        write_session_file() { cat > /dev/null; }; keep_previous_openvpn_log() { :; }
+        session_record_text() { :; }; drop_session_record() { :; }; dns_helper_usable() { return 1; }
+        warn_dns_not_managed() { :; }
+        start_openvpn_daemon "$LOCATIONS_DIR/se-1.ovpn"' "${@:2}"
+}
+for mode in NO_COLOR VPN_ACCESSIBLE_MODE; do
+    fresh
+    out=$(start_fails "Options error: Unrecognized option or missing or extra parameter(s) in profile.ovpn:3: frobnicate (2.6.12)" "$mode=1")
+    check "start failed ($mode): the message stays" "$out" has "$out" "OpenVPN could not be started"
+    check "start failed ($mode): DETAILS: OpenVPN's line" "$out" has "$out" "DETAILS: Options error: Unrecognized option"
+    check "start failed ($mode): an option refused → download the profile again" "$out" has "$out" "account.protonvpn.com/downloads"
+    check "start failed ($mode): returns 1" "$out" has "$out" "rc=1"
+    check "start failed ($mode): plain text" "$out" plain "$out"
+    fresh
+    out=$(start_fails "" "$mode=1")
+    check "start failed, sudo denied ($mode): vpn doctor" "$out" has "$out" "vpn doctor"
+    check "start failed, sudo denied ($mode): no download step" "$out" lacks "$out" "downloads"
+    check "start failed, sudo denied ($mode): returns 1" "$out" has "$out" "rc=1"
+done
+fresh
+out=$(start_fails "Error reading auth-user-pass file FAKESECRET4 failed" NO_COLOR=1)
+log=$(cat "$T/home/.local/state/vpn/"*.log 2> /dev/null)
+check "start failed: nothing raw on screen" "$out" lacks "$out" "FAKESECRET"
+check "start failed: nothing raw in the logs" "$log" lacks "$log" "FAKESECRET"
 
 #############################################
 echo -e "\n${T_BLUE}Every vpn_error call above had a next step (D11 item 1)${T_NC}"

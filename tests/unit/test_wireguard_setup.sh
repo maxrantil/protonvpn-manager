@@ -193,11 +193,17 @@ rollback_from() {
     check "$1: fails, and nothing is left (no link, no routes, no key file)" "$out | $(calls)" \
         bash -c '[[ $0 != rc=0* ]] && [[ ! -e $1/link && ! -s $1/routes && ! -e $2 ]]' "$out" "$STATE" "$WORK/keys/wg.conf"
 }
+rollback_from "creating the link fails" "link_add"
 rollback_from "wg setconf fails" "wg"
 rollback_from "address add fails" "address_add"
 rollback_from "link up fails" "mtu"
 rollback_from "the endpoint route fails" "replace_149"
+rollback_from "the first tunnel route fails" "replace_0.0.0.0"
 rollback_from "a tunnel route fails" "replace_128"
+reset
+out=$(setup 'before() { echo "callback before_routes" >> "$LOG"; return 1; }')
+check "a failing kill switch hook: rolled back (no link, no routes, no key file)" "$out | $(calls)" \
+    bash -c '[[ $0 != rc=0* ]] && [[ ! -e $1/link && ! -s $1/routes && ! -e $2 ]]' "$out" "$STATE" "$WORK/keys/wg.conf"
 reset
 touch "$STATE/no_default"
 out=$(setup)
