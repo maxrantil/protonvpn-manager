@@ -78,6 +78,9 @@ mkdir -p "$FAKES"
 printf '#!/bin/bash\nexit 1\n' > "$FAKES/sudo"
 printf '#!/bin/bash\nexit 1\n' > "$FAKES/pgrep"
 printf '#!/bin/bash\nexit 0\n' > "$FAKES/ping"
+# openvpn: only for the dependency check, so ip is the one program missing
+# (Ubuntu keeps it in /usr/sbin, outside this test's PATH)
+printf '#!/bin/bash\nexit 0\n' > "$FAKES/openvpn"
 chmod +x "$FAKES"/*
 
 CASE_N=0
