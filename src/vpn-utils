@@ -1405,8 +1405,20 @@ package_for_program() {
     return 0
 }
 
+# A path for a command the user may paste (#191): in double quotes, or
+# shell-quoted (printf %q) when it holds $ ` " \ or a control character,
+# which would run or break inside double quotes
+quote_path() {
+    local re='[$`"\[:cntrl:]]'
+    if [[ ${1:-} =~ $re ]]; then
+        printf '%q\n' "${1:-}"
+    else
+        printf '"%s"\n' "${1:-}"
+    fi
+}
+
 # The next step when there are no VPN profiles (#191 PDR D9).
 # Args: $1 = the profiles directory
 no_profiles_step() {
-    echo "Download OpenVPN profiles from account.protonvpn.com/downloads into ${1:-}"
+    echo "Download OpenVPN profiles from account.protonvpn.com/downloads into $(quote_path "${1:-}")"
 }

@@ -586,7 +586,8 @@ COMMIT"
         # No rollback, no state file (#191 PDR D10: text only): status
         # reports enabled from the live rules, true for IPv4
         echo -e "${RED}Error: Failed to apply IPv6 kill switch rules. IPv4 traffic outside the VPN is blocked; IPv6 traffic is not.${NC}" >&2
-        echo "  Fix: connect again to retry (vpn connect). vpn kill-switch off removes the IPv4 rules too, and leaves all traffic unprotected." >&2
+        echo "  Fix: connect again to retry (vpn connect)." >&2
+        echo "  vpn kill-switch off removes the IPv4 rules too, and leaves all traffic unprotected." >&2
         return 1
     fi
 

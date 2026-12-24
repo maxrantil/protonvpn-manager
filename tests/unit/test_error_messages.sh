@@ -595,10 +595,8 @@ for row in "se-1.ovpn=[se]" "nl-2.ovpn=[nl]" "wg-DE-3.conf=[de]" "ch-se-1.ovpn=[
     check "profile_country ${row%%=*} → ${row#*=}" "$out" has "$out" "$row"
 done
 out=$(connector 'get_available_countries')
-check "get_available_countries: se" "$out" has "$out" "se"$'\n'
-check "get_available_countries: not the quarantined nl" "$out" lacks "$out" "nl"
-check "get_available_countries: not WireGuard's de" "$out" lacks "$out" "de"
-check "get_available_countries: not Secure Core's ch" "$out" lacks "$out" "ch"
+check "get_available_countries: se only (not the quarantined nl, WireGuard's de, Secure Core's ch)" "$out" \
+    test "$out" = "se"$'\n'"rc=0"
 
 for mode in NO_COLOR VPN_ACCESSIBLE_MODE; do
     profiles_dir
@@ -760,6 +758,35 @@ out=$(start_fails "Error reading auth-user-pass file FAKESECRET4 failed" NO_COLO
 log=$(cat "$T/home/.local/state/vpn/"*.log 2> /dev/null)
 check "start failed: nothing raw on screen" "$out" lacks "$out" "FAKESECRET"
 check "start failed: nothing raw in the logs" "$log" lacks "$log" "FAKESECRET"
+
+#############################################
+echo -e "\n${T_BLUE}Printed steps are safe to paste and print (security review)${T_NC}"
+#############################################
+
+# A control byte inside a denied word must not let the line through once
+# the byte is stripped
+fresh
+printf '2026-12-24 10:00:00 Options error: pass\001word=FAKESECRET5\n2026-12-24 10:00:00 Options error: auth-to\033ken FAKESECRET6\n' > "$T/session/openvpn.log"
+out=$(connector 'openvpn_failure_reason')
+check "a control byte inside a denied word doesn't pass the denylist" "$out" lacks "$out" "FAKESECRET"
+
+# A path that holds shell syntax is printed shell-quoted, never inside
+# double quotes where $( ) would run when pasted
+fresh
+odd="$T/home/odd\$(touch pwned)/vpn-credentials.txt"
+out=$(validators 'validate_credentials_file "$F"' F="$odd")
+check "an odd credentials path is not printed in double quotes" "$out" lacks "$out" "\"$odd\""
+check "... it is printed shell-quoted" "$out" has "$out" "$(printf '%q' "$odd")"
+out=$(validators 'quote_path "/home/m/.config/vpn/vpn-credentials.txt"')
+check "a plain path stays in double quotes" "$out" has "$out" '"/home/m/.config/vpn/vpn-credentials.txt"'
+fresh
+out=$(connector 'openvpn_kind_step profile "$F"' F="$T/x\$(id).ovpn")
+check "the profile step quotes the profile path" "$out" has "$out" "$(printf '%q' "$T/x\$(id).ovpn")"
+
+# The invalid country code is printed without its control characters
+fresh
+out=$(connector 'find_profiles_by_country "$(printf "\033[")"' NO_COLOR=1)
+check "an invalid code with ESC prints no ESC" "$(cat -A <<< "$out" | head -3)" noesc "$out"
 
 #############################################
 echo -e "\n${T_BLUE}Every vpn_error call above had a next step (D11 item 1)${T_NC}"

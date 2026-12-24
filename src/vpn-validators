@@ -68,7 +68,7 @@ validate_profile_path() {
     local file_owner
     file_owner=$(stat -c "%U" "$canonical" 2> /dev/null)
     if ! profile_owner_allowed "$file_owner" "$(profile_owner_expected)"; then
-        echo "ERROR: Profile file has suspicious ownership: $file_owner" >&2
+        echo "ERROR: Profile file has suspicious ownership: $file_owner (a file someone else owns may not be yours to trust)" >&2
         echo "  Fix: $(not_yours_step)" >&2
         return 1
     fi
@@ -213,11 +213,23 @@ validate_profile_content() {
     return 1
 }
 
+# quote_path is vpn-utils' (see there); this file alone gets the same
+if ! declare -F quote_path > /dev/null; then
+    quote_path() {
+        local re='[$`"\[:cntrl:]]'
+        if [[ ${1:-} =~ $re ]]; then
+            printf '%q\n' "${1:-}"
+        else
+            printf '"%s"\n' "${1:-}"
+        fi
+    }
+fi
+
 # The step for a missing credentials file (#191 PDR D9), the file quoted.
 # Only for a missing file: install empties a file that exists.
 # Args: $1 = credentials file path
 credentials_create_step() {
-    echo "Create it (private from the start): umask 077; install -D -m 600 /dev/null \"${1:-}\""
+    echo "Create it (private from the start): umask 077; install -D -m 600 /dev/null $(quote_path "${1:-}")"
     echo "Then put the username on line 1 and the password on line 2 with an editor,"
     echo "in that same shell, so its backup files are private too."
 }
@@ -226,7 +238,8 @@ credentials_create_step() {
 # private copy of what it points to, in its place. The $(readlink ...) is
 # printed as it is, for the user's shell to run. Args: $1 = file path
 credentials_symlink_step() {
-    local q="\"${1:-}\""
+    local q
+    q=$(quote_path "${1:-}")
     echo "check where it points: ls -l $q. If that is your credentials file:"
     # shellcheck disable=SC2016  # printed for the user's shell
     printf '%s\n' '(umask 077 && cp --remove-destination -- "$(readlink -f -- '"$q"')" '"$q"')'
@@ -234,7 +247,7 @@ credentials_symlink_step() {
 
 # The step for a file someone else owns (#191 PDR D9)
 not_yours_step() {
-    echo "a file someone else owns may not be yours to trust: check its content, remove it, then create it again"
+    echo "check its content, remove it, then create it again"
 }
 
 # Lines on stdin as a Fix: (the first) and its indented continuation
@@ -274,7 +287,7 @@ validate_credentials_file() {
     local owner
     owner=$(stat -c "%U" "$cred_file" 2> /dev/null)
     if [[ "$owner" != "$(whoami)" ]] && [[ "$(whoami)" != "root" ]]; then
-        echo "ERROR: Credentials file must be owned by $(id -un) (owner: $owner)" >&2
+        echo "ERROR: Credentials file must be owned by $(id -un) (owner: $owner); a file someone else owns may not be yours to trust" >&2
         {
             echo "$(not_yours_step):"
             credentials_create_step "$cred_file"
@@ -287,7 +300,7 @@ validate_credentials_file() {
     perms=$(stat -c "%a" "$cred_file" 2> /dev/null)
     if [[ "$perms" != "600" ]]; then
         echo "ERROR: Credentials file must have 600 permissions, has $perms" >&2
-        echo "  Fix: chmod 600 \"$cred_file\"" >&2
+        echo "  Fix: chmod 600 $(quote_path "$cred_file")" >&2
         return 1
     fi
 
@@ -317,7 +330,7 @@ validate_and_secure_credentials() {
     local owner
     owner=$(stat -c "%U" "$cred_file" 2> /dev/null)
     if [[ "$owner" != "$(whoami)" ]] && [[ "$(whoami)" != "root" ]]; then
-        echo "ERROR: Credentials file must be owned by $(id -un) (owner: $owner)" >&2
+        echo "ERROR: Credentials file must be owned by $(id -un) (owner: $owner); a file someone else owns may not be yours to trust" >&2
         {
             echo "$(not_yours_step):"
             credentials_create_step "$cred_file"
@@ -344,7 +357,7 @@ validate_and_secure_credentials() {
             echo "  File: $cred_file" >&2
             echo "  Current permissions: $perms" >&2
             echo "  Required permissions: 600" >&2
-            echo "  Fix: chmod 600 \"$cred_file\"" >&2
+            echo "  Fix: chmod 600 $(quote_path "$cred_file")" >&2
             return 1
         fi
 
@@ -596,7 +609,7 @@ export -f validate_profile_path
 export -f profile_owner_expected
 export -f profile_owner_allowed
 export -f validate_profile_content
-export -f credentials_create_step credentials_symlink_step not_yours_step fix_lines
+export -f quote_path credentials_create_step credentials_symlink_step not_yours_step fix_lines
 export -f validate_credentials_file
 export -f validate_and_secure_credentials
 export -f validate_country_code
