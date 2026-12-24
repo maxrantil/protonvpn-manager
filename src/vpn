@@ -160,12 +160,17 @@ case "${1:-}" in
             if [[ -x "$VPN_MANAGER" ]]; then
                 # Capture exit code without tripping set -e (exit 1 = multiple processes)
                 health_rc=0
-                "$VPN_MANAGER" health > /dev/null 2>&1 || health_rc=$?
+                health_out=$("$VPN_MANAGER" health 2>&1) || health_rc=$?
                 if [[ $health_rc -eq 1 ]]; then
                     echo -e "${BOLD_RED}${MARK_WARN_EMOJI} CRITICAL: Multiple OpenVPN processes detected!${NC}"
                     echo -e "${BOLD_YELLOW}   Performing automatic cleanup to prevent system issues...${NC}"
                     if ! "$VPN_MANAGER" cleanup; then
-                        critical_process_error "$COMP_VPN_MAIN" "unknown" "System stability at risk - manual intervention required"
+                        # The count from vpn-manager health, when it says one
+                        process_count=""
+                        if [[ $health_out =~ ([0-9]+)\ OpenVPN\ processes ]]; then
+                            process_count=${BASH_REMATCH[1]}
+                        fi
+                        critical_process_error "$COMP_VPN_MAIN" "$process_count" "System stability at risk - manual intervention required"
                         exit 1
                     fi
                     echo -e "${BOLD_GREEN}${MARK_OK} Cleanup completed. Proceeding with connection...${NC}"
@@ -263,7 +268,7 @@ case "${1:-}" in
                     fi
                 done
         else
-            file_not_found_error "$COMP_VPN_MAIN" "The profiles directory" "$LOCATIONS_DIR" "Create locations directory and add VPN profile files"
+            file_not_found_error "$COMP_VPN_MAIN" "The profiles directory" "$LOCATIONS_DIR" "$(no_profiles_step "$LOCATIONS_DIR")"
             exit 1
         fi
         ;;

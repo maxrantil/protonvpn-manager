@@ -565,7 +565,7 @@ list_profiles() {
     local show_details="${2:-}"
 
     if [[ ! -d $LOCATIONS_DIR ]]; then
-        file_not_found_error "$COMP_VPN_CONNECTOR" "The profiles directory" "$LOCATIONS_DIR" "Create the directory and add VPN configuration files (.ovpn or .conf)"
+        file_not_found_error "$COMP_VPN_CONNECTOR" "The profiles directory" "$LOCATIONS_DIR" "$(no_profiles_step "$LOCATIONS_DIR")"
         return 1
     fi
 
@@ -580,9 +580,10 @@ list_profiles() {
     if [[ -z $profiles ]]; then
         if [[ -n $filter ]]; then
             echo -e "${BOLD_YELLOW}No VPN profiles found matching: $filter${NC}"
+            countries_step
         else
             echo -e "${BOLD_YELLOW}No VPN profiles found in $LOCATIONS_DIR${NC}"
-            echo "Please download .ovpn files from your VPN provider"
+            echo "NEXT STEPS: $(no_profiles_step "$LOCATIONS_DIR")"
         fi
         return 1
     fi
@@ -677,6 +678,11 @@ interactive_profile_selection() {
 
     if [[ -z $profiles ]]; then
         echo -e "${BOLD_RED}No profiles found${NC}"
+        if [[ -n $filter ]]; then
+            countries_step
+        else
+            echo "NEXT STEPS: $(no_profiles_step "$LOCATIONS_DIR")"
+        fi
         return 1
     fi
 
@@ -745,20 +751,9 @@ validate_country_code() {
             ;;
     esac
 
-    # List of common country codes we support
-    local supported_countries="se dk no nl de ch us uk fr ca jp au"
-
-    local code_lower
-    code_lower=$(echo "$country_code" | tr '[:upper:]' '[:lower:]')
-
-    # Whitelist validation
-    for supported in $supported_countries; do
-        if [[ $code_lower == "$supported" ]]; then
-            return 0
-        fi
-    done
-
-    return 1
+    # Any such code: a fixed list of countries refused profiles the user
+    # has (be), which the country list (#191) then named
+    return 0
 }
 
 # Profiles for a country (all with no country), without quarantined ones
@@ -804,59 +799,75 @@ find_profiles_raw() {
     if ! validate_country_code "$country_code"; then
         vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_CONFIG" "Invalid country code '$country_code' - security validation failed" "" \
             "Use a two-letter country code, such as se (vpn list shows your profiles)"
-        echo -e "Supported country codes: se, dk, no, nl, de, ch, us, uk, fr, ca, jp, au" >&2
+        countries_step >&2
         echo -e "${BOLD_YELLOW}Note: Only alphanumeric 2-character codes are allowed${NC}" >&2
         return 1
     fi
 
     country_code=$(echo "$country_code" | tr '[:upper:]' '[:lower:]')
 
-    # A profile's country is the first two-letter token of its file name
-    # (after an optional wg- prefix): se-66.protonvpn.udp.ovpn, wg-SE-374.conf,
-    # test-se-2.ovpn -> se; us-ca-11 -> us (ca is the state). Substring
-    # matching picked unrelated profiles: "ca" matched every path through
-    # .../locations/. Secure Core profiles (entry ch/is/se, then the exit
-    # country: se-au-01 exits in Australia) are only used by `vpn secure`.
-    local profile name part country
-    local -a parts
+    # One parser for a profile's country: profile_country
+    local profile
     get_cached_profiles | while IFS= read -r profile; do
-        name=$(basename "$profile")
-        name=${name,,}
-        name=${name#wg-}
-        [[ $name =~ ^(ch|is|se)-[a-z]{2}-[0-9]+ ]] && continue
-        country=""
-        IFS='-_.' read -ra parts <<< "$name"
-        for part in "${parts[@]}"; do
-            if [[ $part =~ ^[a-z]{2}$ ]]; then
-                country=$part
-                break
-            fi
-        done
+        profile_country "$profile"
         # (if, not &&: the loop's status must not depend on the last profile)
-        if [[ $country == "$country_code" ]]; then
+        if [[ $REPLY == "$country_code" ]]; then
             echo "$profile"
         fi
     done | sort
 }
 
-# Print the country codes the profiles cover, each once, sorted, from the
-# profile names (se-45..., SE#374, _se_)
-get_available_countries() {
-    # Use cached profile list for performance (Issue #63)
-    get_cached_profiles | while IFS= read -r profile; do
-        local name
-        # Handle both .ovpn and .conf extensions
-        name=$(basename "$profile" | sed 's/\.\(ovpn\|conf\)$//')
+# A profile's country into REPLY, forking nothing (#191 PDR D9): the first
+# two-letter token of its file name, after an optional wg- prefix
+# (se-66.protonvpn.udp.ovpn, wg-SE-374.conf, test-se-2.ovpn -> se;
+# us-ca-11 -> us: ca is the state). Only the file name counts: substring
+# matching picked unrelated profiles ("ca" matched every path through
+# .../locations/). Empty for a Secure Core profile (entry ch/is/se, then
+# the exit country: se-au-01 exits in Australia), which only `vpn secure`
+# uses, and for a name without a country. Args: $1 = profile path
+profile_country() {
+    local name=${1##*/} part
+    local -a parts
+    name=${name,,}
+    name=${name#wg-}
+    REPLY=""
+    [[ $name =~ ^(ch|is|se)-[a-z]{2}-[0-9]+ ]] && return 0
+    IFS='-_.' read -ra parts <<< "$name"
+    for part in "${parts[@]}"; do
+        if [[ $part =~ ^[a-z]{2}$ ]]; then
+            REPLY=$part
+            return 0
+        fi
+    done
+    return 0
+}
 
-        # Extract country code from common patterns
-        if [[ $name =~ ^([a-z]{2})-[0-9] ]]; then
-            echo "${BASH_REMATCH[1]}"
-        elif [[ $name =~ _([a-z]{2})_ ]]; then
-            echo "${BASH_REMATCH[1]}"
-        elif [[ $name =~ ([A-Z]{2})[0-9] ]]; then
-            echo "${BASH_REMATCH[1]}" | tr '[:upper:]' '[:lower:]'
+# The country codes `vpn connect <cc>` can use, each once, sorted: those of
+# the OpenVPN profiles, without Secure Core and quarantined ones (#191 PDR
+# D9). WireGuard profiles are chosen by name (vpn custom), not by country.
+get_available_countries() {
+    local profile
+    # Use cached profile list for performance (Issue #63)
+    get_cached_profiles | skip_quarantined_profiles | while IFS= read -r profile; do
+        profile_country "$profile"
+        if [[ -n $REPLY ]]; then
+            echo "$REPLY"
         fi
     done | sort -u
+}
+
+# What to do when a country has no profiles (#191 PDR D9): the countries
+# that have some, or where to get profiles when none has
+countries_step() {
+    local countries joined
+    countries=$(get_available_countries || true)
+    if [[ -n $countries ]]; then
+        # shellcheck disable=SC2086  # two-letter codes, one per word
+        printf -v joined '%s, ' $countries
+        echo "Countries you can connect to: ${joined%, }."
+    else
+        echo "NEXT STEPS: $(no_profiles_step "$LOCATIONS_DIR")"
+    fi
 }
 
 # Issue #147: WCAG 2.1 Level AA accessibility. Whether accessible output is
@@ -920,7 +931,7 @@ connect_to_profile() {
     local max_attempts="${2:-3}"
 
     if [[ ! -f $profile_path ]]; then
-        file_not_found_error "$COMP_VPN_CONNECTOR" "The profile" "$profile_path" "Check filename spelling and ensure file exists in locations directory"
+        file_not_found_error "$COMP_VPN_CONNECTOR" "The profile" "$profile_path" "See your profiles: vpn list"
         return 1
     fi
 
@@ -987,7 +998,7 @@ validate_connection_prerequisites() {
     local profile_path="$1"
 
     if [[ ! -f $CREDENTIALS_FILE ]]; then
-        file_not_found_error "$COMP_VPN_CONNECTOR" "The credentials file" "$CREDENTIALS_FILE" "Create file with: echo -e 'username\\npassword' > $CREDENTIALS_FILE"
+        file_not_found_error "$COMP_VPN_CONNECTOR" "The credentials file" "$CREDENTIALS_FILE" "$(credentials_create_step "$CREDENTIALS_FILE")"
         return 1
     fi
 
@@ -1072,7 +1083,7 @@ start_openvpn_daemon() {
     fi
     credentials_text=$(head -c 4096 "$CREDENTIALS_FILE" 2> /dev/null) || {
         vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_FILE_ACCESS" "Cannot read credentials: $CREDENTIALS_FILE" "" \
-            "Check its owner and mode: ls -l \"$CREDENTIALS_FILE\"; it must be yours, mode 600: chmod 600 \"$CREDENTIALS_FILE\""
+            "Check its owner and mode: ls -l \"$CREDENTIALS_FILE\". It must be yours, mode 600: chmod 600 \"$CREDENTIALS_FILE\""
         return 1
     }
 
@@ -1125,8 +1136,18 @@ start_openvpn_daemon() {
         --writepid "$VPN_PID_FILE" \
         --log "$OPENVPN_LOG" \
         --verb 3; then
+        # OpenVPN's own reason, one scrubbed line (#191 PDR D10); the
+        # step by its kind: a refused profile or option, or sudo and the
+        # OpenVPN binary
+        local start_lines start_step
+        start_lines=$(openvpn_failure_reason)
+        start_step="Check sudo and the OpenVPN binary: vpn doctor"
+        if [[ $(openvpn_reason_kind <<< "$start_lines") == profile ]]; then
+            start_step=$(openvpn_kind_step profile "$profile_path")
+        fi
         vpn_error "$ERROR_HIGH" "$COMP_VPN_CONNECTOR" "$ERR_PROCESS" \
-            "OpenVPN could not be started (sudo denied, or the profile/options are invalid)" "" "See $OPENVPN_LOG"
+            "OpenVPN could not be started (sudo denied, or the profile/options are invalid)" \
+            "$(openvpn_reason_headline <<< "$start_lines")" "$start_step"
         log_message "OpenVPN failed to start for $profile_path" "$CONNECTION_LOG"
         drop_session_record
         return 1
@@ -1188,8 +1209,8 @@ openvpn_failure_reason() {
     [[ -f $log && ! -L $log ]] || return 0
     tail -n 200 -- "$log" 2> /dev/null |
         sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8} //' |
-        grep -iE 'error|unreachable|refused|timed? ?out|fail|cannot|fatal|exiting|restarting|resolve' |
-        grep -viE 'username|password|auth-token|credential|secret' |
+        grep -iE 'error|unreachable|refused|timed? ?out|fail|cannot|fatal|exiting|restarting|resolve|no route' |
+        grep -viE 'username|password|auth-token|credential|secret|AUTH_FAILED|auth-user-pass|PUSH|peer-info' |
         LC_ALL=C tr -cd '\40-\176\n' | cut -c1-200 |
         tac | awk '!seen[$0]++' | head -n 3 | tac || true
 }
@@ -1201,6 +1222,45 @@ openvpn_failure_reason() {
 openvpn_reason_headline() {
     awk 'NF { last = $0; if (!/restarting|[Ee]xiting/) cause = $0 }
          END { if (cause != "") print cause; else if (last != "") print last }'
+}
+
+# The kind of an OpenVPN failure, from openvpn_failure_reason's lines on
+# stdin (all of them, not only the headline): profile, network, timeout or
+# other (#191 PDR D6). Fixed, case-sensitive strings from OpenVPN 2.6,
+# tried in this order; an unknown line is other, whose step is always safe.
+# "TLS key negotiation failed" is no answer within 60 s: timeout. "Cannot
+# load" is not matched: it also covers an unreadable file.
+openvpn_reason_kind() {
+    local lines
+    lines=$(cat)
+    if grep -qE 'VERIFY ERROR|certificate verify failed|Options error' <<< "$lines"; then
+        echo profile
+    elif grep -qE 'RESOLVE: Cannot resolve host|Network is unreachable|No route to host' <<< "$lines"; then
+        echo network
+    elif grep -qE 'TLS key negotiation failed|Connection timed out|Inactivity timeout' <<< "$lines"; then
+        echo timeout
+    else
+        echo other
+    fi
+}
+
+# The next step for a kind of OpenVPN failure (#191 PDR D6).
+# Args: $1 = kind (openvpn_reason_kind), $2 = profile path
+openvpn_kind_step() {
+    case "$1" in
+        profile)
+            echo "The server or the profile was refused. Download the profile again from account.protonvpn.com/downloads and replace $2. On a network you don't trust (a captive portal, hotel Wi-Fi), the error can come from the network: don't download over it."
+            ;;
+        network)
+            echo "This computer couldn't reach the server. Check the network connection, then: vpn doctor"
+            ;;
+        timeout)
+            echo "The server didn't answer. Try another: vpn best, or vpn connect <cc> for another country. Details: vpn logs"
+            ;;
+        *)
+            echo "Try another server: vpn best. Details: vpn logs"
+            ;;
+    esac
 }
 
 # Remove the session record (#355): after a failed start or attempt, so
@@ -1258,7 +1318,10 @@ check_authentication_failure() {
     local log_location="$OPENVPN_LOG"
     if [[ -f $log_location && ! -L $log_location ]] && grep -q "AUTH_FAILED" "$log_location" 2> /dev/null; then
         # Issue #147: Use semantic announcement for accessibility
-        announce_connection_status "failed" "Authentication failed - check credentials in $CREDENTIALS_FILE"
+        announce_connection_status "failed" "Authentication failed: Proton refused the username or password in $CREDENTIALS_FILE"
+        echo "  It needs the OpenVPN / IKEv2 username and password from account.protonvpn.com"
+        echo "  (Account → OpenVPN / IKEv2 username), not your Proton login."
+        echo "  Line 1: username. Line 2: password."
         log_message "Authentication failed for $profile_name - invalid credentials" "$CONNECTION_LOG"
         append_user_line "$CONNECTION_LOG" "[$(date '+%Y-%m-%d %H:%M:%S')] [ERROR] AUTH_FAILED: $profile_name" 2> /dev/null || true
         notify_event "auth_failed" "$profile_name"
@@ -1525,6 +1588,8 @@ connect_openvpn_profile() {
     local profile_name
     profile_name=$(initialize_connection_attempt "$profile_path")
 
+    # The last attempt's reason, for the final message (#191 PDR D6)
+    local last_reason="" last_lines=""
     for attempt in $(seq 1 "$max_attempts"); do
         echo "  Attempt $attempt of $max_attempts"
 
@@ -1558,6 +1623,8 @@ connect_openvpn_profile() {
         echo -e "${BOLD_YELLOW}  Connection attempt $attempt failed${NC}"
         if [[ -n $reason ]]; then
             echo "  Reason: $reason"
+            last_reason=$reason
+            last_lines=$reason_lines
         fi
         log_message "Connection attempt $attempt failed for OpenVPN $profile_name${reason:+: $reason}" "$CONNECTION_LOG"
         while IFS= read -r line; do
@@ -1578,6 +1645,10 @@ connect_openvpn_profile() {
     cleanup_failed_connection_processes
 
     echo -e "${BOLD_RED}${MARK_FAIL} Failed to connect to OpenVPN $profile_name after $max_attempts attempts${NC}"
+    if [[ -n $last_reason ]]; then
+        echo "  Reason: $last_reason"
+    fi
+    echo "  NEXT STEPS: $(openvpn_kind_step "$(openvpn_reason_kind <<< "$last_lines")" "$profile_path")"
     log_message "Failed to connect to OpenVPN $profile_name after $max_attempts attempts" "$CONNECTION_LOG"
     append_user_line "$CONNECTION_LOG" "[$(date '+%Y-%m-%d %H:%M:%S')] [ERROR] Connection failed: $profile_name (all $max_attempts attempts exhausted)" 2> /dev/null || true
     notify_event "connection_failed" "$profile_name"
@@ -1728,6 +1799,8 @@ connect_wireguard_profile() {
         sudo rm -f "$SESSION_DIR/wg.conf" 2> /dev/null || true
         drop_session_record
         echo -e "${BOLD_RED}${MARK_FAIL} Failed to connect to WireGuard $name${NC}"
+        echo "  The setup was rolled back (reason above): no interface, route or DNS change is left behind."
+        echo "  NEXT STEPS: vpn best for another server. If the reason is \"no handshake\", the key may be expired: download a new WireGuard configuration from account.protonvpn.com/downloads."
         log_message "Failed to connect to WireGuard $name" "$CONNECTION_LOG"
         notify_event "connection_failed" "$name"
         return 1
@@ -1773,8 +1846,10 @@ connect_random() {
     if [[ -z $profiles ]]; then
         if [[ -n $country_code ]]; then
             echo -e "${BOLD_RED}No profiles found for country: $country_code${NC}"
+            countries_step
         else
             echo -e "${BOLD_RED}No VPN profiles available${NC}"
+            echo "NEXT STEPS: $(no_profiles_step "$LOCATIONS_DIR")"
         fi
         return 1
     fi
@@ -1859,8 +1934,10 @@ connect_by_country() {
             echo -e "${BOLD_RED}All ${country_code:-the} profiles are quarantined; see: vpn profiles quarantined${NC}"
         elif [[ -n $country_code ]]; then
             echo -e "${BOLD_RED}No profiles found for country: $country_code${NC}"
+            countries_step
         else
             echo -e "${BOLD_RED}No VPN profiles available${NC}"
+            echo "NEXT STEPS: $(no_profiles_step "$LOCATIONS_DIR")"
         fi
         return 1
     fi
@@ -1894,6 +1971,11 @@ best_server_connect() {
     profiles=$(find_profiles_by_country "$country_filter") || return 1
     if [[ -z $profiles ]]; then
         echo -e "${BOLD_RED}No VPN profiles found${country_filter:+ for country: $country_filter}${NC}"
+        if [[ -n $country_filter ]]; then
+            countries_step
+        else
+            echo "NEXT STEPS: $(no_profiles_step "$LOCATIONS_DIR")"
+        fi
         return 1
     fi
 

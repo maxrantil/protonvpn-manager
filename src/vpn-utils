@@ -1404,3 +1404,9 @@ package_for_program() {
     esac
     return 0
 }
+
+# The next step when there are no VPN profiles (#191 PDR D9).
+# Args: $1 = the profiles directory
+no_profiles_step() {
+    echo "Download OpenVPN profiles from account.protonvpn.com/downloads into ${1:-}"
+}
