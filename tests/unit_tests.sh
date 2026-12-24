@@ -276,6 +276,8 @@ run_unit_tests() {
         security/test_pid_validation.sh
         # Error handler unit tests (Issue #72)
         unit/test_error_handler.sh
+        # Error messages say what to do next (#191)
+        unit/test_error_messages.sh
         # Exponential backoff optimization tests (Issue #62)
         unit/test_exponential_backoff.sh
     )
