@@ -117,28 +117,31 @@ PR 2 of PDR-ACTIONABLE-ERRORS-2026-12-24 v0.2: D6–D10, catalogue items
 
 ## 🚀 Next Session Priorities
 
-1. **Doctor Hubert, before merge:**
-   - check the Proton account page's labels (D7: Account → OpenVPN /
-     IKEv2 username);
-   - run MACHINE-VALIDATION §16.
-2. Mark the PR ready, merge when every check is green, close #191.
-3. Still open: #403, #392's resume gate pass, #385's OpenVPN off run, #167.
+**Machine check (2026-12-25):** Doctor Hubert ran MACHINE-VALIDATION §16:
+pass. The Proton account page label check (D7's "Account → OpenVPN /
+IKEv2 username") was not done; Doctor Hubert merged without it. It is a
+wording check only: if the page names the menu differently, change the
+text in `check_authentication_failure` (src/vpn-connector) and its test.
+
+1. PR #409 marked ready and merged on all green; #191 closed.
+2. Next: #403 (accessible output: tables as labelled lines, units, prompts,
+   progress during long waits).
+3. Still open: #392's resume gate pass, #385's OpenVPN off run, #167.
 
 ## 📝 Startup Prompt for Next Session
 
-Read CLAUDE.md to understand our workflow, then finish #191 PR 2 (D6–D10
-on `feat/issue-191-messages`: code, tests and docs done; draft PR open).
+Read CLAUDE.md to understand our workflow, then start #403 (accessible
+output: tables as labelled lines, units, prompts, progress).
 
-**Immediate priority**: record Doctor Hubert's MACHINE-VALIDATION §16 run
-and the Proton label check, mark the PR ready, merge on all green, then
-close #191 (1 hour)
-**Context**: every catalogue item prints a next step, tested; any
-two-letter country code is now accepted (Doctor Hubert's decision)
-**Reference docs**: this handoff, docs/MACHINE-VALIDATION.md §16,
-PDR-ACTIONABLE-ERRORS-2026-12-24.md §4
-**Ready state**: branch pushed, full suite green
+**Immediate priority**: read #403, check whether it needs a PRD/PDR (it is
+a UX change), and write it or the red tests first (2-4 hours)
+**Context**: #191 is done: every error in the catalogue prints a next step
+(PR 408 and PR 409 merged); MACHINE-VALIDATION §16 passed on the machine
+**Reference docs**: this handoff, PDR-ACTIONABLE-ERRORS-2026-12-24.md,
+tests/unit/test_accessible_mode.sh
+**Ready state**: master with PR 409 merged, full suite green
 
-**Expected scope**: PR 2 merged, #191 closed
+**Expected scope**: #403 PRD/PDR or first PR drafted
 
 ## 📚 Key Reference Documents
 
