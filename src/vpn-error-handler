@@ -223,10 +223,11 @@ critical_process_error() {
     local process_count="${2:-}"
     local impact="${3:-}"
 
+    # The count only when it is known (#191 PDR D10)
     vpn_error "$ERROR_CRITICAL" "$component" "$ERR_PROCESS" \
-        "${ERROR_TEMPLATES[MULTIPLE_PROCESSES]} ($process_count active)" \
+        "${ERROR_TEMPLATES[MULTIPLE_PROCESSES]}${process_count:+ ($process_count active)}" \
         "Impact: $impact" \
-        "IMMEDIATE ACTION: Run 'vpn cleanup' to resolve safely"
+        "Run 'vpn cleanup'; if processes remain: vpn kill"
 }
 
 # Information message (non-error)

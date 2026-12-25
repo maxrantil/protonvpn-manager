@@ -572,7 +572,8 @@ COMMIT"
     # it right after each family loads (also when the other family fails).
     # A failed re-pin is warned about but never stops the kill switch.
     if ! run_iptables_restore <<< "$v4"; then
-        echo -e "${RED}Error: Failed to apply IPv4 kill switch rules${NC}" >&2
+        echo -e "${RED}Error: Failed to apply IPv4 kill switch rules. No new rules were applied.${NC}" >&2
+        echo "  Fix: vpn doctor (iptables; after a kernel upgrade, a reboot)" >&2
         return 1
     fi
     pin_output_order v4 || true
@@ -582,7 +583,11 @@ COMMIT"
     run_ip6tables_restore <<< "$v6" && v6_loaded=1
     pin_output_order v6 || true
     if [[ $v6_loaded -ne 1 ]]; then
-        echo -e "${RED}Error: Failed to apply IPv6 kill switch rules${NC}" >&2
+        # No rollback, no state file (#191 PDR D10: text only): status
+        # reports enabled from the live rules, true for IPv4
+        echo -e "${RED}Error: Failed to apply IPv6 kill switch rules. IPv4 traffic outside the VPN is blocked; IPv6 traffic is not.${NC}" >&2
+        echo "  Fix: connect again to retry (vpn connect)." >&2
+        echo "  vpn kill-switch off removes the IPv4 rules too, and leaves all traffic unprotected." >&2
         return 1
     fi
 

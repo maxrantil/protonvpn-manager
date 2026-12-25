@@ -453,6 +453,37 @@ test_kill_switch_partial_load_keeps_guard_first() {
     report $? "the DNS guard stays first in IPv4 when the IPv6 kill switch fails to load" "$(fw_rules v4 OUTPUT)"
 }
 
+# The failure says what state it leaves and what to do (#191 D10, item 8)
+test_kill_switch_failure_messages() {
+    local out rc state="$WORK_DIR/home/.local/state/vpn"
+    local -a KS_ENV=(NO_COLOR=1)
+    reset_fw
+    touch "$FW/no_restore_v4"
+    out=$(ks enable --force 192.0.2.1 2>&1) && rc=0 || rc=$?
+    [[ $rc -ne 0 && $out == *"Failed to apply IPv4 kill switch rules. No new rules were applied."* ]]
+    report $? "IPv4 failed: says no new rules were applied" "rc=$rc $out"
+    [[ $out == *"  Fix: vpn doctor (iptables; after a kernel upgrade, a reboot)"* ]]
+    report $? "IPv4 failed: Fix: vpn doctor" "$out"
+    reset_fw
+    touch "$FW/no_restore_v6"
+    rm -rf "$state"
+    out=$(ks enable --force 192.0.2.1 2>&1) && rc=0 || rc=$?
+    [[ $rc -ne 0 && $out == *"Failed to apply IPv6 kill switch rules. IPv4 traffic outside the VPN is"* ]]
+    report $? "IPv6 failed: says IPv4 is blocked" "rc=$rc $out"
+    [[ $out == *"blocked; IPv6 traffic is not."* ]]
+    report $? "IPv6 failed: ... and IPv6 is not" "$out"
+    [[ $out == *"  Fix: connect again to retry (vpn connect)"* && $out == *"vpn kill-switch off"* ]]
+    report $? "IPv6 failed: Fix: vpn connect, or vpn kill-switch off" "$out"
+    [[ $out == *"leaves all traffic unprotected"* ]]
+    report $? "IPv6 failed: says what kill-switch off leaves" "$out"
+    [[ $(jumps v4 VPN_KILL_SWITCH) -eq 1 ]]
+    report $? "IPv6 failed: no behaviour change, the IPv4 rules stay" "$(fw_rules v4 OUTPUT)"
+    ! grep -qs enabled "$state/kill_switch.state"
+    report $? "IPv6 failed: no behaviour change, no state file written" "$(cat "$state"/* 2> /dev/null)"
+    [[ $out != *$'\033'* ]]
+    report $? "the failures are plain text with NO_COLOR" "$out"
+}
+
 test_dns_guard_off_failures() {
     local rc
     reset_fw
@@ -517,6 +548,7 @@ test_dns_guard_existing_chain_without_jump
 test_pin_collapses_duplicate_jumps
 test_pin_failure
 test_kill_switch_partial_load_keeps_guard_first
+test_kill_switch_failure_messages
 test_dns_guard_off_failures
 test_dns_guard_status_unreadable
 test_dns_guard_status_never_prompts

@@ -894,6 +894,31 @@ No `sudo`; nothing here touches the VPN until step 5.
 > - The suspend and resume step wasn't run. Auto-reconnect reads only the
 >   connection-state files, which clean never removes.
 
+## 16. Error messages say what to do next (#191)
+
+PRD-ACTIONABLE-ERRORS success criterion 6. Disconnect first. Nothing is
+connected beyond one failed authentication.
+
+1. [ ] A wrong password, with your real file untouched:
+
+   ```bash
+   t=$(mktemp -d) && command cp -a ~/.config/vpn/. "$t/"
+   sed -i '2s/.*/wrong-password/' "$t/vpn-credentials.txt"
+   VPN_CONFIG_DIR="$t" vpn connect se
+   rm -rf "$t"
+   ```
+
+   It ends with `Authentication failed: Proton refused the username or
+   password in …`, then the OpenVPN / IKEv2 credentials from
+   account.protonvpn.com, not your Proton login. Check that the page's
+   labels match the text (Account → OpenVPN / IKEv2 username).
+2. [ ] `vpn connect xx`: `Countries you can connect to:` lists the
+   countries of your OpenVPN profiles (`be, dk, se` here), and nothing
+   connects.
+3. [ ] `vpn --accessible connect xx`: the same, as plain text, with no
+   colour and no symbols. Try it in a screen reader if you want to.
+4. [ ] `vpn-connector countries` lists every country, `BE` included.
+
 ## Running the test suite on this machine
 
 `cd tests && ./run_tests.sh` is safe while you work, also next to a running VPN:
