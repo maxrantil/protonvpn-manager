@@ -300,6 +300,225 @@ chmod 600 "$S/vpn_manager.log"
 run "$BASH" "$BIN/vpn" logs > "$O/vpn-logs.out"
 fixture normal vpn-logs "$O/vpn-logs.out"
 
+# --- 2. --no-accessible (D1, criterion 1) --------------------------------------
+# A second copy of src/ whose connector and manager only say what they were
+# given; the connector fails, so a speedtest that starts goes nowhere
+BIN2="$WORK/bin2"
+mkdir -p "$BIN2"
+command cp -f "$SRC_DIR"/* "$BIN2/"
+for s in vpn-connector vpn-manager; do
+    cat > "$BIN2/$s" << EOF
+#!/bin/bash
+echo "$s \$*" >> "$CALLS"
+echo "$s ARGS:\$* RESOLVED=\${VPN_ACCESSIBLE_RESOLVED:-} MODE=\${VPN_ACCESSIBLE_MODE:-} SR=\${SCREEN_READER:-} SRM=\${SCREEN_READER_MODE:-} NO_COLOR=\${NO_COLOR:-}."
+[[ $s == vpn-manager ]]
+EOF
+    chmod +x "$BIN2/$s"
+done
+OFF="vpn-manager ARGS:status RESOLVED=0 MODE= SR= SRM= NO_COLOR=."
+
+# has <text> <fixed string>, lacks <text> <fixed string>
+has() { [[ $1 == *"$2"* ]]; }
+lacks() { [[ $1 != *"$2"* ]]; }
+# detections: how often the screen reader detection ran pgrep
+detections() { grep -c 'pgrep .*orca' "$CALLS"; }
+# started: the speedtest called the (failing) connector; untouched: it
+# called neither the connector nor the manager
+started() { grep -q '^vpn-connector custom ' "$CALLS"; }
+untouched() { ! grep -q '^vpn-' "$CALLS"; }
+
+echo -e "${T_BLUE}--no-accessible${T_NC}"
+fresh
+strip() { # args... -> the kept arguments and FLAG=
+    "${ENVV[@]}" "$BASH" -c 'eval "$(sed -n "/^vpn_strip_accessible_flag() {/,/^}/p" "$BIN/vpn")"
+        _VPN_ACCESSIBLE_FLAG_HERE=""
+        vpn_strip_accessible_flag "$@"
+        printf "[%s]" "${VPN_ARGS[@]}"; echo " FLAG=$_VPN_ACCESSIBLE_FLAG_HERE"' _ "$@"
+}
+# strips <name> <wanted> <args...>
+strips() {
+    local name=$1 want=$2 got
+    shift 2
+    got=$(strip "$@")
+    check "$name" "$got" test "$got" == "$want"
+}
+strips "--no-accessible is removed first, middle and last; the flag is 0" "[connect][se] FLAG=0" \
+    --no-accessible connect --no-accessible se --no-accessible
+strips "both flags: the last one wins (off)" "[status] FLAG=0" --accessible status --no-accessible
+strips "both flags: the last one wins (on)" "[status] FLAG=1" --no-accessible status --accessible
+strips "after --, --no-accessible is an argument" "[connect][--][--no-accessible] FLAG=" connect -- --no-accessible
+strips "--no-accessible=1 is an argument" "[connect][--no-accessible=1] FLAG=" connect --no-accessible=1
+
+fresh
+touch "$WORK/orca"
+out=$(run "$BASH" "$BIN2/vpn" --no-accessible status)
+check "a running screen reader: --no-accessible turns it off, with no notice" "$out" test "$out" == "$OFF"
+check "--no-accessible runs no detection" "$(cat "$CALLS")" test "$(detections)" -eq 0
+fresh
+touch "$WORK/orca"
+out=$(run "$BASH" "$BIN2/vpn" status)
+check "without the flag, detection runs once and turns it on" "$out" \
+    bash -c '[[ $0 == *"RESOLVED=1"* && $1 -eq 1 ]]' "$out" "$(detections)"
+check "the notice names --no-accessible" "$out" has "$out" \
+    "[INFO] Accessible output is on (screen reader detected); --no-accessible or VPN_ACCESSIBLE_MODE=0 turns it off"
+
+fresh
+out=$(run env VPN_ACCESSIBLE_MODE=1 SCREEN_READER=1 SCREEN_READER_MODE=1 "$BASH" "$BIN2/vpn" status --no-accessible)
+check "--no-accessible wins over the three variables, and its children don't get them" "$out" test "$out" == "$OFF"
+out=$(run env VPN_ACCESSIBLE_MODE=1 "$BASH" "$BIN2/vpn" --accessible status --no-accessible)
+check "vpn --accessible status --no-accessible: off" "$out" test "$out" == "$OFF"
+out=$(run env VPN_ACCESSIBLE_MODE=0 "$BASH" "$BIN2/vpn" --no-accessible status --accessible)
+check "vpn --no-accessible status --accessible: on" "$out" has "$out" "ARGS:status RESOLVED=1 MODE=1"
+out=$(run env NO_COLOR=1 "$BASH" "$BIN2/vpn" --no-accessible status)
+check "the user's NO_COLOR stays with --no-accessible" "$out" has "$out" "ARGS:status RESOLVED=0 MODE= SR= SRM= NO_COLOR=1."
+
+fresh
+state_tree
+touch "$WORK/orca"
+run "$BASH" "$BIN/vpn" state --no-accessible > "$O/state-flag.out"
+check "with a screen reader, vpn state --no-accessible is the normal output" \
+    "$(diff "$FIXTURES/normal/state.out" "$O/state-flag.out" 2>&1)" cmp -s "$FIXTURES/normal/state.out" "$O/state-flag.out"
+
+if unshare -r true 2> /dev/null; then
+    fresh
+    out=$(run env VPN_ACCESSIBLE_MODE=1 unshare -r "$BASH" "$BIN2/vpn" --no-accessible status)
+    check "as root with VPN_ACCESSIBLE_MODE=1 inherited, --no-accessible: off" "$out" has "$out" "$OFF"
+    # Three levels: the 0 reaches a grandchild that decides again
+    printf 'source "$BIN/vpn-colors"; echo "R=$VPN_ACCESSIBLE_RESOLVED MODE=${VPN_ACCESSIBLE_MODE:-} M=$MARK_OK"\n' > "$T/child.sh"
+    printf 'source "$BIN/vpn-colors"; "$BASH" "$T/child.sh"\n' > "$T/mid.sh"
+    printf '_VPN_ACCESSIBLE_FLAG_HERE=0; source "$BIN/vpn-colors"; "$BASH" "$T/mid.sh"\n' > "$T/top.sh"
+    out=$(run env VPN_ACCESSIBLE_MODE=1 unshare -r "$BASH" "$T/top.sh")
+    check "as root, a grandchild of --no-accessible stays off" "$out" test "$out" == "R=0 MODE= M=✓"
+else
+    skip "--no-accessible as root" "no user namespace"
+fi
+
+fresh
+out=$(run "$BASH" "$BIN/vpn" help)
+check "vpn help has the --no-accessible line" "$(grep -A4 'Global options' <<< "$out")" \
+    grep -qxF -- "  --no-accessible     - Normal output for this run, even with a screen reader" <<< "$out"
+
+# --- 3. Prompts without a terminal (D2, criterion 5) ---------------------------
+echo -e "${T_BLUE}Prompts without a terminal${T_NC}"
+# noterm <command...>: stdin /dev/null, 5 seconds at most; sets RC, OUT, ERR
+noterm() {
+    RC=0
+    timeout 5 "${ENVV[@]}" "$@" < /dev/null > "$T/stdout" 2> "$T/stderr" || RC=$?
+    OUT=$(cat "$T/stdout") ERR=$(cat "$T/stderr")
+}
+# One profile is enough for the speedtest
+one_profile() { printf 'client\nremote 192.0.2.10 1194\n' > "$L/se-45.protonvpn.udp.ovpn"; }
+
+fresh
+state_tree
+noterm "$BASH" "$BIN/vpn" state clean --all
+check "vpn state clean --all: status 1, says why on stderr, removes nothing" "rc=$RC err=$ERR" \
+    bash -c '[[ $0 == 1 && $1 == "Nothing removed: no terminal to ask on (use --yes)" && -f $2 ]]' "$RC" "$ERR" "$S/vpn_manager.log"
+fresh
+one_profile
+noterm "$BASH" "$BIN2/vpn-speedtest" --all
+check "vpn speedtest --all: status 1, says why on stderr" "rc=$RC err=$ERR" \
+    bash -c '[[ $0 == 1 && $1 == "Not started: no terminal to ask on (use --yes)" ]]' "$RC" "$ERR"
+check "vpn speedtest --all: nothing about it on stdout" "$OUT" lacks "$OUT" "Not started"
+check "vpn speedtest --all: nothing connects" "$(cat "$CALLS")" untouched
+fresh
+profiles
+noterm "$BASH" -c "$PICK"
+check "the profile picker: status 1, says how to connect instead on stderr" "$OUT / $ERR" \
+    bash -c '[[ $0 == "rc=1" && $1 == "No terminal to ask on: connect with vpn connect <country> or vpn custom <profile>" ]]' "$OUT" "$ERR"
+
+# vpn_ask_yes_no itself
+ASK='source "$BIN/vpn-colors"; set +e; vpn_ask_yes_no "Remove 100%s of it"; echo "rc=$?"'
+noterm "$BASH" -c "$ASK"
+check "vpn_ask_yes_no returns 2 and prints nothing" "$OUT / $ERR" test "$OUT/$ERR" == "rc=2/"
+
+# --- 4. Prompts on a terminal (D2, criterion 5) --------------------------------
+echo -e "${T_BLUE}Prompts on a terminal${T_NC}"
+EOT=$'\x04' # Ctrl-D
+SPEED="$BASH $BIN2/vpn-speedtest --all"
+ACC=(VPN_ACCESSIBLE_MODE=1)
+SAY="Type yes or no, then Enter. Default is no: "
+
+if ((HAVE_SCRIPT)); then
+    printf '%s\n' "$ASK" > "$WORK/ask.sh"
+    fresh
+    bad=""
+    cases=("y:0" "yes:0" "YES:0" " y :0" "n:1" ":1" "yess:1" "$EOT:1")
+    # At the same time: each waits on its own terminal and shares nothing
+    for i in "${!cases[@]}"; do
+        pty "${cases[i]%:*}" "$BASH $WORK/ask.sh" > "$T/ask.$i" &
+    done
+    wait
+    for i in "${!cases[@]}"; do
+        [[ $(tail -n 1 "$T/ask.$i") == "rc=${cases[i]##*:}" ]] ||
+            bad+=" [$(cat -v <<< "${cases[i]}"): $(cat "$T/ask.$i")]"
+    done
+    check "vpn_ask_yes_no: y, yes, YES and ' y ' are yes; n, Enter, yess and Ctrl-D are no" "$bad" test -z "$bad"
+    out=$(pty n "$BASH $WORK/ask.sh")
+    check "the normal question keeps [y/N], and % is plain text" "$out" has "$out" "Remove 100%s of it? [y/N] "
+    ENVV+=("${ACC[@]}")
+    out=$(pty yes "$BASH $WORK/ask.sh")
+    check "accessible: the question is in words, yes is yes" "$out" \
+        bash -c '[[ $0 == *"Remove 100%s of it? $1"* && $0 == *"rc=0"* ]]' "$out" "$SAY"
+    check "accessible: the question has no [, ] or /" "$out" \
+        bash -c 'l=$(grep "of it?" <<< "$0") && [[ $l != *[][/]* ]]' "$out"
+
+    # The speedtest
+    for answer in yes YES " y "; do
+        fresh
+        one_profile
+        out=$(pty "$answer" "$SPEED")
+        check "vpn speedtest --all, '$answer': starts" "$out" started
+    done
+    for answer in n ""; do
+        fresh
+        one_profile
+        out=$(pty "$answer" "$SPEED; echo rc=\$?")
+        check "vpn speedtest --all, '$answer': Not started, status 1" "$out" \
+            bash -c '[[ $0 == *"Continue? [y/N] "*"Not started."*"rc=1" ]]' "$out"
+        check "vpn speedtest --all, '$answer': nothing connects" "$(cat "$CALLS")" untouched
+    done
+    fresh
+    one_profile
+    out=$(pty y "$SPEED | cat")
+    check "vpn speedtest --all with stdout piped still asks" "$out" started
+    fresh
+    one_profile
+    ENVV+=("${ACC[@]}")
+    out=$(pty n "$SPEED")
+    check "accessible: vpn speedtest --all asks in words" "$out" has "$out" "Continue? $SAY"
+
+    # vpn state clean --all
+    fresh
+    state_tree
+    out=$(pty n "$BASH $BIN/vpn state clean --all; echo rc=\$?")
+    check "vpn state clean --all, n: the normal question, nothing removed, status 0" "$out" \
+        bash -c '[[ $0 == *"Remove these 5 items? [y/N] "*"Nothing removed"*"rc=0"* && -f $1 ]]' "$out" "$S/openvpn.log"
+    ENVV+=("${ACC[@]}")
+    out=$(pty yes "$BASH $BIN/vpn state clean --all")
+    check "accessible: vpn state clean --all asks in words" "$out" has "$out" "Remove these 5 items? $SAY"
+    check "accessible: vpn state clean --all, yes: removes them" "$out" test ! -e "$S/openvpn.log"
+
+    # The profile picker
+    fresh
+    profiles
+    out=$(pty "$EOT" "$BASH -c '$PICK'")
+    check "the picker, Ctrl-D: Selection cancelled" "$out" bash -c '[[ $0 == *"Selection cancelled"*"rc=1"* ]]' "$out"
+    ENVV+=("${ACC[@]}")
+    out=$(pty 3 "$BASH -c '$PICK'")
+    check "accessible: the picker asks in words" "$out" has "$out" "Type a profile number from 1 to 4, or q to quit, then Enter: "
+    check "accessible: the picker, 3: connects to the third profile" "$out" has "$out" "CONNECT @T@/home/.config/vpn/locations/se-45.protonvpn.udp.ovpn"
+else
+    skip "prompts on a terminal" "no script(1)"
+fi
+
+# The speedtest runs without -e; sourcing vpn-colors must not turn it on
+fresh
+profiles
+noterm "$BASH" "$BIN2/vpn-speedtest" --yes se-45.protonvpn.udp dk-7.protonvpn.udp
+check "the speedtest goes on to the next profile after a failed connect" "rc=$RC $OUT $ERR" \
+    test "$(grep -c '^vpn-connector custom ' "$CALLS")" -eq 2
+
 echo ""
 echo -e "${T_BLUE}Results: $TESTS_PASSED/$TESTS_RUN passed${T_NC}"
 if [[ $TESTS_FAILED -gt 0 ]]; then
