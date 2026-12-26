@@ -309,7 +309,7 @@ command cp -f "$SRC_DIR"/* "$BIN2/"
 for s in vpn-connector vpn-manager; do
     cat > "$BIN2/$s" << EOF
 #!/bin/bash
-echo "$s \$*" >> "$CALLS"
+echo "$s \$* RESOLVED=\${VPN_ACCESSIBLE_RESOLVED:-}" >> "$CALLS"
 echo "$s ARGS:\$* RESOLVED=\${VPN_ACCESSIBLE_RESOLVED:-} MODE=\${VPN_ACCESSIBLE_MODE:-} SR=\${SCREEN_READER:-} SRM=\${SCREEN_READER_MODE:-} NO_COLOR=\${NO_COLOR:-}."
 [[ $s == vpn-manager ]]
 EOF
@@ -389,6 +389,15 @@ if unshare -r true 2> /dev/null; then
     printf '_VPN_ACCESSIBLE_FLAG_HERE=0; source "$BIN/vpn-colors"; "$BASH" "$T/mid.sh"\n' > "$T/top.sh"
     out=$(run env VPN_ACCESSIBLE_MODE=1 unshare -r "$BASH" "$T/top.sh")
     check "as root, a grandchild of --no-accessible stays off" "$out" test "$out" == "R=0 MODE= M=✓"
+    # vpn execs the speedtest, which keeps vpn's PID: the decision must still
+    # reach it and its children
+    for case in "--accessible:1" "--no-accessible:0"; do
+        fresh
+        printf 'client\nremote 192.0.2.10 1194\n' > "$L/se-45.protonvpn.udp.ovpn"
+        out=$(run env VPN_ACCESSIBLE_MODE=1 unshare -r "$BASH" "$BIN2/vpn" "${case%:*}" speedtest --yes se-45.protonvpn.udp)
+        check "as root, vpn ${case%:*} speedtest hands its connector ${case#*:}" "$out $(cat "$CALLS")" \
+            grep -q "^vpn-connector custom .* RESOLVED=${case#*:}\$" "$CALLS"
+    done
 else
     skip "--no-accessible as root" "no user namespace"
 fi
