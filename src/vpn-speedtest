@@ -382,7 +382,12 @@ main() {
         err "SPEEDTEST_DOWN_URL and SPEEDTEST_UP_URL must be https:// URLs with a plain host"
         return 1
     fi
-    [[ $SECONDS_PER_TEST =~ ^[0-9]{1,3}$ ]] && ((SECONDS_PER_TEST >= 1 && SECONDS_PER_TEST <= 120)) || SECONDS_PER_TEST=10
+    # 10#: a leading zero must not make bash read octal (#414)
+    if [[ $SECONDS_PER_TEST =~ ^[0123456789]{1,9}$ ]] && ((10#$SECONDS_PER_TEST >= 1 && 10#$SECONDS_PER_TEST <= 120)); then
+        SECONDS_PER_TEST=$((10#$SECONDS_PER_TEST))
+    else
+        SECONDS_PER_TEST=10
+    fi
 
     if [[ $all == 1 && $yes == 0 ]]; then
         local count="${#profiles[@]} profiles" minutes="$((${#profiles[@]} * 25 / 60 + 1)) minutes"

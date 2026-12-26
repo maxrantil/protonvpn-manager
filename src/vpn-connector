@@ -1561,8 +1561,7 @@ monitor_connection_establishment_with_backoff() {
     # budget (CONNECT_TIMEOUT, default 35s) still covers post-wake restarts.
     local poll_interval=0.25 polls_per_second=4
     local timeout
-    timeout=$(connector_config_value CONNECT_TIMEOUT 35)
-    [[ $timeout =~ ^[0-9]+$ && $timeout -ge 5 && $timeout -le 300 ]] || timeout=35
+    timeout=$(number_setting "$(connector_config_value CONNECT_TIMEOUT 35)" 5 300 35)
     local max_polls=$((timeout * polls_per_second))
     local poll=0 stage_polls=0
     local connection_stage="initializing"
@@ -1971,12 +1970,26 @@ connect_with_failover() {
     return "$rc"
 }
 
+# A number setting as plain decimal: 010 is 10, where bash arithmetic would
+# read octal (#414). Args: $1 = value, $2 = minimum, $3 = maximum,
+# $4 = default, printed for anything else
+number_setting() {
+    if [[ $1 =~ ^[0123456789]{1,9}$ ]] && ((10#$1 >= $2 && 10#$1 <= $3)); then
+        echo "$((10#$1))"
+    else
+        echo "$4"
+    fi
+}
+
+# How old a latency result may be, in seconds (LATENCY_CACHE_MAX_AGE,
+# default 900; 0 measures every time)
+latency_cache_max_age() {
+    number_setting "$(connector_config_value LATENCY_CACHE_MAX_AGE 900)" 0 999999999 900
+}
+
 # Number of servers to try, fastest first (FAILOVER_SERVERS, default 3)
 failover_count() {
-    local n
-    n=$(connector_config_value FAILOVER_SERVERS 3)
-    [[ $n =~ ^[0-9]+$ && $n -ge 1 && $n -le 10 ]] || n=3
-    echo "$n"
+    number_setting "$(connector_config_value FAILOVER_SERVERS 3)" 1 10 3
 }
 
 # Connect to the fastest server for a country (or any country), falling back
@@ -2004,8 +2017,7 @@ connect_by_country() {
 
     if [[ "$(connector_config_value SERVER_SELECTION fastest)" != "random" && $count -gt 1 ]]; then
         local max_age best
-        max_age=$(connector_config_value LATENCY_CACHE_MAX_AGE 900)
-        [[ $max_age =~ ^[0-9]+$ ]] || max_age=900
+        max_age=$(latency_cache_max_age)
         echo -e "${BOLD_CYAN}Checking latency to $count servers...${NC}"
         local measured=0
         vpn_progress_start "Still checking latency"
@@ -2077,7 +2089,7 @@ secure_core_connect() {
     local selected_profile=""
     if [[ $count -gt 1 ]]; then
         vpn_progress_start "Still checking latency"
-        selected_profile=$(select_fastest_profile "$(connector_config_value LATENCY_CACHE_MAX_AGE 900)" <<< "$secure_profiles") || selected_profile=""
+        selected_profile=$(select_fastest_profile "$(latency_cache_max_age)" <<< "$secure_profiles") || selected_profile=""
         vpn_progress_stop
     fi
     if [[ -z $selected_profile ]]; then
