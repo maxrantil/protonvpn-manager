@@ -118,7 +118,7 @@ EOF
 speedtest() {
     env -i PATH="$FAKES:/usr/bin:/bin" HOME="$WORK/home" XDG_STATE_HOME="$WORK/home/.local/state" \
         XDG_RUNTIME_DIR="$WORK/run" XDG_CONFIG_HOME="$WORK/home/.config" LOCATIONS_DIR="$LOC" \
-        STATE="$STATE" CALLS="$CALLS" NO_COLOR=1 ${SPEEDTEST_DOWN_URL:+SPEEDTEST_DOWN_URL="$SPEEDTEST_DOWN_URL"} \
+        STATE="$STATE" CALLS="$CALLS" NO_COLOR=1 VPN_ACCESSIBLE_MODE=0 ${SPEEDTEST_DOWN_URL:+SPEEDTEST_DOWN_URL="$SPEEDTEST_DOWN_URL"} \
         "$BASH" "$BIN/vpn-speedtest" "$@" 2>&1
     echo "rc=$?"
 }

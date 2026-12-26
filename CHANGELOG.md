@@ -215,6 +215,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   screen reader running or `VPN_ACCESSIBLE_MODE=1` set. With both flags, the
   last one wins. The notice that a screen reader was detected now names
   `--no-accessible`.
+- **Labelled lines and units in words in accessible output** (#403).
+  - `vpn state`, `vpn state clean`, `vpn speedtest`, `best-vpn-profile test`
+    and `vpn-connector`'s lists print one line per item instead of padded
+    columns: `config/locations: 2.2 kilobytes, changed 6 days ago, 49
+    entries`.
+  - A missing value is said (`upload not measured`). `[quarantined]` and
+    `[SECURE CORE]` become `, quarantined` and `, Secure Core`, also in
+    `vpn list`.
+  - Normal output and machine-readable output are unchanged.
 - **Questions in words in accessible output** (#403): `vpn state clean
   --all` and `vpn speedtest --all` ask `Type yes or no, then Enter. Default
   is no:` instead of `[y/N]`; the profile picker asks `Type a profile number

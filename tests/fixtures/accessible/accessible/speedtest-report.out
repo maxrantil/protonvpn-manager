@@ -1,0 +1,8 @@
+ch-se-01.protonvpn.udp: 2 samples on 2 days, download 5.0 megabits per second, upload not measured
+dk-7.protonvpn.udp: 2 samples on 2 days, download 100.0 megabits per second, upload 20.0 megabits per second
+se-45.protonvpn.udp: 2 samples on 2 days, download 100.0 megabits per second, upload 20.0 megabits per second
+se-46.protonvpn.udp: 2 samples on 2 days, download 100.0 megabits per second, upload 20.0 megabits per second
+Upload not measured for some profiles; add --upload to measure it, 10 megabytes per profile
+
+Proposed for quarantine (much slower than the rest, on at least 2 days):
+  vpn profiles quarantine ch-se-01.protonvpn.udp

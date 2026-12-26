@@ -521,7 +521,10 @@ _state_scan_place() {
                 cnt=$((cnt + 1))
             done < <(find -P "${rn[i]}" -xdev -printf '%s\0' 2> /dev/null)
             cnt=$((cnt > 0 ? cnt - 1 : 0))
-            if ((cnt == 1)); then
+            if _state_accessible; then
+                vpn_plural "$cnt" file
+                STATE_NOTE+=", $REPLY"
+            elif ((cnt == 1)); then
                 STATE_NOTE+=" (1 file)"
             else
                 STATE_NOTE+=" ($cnt files)"
@@ -530,6 +533,10 @@ _state_scan_place() {
         if [[ $key == K && $name == locations && $y == d ]]; then
             ents=("${rn[i]}"/*)
             STATE_NOTE="${#ents[@]} entries"
+            if _state_accessible; then
+                vpn_plural "${#ents[@]}" entry entries
+                STATE_NOTE=$REPLY
+            fi
         fi
         _state_add "$key" "$name" "$sz" "${ry[i]}" "${ra[i]}" "${ru[i]}" "${rd[i]}" "$y" \
             "$STATE_GROUP" "$STATE_REMOVER" "" "" "$STATE_NOTE"
@@ -638,21 +645,119 @@ _state_age() {
 }
 
 # vpn state / vpn state list. Returns 1 when there's a problem.
+# Accessible output (#403)? Off when this library is sourced alone, without
+# vpn-colors (vpn_plural tells: vpn_accessible_mode is exported to children)
+_state_accessible() {
+    if declare -F vpn_plural > /dev/null && vpn_accessible_mode; then
+        return 0
+    fi
+    return 1
+}
+
+# _state_human in words: 1 byte, 2.2 kilobytes. Args: $1 = bytes. Sets REPLY
+_state_size_words() {
+    _state_human "$1"
+    case $REPLY in
+        *K) REPLY="${REPLY%K} kilobytes" ;;
+        *M) REPLY="${REPLY%M} megabytes" ;;
+        *G) REPLY="${REPLY%G} gigabytes" ;;
+        *) vpn_plural "${REPLY%B}" byte ;;
+    esac
+}
+
+# _state_age in words: 1 second, 446 days. Args: $1 = mtime. Sets REPLY
+_state_age_words() {
+    _state_age "$1"
+    case $REPLY in
+        *s) vpn_plural "${REPLY%s}" second ;;
+        *m) vpn_plural "${REPLY%m}" minute ;;
+        *h) vpn_plural "${REPLY%h}" hour ;;
+        *) vpn_plural "${REPLY%d}" day ;;
+    esac
+}
+
+# A size for this mode. Args: $1 = bytes. Sets REPLY
+_state_size() {
+    if _state_accessible; then
+        _state_size_words "$1"
+    else
+        _state_human "$1"
+    fi
+}
+
+# One of the four directories, with its problem. Args: $1 = K | S | C | R
+_state_print_place() {
+    local key=$1 note=""
+    local label=${_STATE_PLACE_LABEL[$key]}
+    case ${STATE_PLACE_STATE[$key]:-missing} in
+        missing) note="not created yet" ;;
+        changing) note="changing while read: run again" ;;
+    esac
+    if _state_accessible; then
+        echo "  $label directory: ${STATE_PLACE[$key]}${note:+, $note}"
+        if [[ -n ${STATE_PLACE_PROBLEM[$key]:-} ]]; then
+            echo "    Problem with the $label directory: ${STATE_PLACE_PROBLEM[$key]}. Fix: ${STATE_PLACE_FIX[$key]}"
+        fi
+        return 0
+    fi
+    printf '  %-8s %s' "$label" "${STATE_PLACE[$key]}"
+    [[ -n $note ]] && printf ' (%s)' "$note"
+    echo
+    if [[ -n ${STATE_PLACE_PROBLEM[$key]:-} ]]; then
+        echo "    ! ${STATE_PLACE_PROBLEM[$key]}: ${STATE_PLACE_FIX[$key]}"
+    fi
+}
+
+# One file, with its problem. Args: $1 = its index in ST_*
+_state_print_file() {
+    local i=$1 disp size age
+    _state_display "$i"
+    disp=$REPLY
+    if _state_accessible; then
+        _state_size_words "${ST_SIZE[i]}"
+        size=$REPLY
+        _state_age_words "${ST_MTIME[i]}"
+        age=$REPLY
+        echo "  $disp: $size, changed $age ago${ST_NOTE[i]:+, ${ST_NOTE[i]}}"
+        if [[ -n ${ST_PROBLEM[i]} ]]; then
+            echo "    Problem with $disp: ${ST_PROBLEM[i]}. Fix: ${ST_FIX[i]}"
+        fi
+        return 0
+    fi
+    _state_human "${ST_SIZE[i]}"
+    size=$REPLY
+    _state_age "${ST_MTIME[i]}"
+    age=$REPLY
+    printf '  %-40s %8s %5s' "$disp" "$size" "$age"
+    [[ -n ${ST_NOTE[i]} ]] && printf '  (%s)' "${ST_NOTE[i]}"
+    echo
+    if [[ -n ${ST_PROBLEM[i]} ]]; then
+        echo "    ! ${ST_PROBLEM[i]}: ${ST_FIX[i]}"
+    fi
+}
+
+# One line of clean's plan. Args: $1 = index in ST_*, $2 = note or empty
+_state_print_plan_entry() {
+    _state_display "$1"
+    if _state_accessible; then
+        local disp=$REPLY
+        _state_size_words "${ST_SIZE[$1]}"
+        echo "  $disp: $REPLY${2:+, $2}"
+        return 0
+    fi
+    printf '  %-40s' "$REPLY"
+    _state_human "${ST_SIZE[$1]}"
+    printf ' %8s' "$REPLY"
+    [[ -n $2 ]] && printf '  (%s)' "$2"
+    echo
+}
+
 state_list() {
-    local key group i shown total=0 free_clean=0 free_all=0 size age disp label
+    local key group i shown total=0 free_clean=0 free_all=0
     state_scan
     echo "Directories"
     for key in K S C R; do
-        label=${_STATE_PLACE_LABEL[$key]}
-        printf '  %-8s %s' "$label" "${STATE_PLACE[$key]}"
-        case ${STATE_PLACE_STATE[$key]:-missing} in
-            missing) printf ' (not created yet)' ;;
-            changing) printf ' (changing while read: run again)' ;;
-        esac
-        echo
-        if [[ -n ${STATE_PLACE_PROBLEM[$key]:-} ]]; then
-            echo "    ! ${STATE_PLACE_PROBLEM[$key]}: ${STATE_PLACE_FIX[$key]}"
-        fi
+        _state_print_place "$key"
     done
     for group in "${_STATE_GROUPS[@]}"; do
         shown=0
@@ -664,19 +769,14 @@ state_list() {
                 shown=1
             fi
             if [[ $group == system ]]; then
-                printf '  %-40s %s\n' "${ST_NAME[i]}" "(${ST_NOTE[i]})"
+                if _state_accessible; then
+                    echo "  ${ST_NAME[i]}: ${ST_NOTE[i]}"
+                else
+                    printf '  %-40s %s\n' "${ST_NAME[i]}" "(${ST_NOTE[i]})"
+                fi
                 continue
             fi
-            _state_display "$i"
-            disp=$REPLY
-            _state_human "${ST_SIZE[i]}"
-            size=$REPLY
-            _state_age "${ST_MTIME[i]}"
-            age=$REPLY
-            printf '  %-40s %8s %5s' "$disp" "$size" "$age"
-            [[ -n ${ST_NOTE[i]} ]] && printf '  (%s)' "${ST_NOTE[i]}"
-            echo
-            [[ -n ${ST_PROBLEM[i]} ]] && echo "    ! ${ST_PROBLEM[i]}: ${ST_FIX[i]}"
+            _state_print_file "$i"
             total=$((total + ST_SIZE[i]))
             case ${ST_REMOVER[i]} in
                 clean)
@@ -689,22 +789,30 @@ state_list() {
         if ((shown == 0)) && [[ $group == settings ]]; then
             echo
             echo "${_STATE_GROUP_TITLE[$group]}"
-            echo "  (none: run vpn setup)"
+            if _state_accessible; then
+                echo "  None yet: run vpn setup"
+            else
+                echo "  (none: run vpn setup)"
+            fi
         fi
     done
     _state_count_problems
     local problems=$REPLY
     echo
-    _state_human "$total"
+    _state_size "$total"
     if ((problems == 1)); then
         printf 'Total %s; 1 problem' "$REPLY"
     else
         printf 'Total %s; %s problems' "$REPLY" "$problems"
     fi
-    _state_human "$free_clean"
+    _state_size "$free_clean"
     printf '; vpn state clean frees %s' "$REPLY"
-    _state_human "$free_all"
-    printf ', clean --all %s\n' "$REPLY"
+    _state_size "$free_all"
+    if _state_accessible; then
+        printf ', clean --all frees %s\n' "$REPLY"
+    else
+        printf ', clean --all %s\n' "$REPLY"
+    fi
     ((problems == 0))
 }
 
@@ -873,25 +981,28 @@ state_clean() {
     local total=0 note
     echo "To remove:"
     for i in "${plan[@]}"; do
-        _state_display "$i"
         note=${ST_NOTE[i]}
         [[ ${ST_NAME[i]} == migration-backup ]] && note+=", a backup: cannot be undone"
-        printf '  %-40s' "$REPLY"
-        _state_human "${ST_SIZE[i]}"
-        printf ' %8s' "$REPLY"
-        [[ -n $note ]] && printf '  (%s)' "$note"
-        echo
+        _state_print_plan_entry "$i" "$note"
         total=$((total + ST_SIZE[i]))
     done
-    _state_human "$total"
-    echo "${#plan[@]} items, $REPLY"
+    local size question="Remove these ${#plan[@]} items"
+    _state_size "$total"
+    size=$REPLY
+    if _state_accessible; then
+        ((${#plan[@]} == 1)) && question="Remove this item"
+        vpn_plural "${#plan[@]}" item
+        echo "$REPLY, $size in all"
+    else
+        echo "${#plan[@]} items, $size"
+    fi
     if ((dry == 1)); then
         echo "Dry run: nothing removed"
         return 0
     fi
     if ((all == 1 && yes == 0)); then
         # vpn_ask_yes_no: vpn-colors, sourced by vpn
-        vpn_ask_yes_no "Remove these ${#plan[@]} items" || ask_rc=$?
+        vpn_ask_yes_no "$question" || ask_rc=$?
         case $ask_rc in
             0) ;;
             2)
@@ -931,8 +1042,14 @@ state_clean() {
             esac
         done < <(_state_remove_place "$key" "${idx[@]}")
     done
-    _state_human "$freed"
-    echo "Removed $removed items ($REPLY)"
+    _state_size "$freed"
+    size=$REPLY
+    if _state_accessible; then
+        vpn_plural "$removed" item
+        echo "Removed $REPLY, $size"
+    else
+        echo "Removed $removed items ($size)"
+    fi
     ((failed == 0))
 }
 

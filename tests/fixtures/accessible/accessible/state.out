@@ -1,0 +1,39 @@
+Directories
+  config directory: @T@/home/.config/vpn
+  state directory: @T@/home/.local/state/vpn
+  cache directory: @T@/home/.cache/vpn, not created yet
+  runtime directory: @T@/run/vpn
+
+Settings
+  config/config: 6 bytes, changed 2 hours ago
+  config/locations: 196 bytes, changed 2 hours ago, 4 entries
+  config/vpn-credentials.txt: 4 bytes, changed 2 hours ago
+    Problem with config/vpn-credentials.txt: mode 644, should be 600. Fix: chmod 600 @T@/home/.config/vpn/vpn-credentials.txt
+
+Connection state
+  state/kill_switch.state: 15 bytes, changed 2 hours ago
+  state/last_profile: 75 bytes, changed 2 hours ago
+  state/last_profile.sha256: 65 bytes, changed 2 hours ago
+
+History
+  state/quarantine: 20 bytes, changed 2 hours ago
+  state/throughput.tsv: 44 bytes, changed 2 hours ago
+
+Logs
+  state/vpn_connect.log: 11 bytes, changed 2 hours ago
+  state/vpn_errors.log: 11 bytes, changed 2 hours ago
+  state/vpn_manager.log: 11 bytes, changed 2 hours ago
+
+Caches
+  state/vpn_profiles.cache: 98 bytes, changed 2 hours ago
+
+Locks
+  runtime/vpn_connect.lock: 0 bytes, changed 2 hours ago
+
+Older versions
+  state/openvpn.log: 4 bytes, changed 6 days ago, older version, removed by clean --all
+
+System (root)
+  @T@/sysrun/protonvpn-manager-watch: dead-peer watcher: connected
+
+Total 560 bytes; 1 problem; vpn state clean frees 98 bytes, clean --all frees 135 bytes
