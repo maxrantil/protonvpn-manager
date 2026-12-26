@@ -9,7 +9,8 @@ set -euo pipefail
 # `vpn` reuse the exported decision. When on: NO_COLOR, VPN_ACCESSIBLE_MODE
 # and VPN_ACCESSIBLE_RESOLVED=1 are exported. Root (hooks, the watcher,
 # sudo) ignores the variables and detection: only the flag of its own
-# `vpn --accessible`, or a decision that root `vpn` handed down, count.
+# `vpn --accessible` or `vpn --no-accessible`, or a decision that root `vpn`
+# handed down, count.
 
 # True for a variable set to anything but empty, 0, false or no; false (1)
 # for 0, false or no; 2 for unset or empty. Args: $1 = variable name
@@ -57,7 +58,7 @@ _vpn_accessible_set() {
         NO_COLOR=1
         export VPN_ACCESSIBLE_MODE NO_COLOR
         if [[ ${2:-} == detected ]]; then
-            echo "[INFO] Accessible output is on (screen reader detected); VPN_ACCESSIBLE_MODE=0 turns it off" >&2
+            echo "[INFO] Accessible output is on (screen reader detected); --no-accessible or VPN_ACCESSIBLE_MODE=0 turns it off" >&2
         fi
     fi
     return 0
@@ -68,8 +69,12 @@ vpn_accessible_resolve() {
     local var rc any_off=0
     # The flag counts only when `vpn` set it in this process: an exported
     # one came from the environment
-    if [[ ${_VPN_ACCESSIBLE_FLAG_HERE:-} == 1 && ${_VPN_ACCESSIBLE_FLAG_HERE@a} != *x* ]]; then
-        _vpn_accessible_set 1
+    if [[ ${_VPN_ACCESSIBLE_FLAG_HERE:-} =~ ^[01]$ && ${_VPN_ACCESSIBLE_FLAG_HERE@a} != *x* ]]; then
+        if [[ $_VPN_ACCESSIBLE_FLAG_HERE == 0 ]]; then
+            # A child that decides again must not turn it back on
+            unset VPN_ACCESSIBLE_MODE SCREEN_READER SCREEN_READER_MODE
+        fi
+        _vpn_accessible_set "$_VPN_ACCESSIBLE_FLAG_HERE"
         return 0
     fi
     if [[ $EUID -eq 0 ]]; then
