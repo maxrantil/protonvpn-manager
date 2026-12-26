@@ -330,7 +330,9 @@ for s in vpn-connector vpn-manager; do
 #!/bin/bash
 echo "$s \$* RESOLVED=\${VPN_ACCESSIBLE_RESOLVED:-}" >> "$CALLS"
 echo "$s ARGS:\$* RESOLVED=\${VPN_ACCESSIBLE_RESOLVED:-} MODE=\${VPN_ACCESSIBLE_MODE:-} SR=\${SCREEN_READER:-} SRM=\${SCREEN_READER_MODE:-} NO_COLOR=\${NO_COLOR:-}."
-# STUB_SLOW: seconds the connector takes; STUB_OK: it succeeds
+# STUB_SLOW: seconds the connector takes; STUB_OK: it succeeds;
+# STUB_STOP_SLOW: seconds a disconnect takes
+[[ $s == vpn-manager && \$1 == stop && -n \${STUB_STOP_SLOW:-} ]] && sleep "\$STUB_STOP_SLOW"
 [[ $s == vpn-connector && -n \${STUB_SLOW:-} ]] && sleep "\$STUB_SLOW"
 [[ $s == vpn-manager || -n \${STUB_OK:-} || -e "$WORK/connect-ok" ]]
 EOF
@@ -823,6 +825,8 @@ job inherited accessible 'sleep 15 & victim=$!
     _VPN_PROGRESS_PID=$victim "$BASH" -c "source \"\$BIN/vpn-colors\"; vpn_progress_stop; echo \"[\$_VPN_PROGRESS_PID]\""
     # 143: ended by the TERM here, not by a KILL before it
     { kill "$victim"; wait "$victim"; } 2> /dev/null; echo "ended by $?"'
+job exported accessible 'export _VPN_PROGRESS_PID=""
+    "$BASH" -c "source \"\$BIN/vpn-colors\"; declare -p _VPN_PROGRESS_PID"'
 # The real wait: it survives the timeouts, and the pipe outlives its writer
 job real accessible 'source "$BIN/vpn-colors"; set -e
     vpn_progress_start "Still a"; sleep 2.5; vpn_progress_stop; echo done; sleep 1' _VPN_PROGRESS_INTERVAL=1
@@ -850,6 +854,8 @@ EXIT_PID="$T/pid"
 # The speedtest, its connector slow; for the restore, connected before
 job speedtest accessible 'one() { printf "client\nremote 192.0.2.10 1194\n" > "$LOCATIONS_DIR/$1.ovpn"; }; one se-45
     "$BASH" "$BIN2/vpn-speedtest" --yes se-45' _VPN_PROGRESS_INTERVAL=1 STUB_SLOW=1.5 BIN2="$BIN2"
+job after-result accessible 'printf "client\nremote 192.0.2.10 1194\n" > "$LOCATIONS_DIR/se-45.ovpn"
+    "$BASH" "$BIN2/vpn-speedtest" --yes se-45' _VPN_PROGRESS_INTERVAL=1 STUB_OK=1 STUB_STOP_SLOW=2.5 BIN2="$BIN2"
 job restore accessible 'one() { printf "client\nremote 192.0.2.10 1194\n" > "$LOCATIONS_DIR/$1.ovpn"; }; one se-45; one dk-7
     echo "$LOCATIONS_DIR/dk-7.ovpn" > "$XDG_STATE_HOME/vpn/last_profile"
     "$BASH" "$BIN2/vpn-speedtest" --yes se-45' _VPN_PROGRESS_INTERVAL=1 STUB_SLOW=1.5 STUB_OK=1 STUB_VPN_UP=1 BIN2="$BIN2"
@@ -911,6 +917,7 @@ check "the ticker: ends by itself when its owner is killed" "$(said owner)" is o
 then ended"
 check "an inherited _VPN_PROGRESS_PID is never killed" "$(said inherited)" is inherited "[]
 ended by 143"
+check "an exported empty _VPN_PROGRESS_PID is not passed on" "$(said exported)" is exported 'declare -- _VPN_PROGRESS_PID=""'
 check "the real wait at 1 second: 2 lines in 2.5 seconds, none after stop" "$(said real)" is real "[PROGRESS] Still a: 1 seconds so far
 [PROGRESS] Still a: 2 seconds so far
 done"
@@ -928,7 +935,9 @@ check "the speedtest: a line while a profile is tested" "$(said speedtest)" has 
 check "the speedtest: a line while it reconnects" "$(said restore)" has "$(said restore)" "Reconnecting to dk-7...
 [PROGRESS] Still reconnecting to dk-7: 1 of 60 seconds
 Back on dk-7."
-check "the speedtest: interrupted, it leaves no ticker" "$(said interrupted)" bash -c '[[ $0 == *"rc=124"*"left: []" ]]' "$(said interrupted)"
+check "the speedtest: no line after a profile's result, while it disconnects" "$(said after-result)" \
+    bash -c '[[ $0 == *"Testing se-45"*skipped* && ${0#*skipped} != *Still* ]]' "$(said after-result)"
+check "the speedtest: interrupted, it leaves no ticker" "$(said interrupted)" bash -c '[[ $0 == *"Testing se-99"*"rc=124"*"left: []" ]]' "$(said interrupted)"
 errs=$(cat "$P"/*.err)
 check "no job wrote to stderr (such as a Killed notice)" "$errs" test -z "$errs"
 

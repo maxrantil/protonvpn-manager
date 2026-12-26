@@ -240,6 +240,7 @@ measure_profile() {
     else
         say "== $name"
     fi
+    # Stopped before each result: no "Still testing" may follow one
     vpn_progress_start "Still testing $name"
     CHANGED=1
     if ! run_child /dev/null "$VPN_DIR/vpn-connector" custom "$path"; then
@@ -252,8 +253,10 @@ measure_profile() {
     host=$(url_host "$DOWN_URL")
     ip=$(resolve_ipv4 "$host")
     if [[ -z $tun || -z $ip ]]; then
+        vpn_progress_stop
         say "   no tunnel or no address for $host; skipped"
     elif ! routes_through "$ip" "$tun"; then
+        vpn_progress_stop
         say "   $host does not route through $tun; skipped (nothing measured outside the tunnel)"
     else
         RTT_MS=""
@@ -272,6 +275,7 @@ measure_profile() {
                     up=$MBPS
                 fi
             fi
+            vpn_progress_stop
             throughput_append "$(throughput_now)" "$name" "$down" "$up" "${RTT_MS:-}" ||
                 err "   could not record the result"
             if vpn_accessible_mode; then
@@ -280,11 +284,11 @@ measure_profile() {
                 say "   down ${down} Mbit/s${up:+, up ${up} Mbit/s}"
             fi
         else
+            vpn_progress_stop
             say "   the transfer failed; nothing recorded"
         fi
     fi
     run_child /dev/null "$VPN_DIR/vpn-manager" stop
-    vpn_progress_stop
 }
 
 # Print the medians per profile (last 30 days) and the profiles proposed

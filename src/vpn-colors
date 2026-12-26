@@ -240,7 +240,7 @@ vpn_progress_line() {
 
 # The running ticker's PID. Kept when this file is sourced again, but never
 # taken from the environment: vpn_progress_stop kills it
-if [[ -n ${_VPN_PROGRESS_PID:-} && ${_VPN_PROGRESS_PID@a} == *x* ]]; then
+if [[ -n ${_VPN_PROGRESS_PID+set} && ${_VPN_PROGRESS_PID@a} == *x* ]]; then
     unset _VPN_PROGRESS_PID
 fi
 : "${_VPN_PROGRESS_PID:=}"
