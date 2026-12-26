@@ -91,8 +91,10 @@ check "FAILOVER_SERVERS: 011 is still above its maximum" 3 "$(failover_servers 0
 check "LATENCY_CACHE_MAX_AGE: 0 still means no cache" 0 "$(country_cache_age 0 2>&1)"
 
 echo -e "${T_BLUE}Settings in the environment${T_NC}"
-# Stubs that say what they were given: xargs its -P, ping its -c, timeout its limit
-printf '#!/bin/bash\nwhile [[ $1 != -P ]]; do shift; done\necho "$2" > "%s/jobs"\n' "$WORK" > "$WORK/bin/xargs"
+# Stubs that say what they were given: xargs its -P, ping its -c, timeout its
+# limit. xargs reads its input to the end: where SIGPIPE is ignored, as in
+# CI, its writer would report a broken pipe
+printf '#!/bin/bash\nwhile [[ $1 != -P ]]; do shift; done\necho "$2" > "%s/jobs"\ncat > /dev/null\n' "$WORK" > "$WORK/bin/xargs"
 printf '#!/bin/bash\nwhile [[ $1 != -c ]]; do shift; done\necho "$2" >> "%s/pings"\nexit 1\n' "$WORK" > "$WORK/bin/ping"
 printf '#!/bin/bash\necho "$1" >> "%s/limits"\nshift\n[[ $1 == ping ]] && "$@"\nexit 1\n' "$WORK" > "$WORK/bin/timeout"
 chmod +x "$WORK/bin"/*
