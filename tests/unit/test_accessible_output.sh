@@ -58,6 +58,7 @@ cat > "$STUBS/pgrep" << EOF
 #!/bin/sh
 echo "pgrep \$*" >> "$CALLS"
 [ -f "$WORK/orca" ] && case "\$*" in *orca*) exit 0 ;; esac
+[ -n "\$STUB_VPN_UP" ] && case "\$*" in *openvpn*) exit 0 ;; esac
 exit 1
 EOF
 cat > "$STUBS/gsettings" << EOF
@@ -329,7 +330,9 @@ for s in vpn-connector vpn-manager; do
 #!/bin/bash
 echo "$s \$* RESOLVED=\${VPN_ACCESSIBLE_RESOLVED:-}" >> "$CALLS"
 echo "$s ARGS:\$* RESOLVED=\${VPN_ACCESSIBLE_RESOLVED:-} MODE=\${VPN_ACCESSIBLE_MODE:-} SR=\${SCREEN_READER:-} SRM=\${SCREEN_READER_MODE:-} NO_COLOR=\${NO_COLOR:-}."
-[[ $s == vpn-manager || -e "$WORK/connect-ok" ]]
+# STUB_SLOW: seconds the connector takes; STUB_OK: it succeeds
+[[ $s == vpn-connector && -n \${STUB_SLOW:-} ]] && sleep "\$STUB_SLOW"
+[[ $s == vpn-manager || -n \${STUB_OK:-} || -e "$WORK/connect-ok" ]]
 EOF
     chmod +x "$BIN2/$s"
 done
@@ -726,6 +729,221 @@ chmod +x "$T/fakes"/*
 noterm env PATH="$T/fakes:$STUBS:/usr/bin:/bin" "$BASH" "$BIN2/vpn-speedtest" --yes se-45.protonvpn.udp dk-7.protonvpn.udp
 check "the speedtest skips a profile whose lookup fails and goes on to the next" "rc=$RC $OUT $ERR" \
     bash -c '[[ $(grep -c "no tunnel or no address" <<< "$0") -eq 2 && $1 -eq 2 ]]' "$OUT" "$(grep -c '^vpn-connector custom ' "$CALLS")"
+
+# --- 6. Progress during long waits (D5, criterion 6) ----------------------------
+echo -e "${T_BLUE}Progress during long waits${T_NC}"
+P="$WORK/progress"
+mkdir -p "$P"
+# job <name> <mode> <script> [NAME=value...]: runs the snippet beside the other
+# jobs, in its own case; stdout in $P/<name>, stderr in $P/<name>.err
+job() {
+    local name=$1 mode=$2 script=$3
+    shift 3
+    fresh_in "$mode"
+    ENVV+=("$@")
+    timeout 20 "${ENVV[@]}" "$BASH" -c "$script" > "$P/$name" 2> "$P/$name.err" &
+}
+# said <job>: its output
+said() { cat "$P/$1"; }
+# is <job> <wanted output>
+is() { [[ $(said "$1") == "$2" ]]; }
+
+job interval normal 'source "$BIN/vpn-colors"
+    for v in "" 2 60 61 08 0 -1 abc 100; do _VPN_PROGRESS_INTERVAL=$v; vpn_progress_interval; printf "%s " "$REPLY"; done'
+job line normal 'source "$BIN/vpn-colors"; vpn_progress_line "Still a" 12; vpn_progress_line "Still b" 12 60
+    vpn_progress_line "Still c" 12 35 "attempt 1 of 3"; vpn_progress_line "Still d" 36 35'
+
+# The connect loop. SECONDS is made an ordinary variable that each sleep
+# moves on by 1, so the lines are exact. STAGES: "<poll>:<status> ..."
+LOOP='source "$BIN/vpn-connector" > /dev/null 2>&1; set +e
+    unset SECONDS; SECONDS=0
+    sleep() { SECONDS=$((SECONDS + 1)); }
+    connector_config_value() { echo "${LIMIT:-30}"; }
+    check_authentication_failure() { :; }
+    check_connection_progress() {
+        local s
+        for s in $STAGES; do [[ $poll == "${s%:*}" ]] && { echo "${s#*:}"; return; }; done
+        echo in_progress
+    }
+    monitor_connection_establishment_with_backoff se-45 $ATTEMPTS; echo "rc=$?"'
+job loop accessible "$LOOP" _VPN_PROGRESS_INTERVAL=2 STAGES="7:connected" ATTEMPTS="1 3"
+job loop-stage accessible "$LOOP" _VPN_PROGRESS_INTERVAL=2 STAGES="3:configuring 9:connected" ATTEMPTS="2 3"
+job loop-short accessible "$LOOP" _VPN_PROGRESS_INTERVAL=60 LIMIT=5 STAGES="" ATTEMPTS="1 1"
+job loop-plain accessible "$LOOP" _VPN_PROGRESS_INTERVAL=2 STAGES="3:connected" ATTEMPTS=""
+job loop-normal normal "$LOOP" _VPN_PROGRESS_INTERVAL=2 STAGES="7:connected" ATTEMPTS="1 3"
+
+# The ticker, each wait released by a line written to a FIFO
+TICK='source "$BIN/vpn-colors"; set +e
+    mkfifo "$T/ticks"; exec 9<> "$T/ticks"
+    _vpn_progress_wait() { read -r <&9; }
+    alive() { kill -0 "$1" 2> /dev/null; }
+    lines() { grep -c PROGRESS "$T/out"; }
+    # until <count>: at most 5 seconds for the ticker to print that many
+    until_lines() { local i; for ((i = 0; i < 100; i++)); do (($(lines) >= $1)) && return; sleep 0.05; done; }
+    : > "$T/out"
+'
+job ticks accessible "$TICK"'
+    vpn_progress_start "Still a" 60 > "$T/out"
+    sleep 0.2; echo "before a tick: $(lines)"
+    printf "\n\n\n" >&9; until_lines 3
+    vpn_progress_stop; echo "stop: $? pid: [$_VPN_PROGRESS_PID]"
+    printf "\n" >&9; sleep 0.2; echo "after stop: $(lines)"
+    sed "s/: [0-9]* of/: N of/" "$T/out" | sort -u
+    vpn_progress_stop; echo "stop again: $?"'
+job function accessible "$TICK"'
+    f() { vpn_progress_start "Still a" > "$T/out"; }
+    f; pid=$_VPN_PROGRESS_PID; alive "$pid" && echo started
+    source "$BIN/vpn-colors"; set +e
+    vpn_progress_stop; alive "$pid" || echo stopped
+    echo "children: [$(cat /proc/$$/task/$$/children)]"'
+job second accessible "$TICK"'
+    vpn_progress_start "Still a" > "$T/out"; one=$_VPN_PROGRESS_PID; alive "$one" && echo one
+    vpn_progress_start "Still b" > "$T/out"; alive "$one" || echo "one at a time"
+    vpn_progress_stop'
+job normal-mode normal 'source "$BIN/vpn-colors"; set +e
+    vpn_progress_start "Still a"; echo "rc=$? pid=[$_VPN_PROGRESS_PID] children=[$(cat /proc/$$/task/$$/children)]"; vpn_progress_stop; echo "stop=$?"'
+job ignored-term accessible 'source "$BIN/vpn-colors"; set +e
+    trap "" INT TERM HUP
+    vpn_progress_start "Still a"; pid=$_VPN_PROGRESS_PID; sleep 0.2
+    kill -TERM "$pid"; kill -0 "$pid" && echo "TERM is ignored"
+    t0=${EPOCHREALTIME/./}; vpn_progress_stop; t1=${EPOCHREALTIME/./}
+    ((t1 - t0 < 500000)) && echo fast
+    kill -0 "$pid" 2> /dev/null || echo stopped'
+job locks accessible 'source "$BIN/vpn-colors"; set +e
+    exec 7> "$T/l7" 200> "$T/l200" 201> "$T/l201"; flock -n 7; flock -n 200; flock -n 201
+    vpn_progress_start "Still a"; sleep 0.2
+    exec 7>&- 200>&- 201>&-
+    kill -0 "$_VPN_PROGRESS_PID" && for l in l7 l200 l201; do flock -n "$T/$l" true && echo "$l free"; done
+    vpn_progress_stop'
+job owner accessible '"$BASH" -c "source \"\$BIN/vpn-colors\"; vpn_progress_start \"Still a\" > /dev/null; echo \$_VPN_PROGRESS_PID > \"\$T/pid\"; kill -KILL \$\$"  2> /dev/null
+    pid=$(cat "$T/pid"); kill -0 "$pid" 2> /dev/null && echo "outlived its owner"
+    for ((i = 0; i < 60; i++)); do kill -0 "$pid" 2> /dev/null || { echo "then ended"; break; }; sleep 0.05; done' _VPN_PROGRESS_INTERVAL=1
+job inherited accessible 'sleep 15 & victim=$!
+    _VPN_PROGRESS_PID=$victim "$BASH" -c "source \"\$BIN/vpn-colors\"; vpn_progress_stop; echo \"[\$_VPN_PROGRESS_PID]\""
+    kill -0 "$victim" && echo "not killed"; kill "$victim"'
+# The real wait: it survives the timeouts, and the pipe outlives its writer
+job real accessible 'source "$BIN/vpn-colors"; set -e
+    vpn_progress_start "Still a"; sleep 2.5; vpn_progress_stop; echo done; sleep 1' _VPN_PROGRESS_INTERVAL=1
+job budget accessible 'source "$BIN/vpn-colors"; set +e
+    vpn_progress_start "Still a"; sleep 1
+    t0=${EPOCHREALTIME/./}; vpn_progress_stop; t1=${EPOCHREALTIME/./}; ((t1 - t0 < 500000)) && echo fast' _VPN_PROGRESS_INTERVAL=5
+
+# The three latency checks: a line while the check runs, none once it is done
+LATENCY='source "$BIN/vpn-connector" > /dev/null 2>&1; set +e
+    find_profiles_by_country() { printf "/x/ch-se-1.ovpn\n/x/ch-se-2.ovpn\n"; }
+    detect_secure_core_profiles() { find_profiles_by_country; }
+    connector_config_value() { echo "$2"; }
+    select_fastest_profile() { cat > /dev/null; sleep 1.5; [[ -z ${NONE:-} ]] && echo /x/ch-se-1.ovpn; }
+    after() { echo "ticker: [$_VPN_PROGRESS_PID]"; }
+    connect_with_failover() { cat > /dev/null; after; }; connect_random() { after; }; connect_to_profile() { after; }
+    $CALL; after'
+for call in "connect_by_country" "best_server_connect full" "secure_core_connect"; do
+    job "latency-${call%% *}" accessible "$LATENCY" _VPN_PROGRESS_INTERVAL=1 CALL="$call"
+    job "latency-none-${call%% *}" accessible "$LATENCY" _VPN_PROGRESS_INTERVAL=1 CALL="$call" NONE=1
+done
+job connector-exit accessible 'source "$BIN/vpn-connector" > /dev/null 2>&1
+    vpn_progress_start "Still a"; echo "$_VPN_PROGRESS_PID" > "$T/pid"; exit 3' _VPN_PROGRESS_INTERVAL=5
+EXIT_PID="$T/pid"
+
+# The speedtest, its connector slow; for the restore, connected before
+job speedtest accessible 'one() { printf "client\nremote 192.0.2.10 1194\n" > "$LOCATIONS_DIR/$1.ovpn"; }; one se-45
+    "$BASH" "$BIN2/vpn-speedtest" --yes se-45' _VPN_PROGRESS_INTERVAL=1 STUB_SLOW=1.5 BIN2="$BIN2"
+job restore accessible 'one() { printf "client\nremote 192.0.2.10 1194\n" > "$LOCATIONS_DIR/$1.ovpn"; }; one se-45; one dk-7
+    echo "$LOCATIONS_DIR/dk-7.ovpn" > "$XDG_STATE_HOME/vpn/last_profile"
+    "$BASH" "$BIN2/vpn-speedtest" --yes se-45' _VPN_PROGRESS_INTERVAL=1 STUB_SLOW=1.5 STUB_OK=1 STUB_VPN_UP=1 BIN2="$BIN2"
+# TERM, not INT: a suite started in the background ignores INT, and both run
+# on_exit. --foreground: only the speedtest gets it, not its ticker
+job interrupted accessible 'printf "client\nremote 192.0.2.10 1194\n" > "$LOCATIONS_DIR/se-45.ovpn"
+    timeout --foreground -s TERM 1.5 "$BASH" "$BIN2/vpn-speedtest" --yes se-45; echo "rc=$?"
+    echo "left: [$(/usr/bin/pgrep -f "$BIN2/vpn-speedtest --yes se-45" | grep -vx $$)]"' _VPN_PROGRESS_INTERVAL=10 STUB_SLOW=8 BIN2="$BIN2"
+wait
+
+check "the interval: 1 to 60 without a leading zero, otherwise 10" "$(said interval)" is interval "10 2 60 10 10 10 10 10 10 "
+check "a progress line: with and without a limit, extra words, never past the limit" "$(said line)" is line \
+    "[PROGRESS] Still a: 12 seconds so far
+[PROGRESS] Still b: 12 of 60 seconds
+[PROGRESS] Still c: 12 of 35 seconds, attempt 1 of 3
+[PROGRESS] Still d: 35 of 35 seconds"
+START="[INFO] VPN connection starting: Initializing connection...
+[PROGRESS] VPN connection in progress: Establishing connection"
+UP="[SUCCESS] VPN connection established: Connected
+rc=0"
+check "connecting: one line per interval, with the attempt" "$(said loop)" is loop "$START
+[PROGRESS] Still connecting to se-45: 2 of 30 seconds, attempt 1 of 3
+[PROGRESS] Still connecting to se-45: 4 of 30 seconds, attempt 1 of 3
+[PROGRESS] Still connecting to se-45: 6 of 30 seconds, attempt 1 of 3
+$UP"
+check "connecting: a stage line moves the next progress line on" "$(said loop-stage)" is loop-stage "$START
+[PROGRESS] Still connecting to se-45: 2 of 30 seconds, attempt 2 of 3
+[PROGRESS] VPN connection in progress: Configuring tunnel
+[PROGRESS] Still connecting to se-45: 5 of 30 seconds, attempt 2 of 3
+[PROGRESS] Still connecting to se-45: 7 of 30 seconds, attempt 2 of 3
+$UP"
+check "connecting: a wait shorter than the interval prints none" "$(said loop-short)" is loop-short "$START
+rc=2"
+check "connecting: without attempt numbers, the line leaves them out" "$(said loop-plain)" is loop-plain "$START
+[PROGRESS] Still connecting to se-45: 2 of 30 seconds
+$UP"
+check "connecting: normal mode prints none" "$(said loop-normal)" bash -c '[[ $0 == *"rc=0" && $0 != *Still* ]]' "$(said loop-normal)"
+check "the ticker: one line per tick, none before a tick or after stop" "$(said ticks)" is ticks "before a tick: 0
+stop: 0 pid: []
+after stop: 3
+[PROGRESS] Still a: N of 60 seconds
+stop again: 0"
+check "the ticker: started in a function, vpn-colors sourced again: stopped, no child left" "$(said function)" is function "started
+stopped
+children: []"
+check "the ticker: a second start stops the first" "$(said second)" is second "one
+one at a time"
+check "the ticker: normal mode starts nothing" "$(said normal-mode)" is normal-mode "rc=0 pid=[] children=[]
+stop=0"
+check "the ticker: with TERM ignored, stop still works at once" "$(said ignored-term)" is ignored-term "TERM is ignored
+fast
+stopped"
+check "the ticker: holds none of the locks" "$(said locks)" is locks "l7 free
+l200 free
+l201 free"
+check "the ticker: ends by itself when its owner is killed" "$(said owner)" is owner "outlived its owner
+then ended"
+check "an inherited _VPN_PROGRESS_PID is never killed" "$(said inherited)" is inherited "[]
+not killed"
+check "the real wait at 1 second: 2 lines in 2.5 seconds, none after stop" "$(said real)" is real "[PROGRESS] Still a: 1 seconds so far
+[PROGRESS] Still a: 2 seconds so far
+done"
+check "a wait shorter than the interval: no line, and stop is fast" "$(said budget)" is budget "fast"
+for call in connect_by_country best_server_connect secure_core_connect; do
+    for j in "latency-$call" "latency-none-$call"; do
+        check "$j: one line during the check, no ticker afterwards" "$(said "$j")" \
+            bash -c '[[ $(grep -c "^\[PROGRESS\] Still checking latency: 1 seconds so far$" <<< "$0") -eq 1 && $0 == *"ticker: []"* && $0 != *"ticker: ["[0-9]* ]]' "$(said "$j")"
+    done
+done
+check "the connector's exit stops the ticker" "" bash -c '[[ -s $0 ]] && ! kill -0 "$(cat "$0")" 2> /dev/null' "$EXIT_PID"
+check "the speedtest: a line while a profile is tested" "$(said speedtest)" has "$(said speedtest)" "Testing se-45
+[PROGRESS] Still testing se-45: 1 seconds so far
+   could not connect; skipped"
+check "the speedtest: a line while it reconnects" "$(said restore)" has "$(said restore)" "Reconnecting to dk-7...
+[PROGRESS] Still reconnecting to dk-7: 1 of 60 seconds
+Back on dk-7."
+check "the speedtest: interrupted, it leaves no ticker" "$(said interrupted)" bash -c '[[ $0 == *"rc=124"*"left: []" ]]' "$(said interrupted)"
+errs=$(cat "$P"/*.err)
+check "no job wrote to stderr (such as a Killed notice)" "$errs" test -z "$errs"
+
+# Three lines without brackets (approved 2026-12-26)
+SKIP="Skipping the state directory @T@/home/.local/state/vpn: mode 755, should be 700"
+for mode in normal accessible; do
+    fresh_in "$mode"
+    chmod 755 "$S"
+    out=$(run "$BASH" "$BIN/vpn" state clean --dry-run)
+    want="$SKIP (chmod 700 @T@/home/.local/state/vpn)"
+    [[ $mode == accessible ]] && want="$SKIP. Fix: chmod 700 @T@/home/.local/state/vpn"
+    check "$mode: vpn state clean says which directory it skips" "$out" grep -qxF "$want" <<< "$out"
+    fresh_in "$mode"
+    one_profile
+    out=$(run "$BASH" "$BIN2/vpn-speedtest" --yes se-45.protonvpn.udp)
+    want="Measuring through the tunnel (the network drops between profiles)..."
+    [[ $mode == accessible ]] && want="Measuring through the tunnel; the network drops between profiles..."
+    check "$mode: the speedtest says the network drops" "$out" grep -qxF "$want" <<< "$out"
+done
 
 echo ""
 echo -e "${T_BLUE}Results: $TESTS_PASSED/$TESTS_RUN passed${T_NC}"
