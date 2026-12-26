@@ -31,6 +31,11 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 export HOME="$WORK/home" XDG_RUNTIME_DIR="$WORK/run" XDG_STATE_HOME="$WORK/home/.local/state"
 export VPN_CONFIG_DIR="$HOME/.config/vpn" LOCATIONS_DIR="$HOME/.config/vpn/locations" NO_COLOR=1 VPN_ACCESSIBLE_MODE=0
+# In this locale [0-9] matches a superscript 2 as well; not in C.UTF-8. Where
+# it isn't installed, the checks with 1² prove less
+if locale -a 2> /dev/null | grep -qix 'en_US.utf-\?8'; then
+    export LC_ALL=en_US.UTF-8
+fi
 CONFIG="$VPN_CONFIG_DIR/config"
 CACHE="$XDG_STATE_HOME/vpn/vpn_performance.cache"
 mkdir -p "$LOCATIONS_DIR" "$XDG_RUNTIME_DIR" "$XDG_STATE_HOME/vpn" "$WORK/bin"
@@ -97,6 +102,7 @@ latency() {
     PATH="$WORK/bin:$PATH" "$BASH" "$SRC/best-vpn-profile" "$@" > /dev/null
 }
 jobs_used() {
+    : > "$WORK/jobs"
     VPN_LATENCY_JOBS=$1 latency rank <<< "$LOCATIONS_DIR/se-1.ovpn" 2>&1 | grep -v '^Note: no server answered ping'
     cat "$WORK/jobs"
 }
@@ -158,7 +164,8 @@ hook() {
         DEFAULT_COOLDOWN=30 DEFAULT_MAX_ATTEMPTS=3 DEFAULT_GRACE=0
         user_cat() { cat "$1"; }; log_event() { :; }
         eval "$(sed -n "/^load_config() {/,/^}/p; /^check_cooldown() {/,/^}/p" "$0")"
-        load_config; check_cooldown && echo allowed || echo stopped' "$HOOK" 2>&1
+        load_config; [[ -n ${SHOW:-} ]] && { echo "${!SHOW}"; exit; }
+        check_cooldown && echo allowed || echo stopped' "$HOOK" 2>&1
 }
 check "cooldown 090, 80 seconds ago: stopped" stopped "$(hook AUTO_RECONNECT_COOLDOWN=090 80 1)"
 check "cooldown 0100, 80 seconds ago: stopped (octal: 64)" stopped "$(hook AUTO_RECONNECT_COOLDOWN=0100 80 1)"
@@ -167,6 +174,11 @@ check "cooldown 1²: the default 30" stopped "$(hook AUTO_RECONNECT_COOLDOWN="1�
 check "at most 08 attempts, 8 made: stopped" stopped "$(hook AUTO_RECONNECT_MAX_ATTEMPTS=08 60 8)"
 check "at most 010 attempts, 9 made: allowed (octal: 8)" allowed "$(hook AUTO_RECONNECT_MAX_ATTEMPTS=010 60 9)"
 check "at most 010 attempts, 10 made: stopped" stopped "$(hook AUTO_RECONNECT_MAX_ATTEMPTS=010 60 10)"
+# AUTO_RECONNECT_GRACE is refused with a leading zero, not converted
+export SHOW=GRACE
+check "grace 45 is 45" 45 "$(hook AUTO_RECONNECT_GRACE=45 60 1)"
+check "grace 045: the default" 0 "$(hook AUTO_RECONNECT_GRACE=045 60 1)"
+check "grace 1²: the default" 0 "$(hook AUTO_RECONNECT_GRACE="1²" 60 1)"
 
 echo ""
 echo -e "${T_BLUE}Results: $TESTS_PASSED/$TESTS_RUN passed${T_NC}"

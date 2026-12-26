@@ -338,13 +338,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A number setting with a leading zero is read as decimal** (#414): `010`
-  is 10 and `08` is 8. Bash read them as octal, so `CONNECT_TIMEOUT=010`
-  waited 8 seconds, and `08` printed a bash error and gave the default. In
-  the auto-reconnect hook, `08` or `09` switched the cooldown or the attempt
-  limit off. Also `FAILOVER_SERVERS`, `LATENCY_CACHE_MAX_AGE`, the
+- **Number settings with a leading zero are read as decimal** (#414): `010`
+  is 10 and `08` is 8. Bash read them as octal: `CONNECT_TIMEOUT=010` waited
+  8 seconds, and `08` printed a bash error and gave the default. In the
+  auto-reconnect hook, `08` or `09` switched the cooldown
+  (`AUTO_RECONNECT_COOLDOWN`) or the attempt limit
+  (`AUTO_RECONNECT_MAX_ATTEMPTS`) off; if you installed the hook, install it
+  again. The other settings: `FAILOVER_SERVERS`, `LATENCY_CACHE_MAX_AGE`, the
   `VPN_LATENCY_*` variables, `SPEEDTEST_SECONDS` and `best-vpn-profile rank
-  --max-age`. If you installed the hook by hand, install it again.
+  --max-age`.
 - **Questions without a terminal** (#403):
   - `vpn speedtest --all` says why it didn't start, on stderr, and names
     `--yes`;

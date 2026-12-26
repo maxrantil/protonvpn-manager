@@ -186,7 +186,7 @@ load_config() {
     COOLDOWN=$((10#$COOLDOWN))
     MAX_ATTEMPTS=$((10#$MAX_ATTEMPTS))
     # 0-600, written plainly (no leading zero, which bash reads as octal)
-    if [[ ! $GRACE =~ ^(0|[1-9][0-9]{0,2})$ ]] || ((GRACE > 600)); then
+    if [[ ! $GRACE =~ ^(0|[123456789][0123456789]{0,2})$ ]] || ((GRACE > 600)); then
         GRACE="$DEFAULT_GRACE"
     fi
 }
