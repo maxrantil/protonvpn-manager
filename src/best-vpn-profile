@@ -20,11 +20,22 @@ PING_COUNT="${VPN_LATENCY_PINGS:-3}"        # echo requests per server
 TCP_TIMEOUT="${VPN_LATENCY_TCP_TIMEOUT:-2}" # seconds for the TCP fallback
 FAST_MAX_AGE=7200                           # `best` reuses results newer than this (= PERF_CACHE_MAX_AGE in vpn-utils)
 
+# Set REPLY to a number as plain decimal: 010 is 10, where bash arithmetic
+# would read octal (#414). Fails, with REPLY empty, for anything else.
+plain_number() {
+	REPLY=""
+	[[ $1 =~ ^[0123456789]{1,9}$ ]] || return 1
+	REPLY=$((10#$1))
+}
+
 # Validate tunables
-[[ $JOBS =~ ^[0-9]+$ && $JOBS -ge 1 ]] || JOBS=16
-[[ $PING_COUNT =~ ^[0-9]+$ && $PING_COUNT -ge 1 ]] || PING_COUNT=3
+plain_number "$JOBS" && ((REPLY >= 1)) || REPLY=16
+JOBS=$REPLY
+plain_number "$PING_COUNT" && ((REPLY >= 1)) || REPLY=3
+PING_COUNT=$REPLY
 # `timeout 0` means "no timeout": require at least 1 second
-[[ $TCP_TIMEOUT =~ ^[0-9]+$ && $TCP_TIMEOUT -ge 1 ]] || TCP_TIMEOUT=2
+plain_number "$TCP_TIMEOUT" && ((REPLY >= 1)) || REPLY=2
+TCP_TIMEOUT=$REPLY
 
 # Cache format (one line per profile, tab separated):
 #   <epoch> <rtt_ms> <method> <profile_path>
@@ -288,10 +299,11 @@ case "${1:-}" in
 		max_age=0
 		if [[ ${2:-} == "--max-age" ]]; then
 			max_age="${3:-0}"
-			[[ $max_age =~ ^[0-9]+$ ]] || {
+			plain_number "$max_age" || {
 				echo "Invalid --max-age: $max_age" >&2
 				exit 1
 			}
+			max_age=$REPLY
 		fi
 		rank_profiles "$max_age"
 		;;

@@ -179,10 +179,14 @@ load_config() {
 
     # Security: these come from a user-writable file and are used in bash
     # arithmetic as root, where a value like 'a[$(cmd)]' would execute.
-    [[ "$COOLDOWN" =~ ^[0-9]{1,6}$ ]] || COOLDOWN="$DEFAULT_COOLDOWN"
-    [[ "$MAX_ATTEMPTS" =~ ^[0-9]{1,4}$ ]] || MAX_ATTEMPTS="$DEFAULT_MAX_ATTEMPTS"
+    [[ "$COOLDOWN" =~ ^[0123456789]{1,6}$ ]] || COOLDOWN="$DEFAULT_COOLDOWN"
+    [[ "$MAX_ATTEMPTS" =~ ^[0123456789]{1,4}$ ]] || MAX_ATTEMPTS="$DEFAULT_MAX_ATTEMPTS"
+    # 10#: 010 is 10, not octal. An 08 made the comparisons below fail,
+    # which switched the cooldown or the limit off (#414)
+    COOLDOWN=$((10#$COOLDOWN))
+    MAX_ATTEMPTS=$((10#$MAX_ATTEMPTS))
     # 0-600, written plainly (no leading zero, which bash reads as octal)
-    if [[ ! $GRACE =~ ^(0|[1-9][0-9]{0,2})$ ]] || ((GRACE > 600)); then
+    if [[ ! $GRACE =~ ^(0|[123456789][0123456789]{0,2})$ ]] || ((GRACE > 600)); then
         GRACE="$DEFAULT_GRACE"
     fi
 }
