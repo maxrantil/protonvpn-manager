@@ -1,0 +1,14 @@
+[0;36m[1m╔════════════════════════════════════════╗[0m
+[0;36m[1m║           VPN Status Report            ║[0m
+[0;36m[1m╚════════════════════════════════════════╝[0m
+
+[0;32m[1m[OK][0m [0;32m✓ VPN Status: CONNECTED[0m
+  Process ID: 4242
+  Interface: tun0
+  VPN IP: 10.96.0.26
+  Gateway: 10.96.0.1
+  Uptime: 01:02
+
+  DNS guard: on
+  Active tunnels: 1
+  External IP: 203.0.113.7

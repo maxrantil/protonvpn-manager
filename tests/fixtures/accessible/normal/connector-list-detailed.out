@@ -1,0 +1,6 @@
+[1;36mAvailable VPN Profiles:[0m
+  1   ch-se-01.protonvpn.udp         192.0.2.12      (CH → SE) [SECURE CORE]
+  2   dk-7.protonvpn.udp             N/A             (DK)
+  3   se-45.protonvpn.udp            192.0.2.10      (SE)
+  4   se-46.protonvpn.udp            192.0.2.11      (SE) [quarantined]
+[1;90mTotal: 4 profiles[0m

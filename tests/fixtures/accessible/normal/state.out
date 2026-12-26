@@ -1,0 +1,39 @@
+Directories
+  config   @T@/home/.config/vpn
+  state    @T@/home/.local/state/vpn
+  cache    @T@/home/.cache/vpn (not created yet)
+  runtime  @T@/run/vpn
+
+Settings
+  config/config                                  6B    2h
+  config/locations                             196B    2h  (4 entries)
+  config/vpn-credentials.txt                     4B    2h
+    ! mode 644, should be 600: chmod 600 @T@/home/.config/vpn/vpn-credentials.txt
+
+Connection state
+  state/kill_switch.state                       15B    2h
+  state/last_profile                            75B    2h
+  state/last_profile.sha256                     65B    2h
+
+History
+  state/quarantine                              20B    2h
+  state/throughput.tsv                          44B    2h
+
+Logs
+  state/vpn_connect.log                         11B    2h
+  state/vpn_errors.log                          11B    2h
+  state/vpn_manager.log                         11B    2h
+
+Caches
+  state/vpn_profiles.cache                      98B    2h
+
+Locks
+  runtime/vpn_connect.lock                       0B    2h
+
+Older versions
+  state/openvpn.log                              4B    6d  (older version, removed by clean --all)
+
+System (root)
+  @T@/sysrun/protonvpn-manager-watch (dead-peer watcher: connected)
+
+Total 560B; 1 problem; vpn state clean frees 98B, clean --all 135B
