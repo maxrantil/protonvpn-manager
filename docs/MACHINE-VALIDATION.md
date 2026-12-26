@@ -922,36 +922,53 @@ connected beyond one failed authentication.
 ## 17. Accessible output by ear (#403)
 
 PRD-ACCESSIBLE-OUTPUT success criterion 8. Listen with Orca, or pipe a
-command to `espeak`: `vpn --accessible state 2>&1 | espeak`. Step 3 and 4
-drop the connection.
+command to `espeak`: `vpn --accessible state 2>&1 | espeak`. Steps 4
+and 5 drop the connection.
 
-1. [ ] `vpn --accessible state`: every line makes sense on its own, without
+1. [ ] Install the current version (`vpn` is the installed copy), and check
+   that it has the new flag:
+
+   ```bash
+   git checkout master && git pull && ./install.sh
+   vpn help | grep -- --no-accessible
+   ```
+
+2. [ ] `vpn --accessible state`: every line makes sense on its own, without
    counting columns; sizes and ages are words ("2.2 kilobytes, changed 6
    days ago"); no bracket or punctuation gets in the way.
-2. [ ] `vpn --accessible speedtest --report`: each profile's line says what
-   each number is. (No measurements yet: it says so. Step 4 makes some.)
-3. [ ] A connect to a slow or unreachable profile, with progress lines. A
+3. [ ] `vpn --accessible speedtest --report`: each profile's line says what
+   each number is. (No measurements yet: it says so. Step 5 makes some.)
+4. [ ] A connect to a slow or unreachable profile, with progress lines. A
    copy of the settings, so yours stay as they are:
 
    ```bash
    vpn disconnect
-   t=$(mktemp -d) && command cp -a ~/.config/vpn/. "$t/"
-   echo 'CONNECT_TIMEOUT=20' >> "$t/config"
+   t=$(mktemp -d) && command cp -aL ~/.config/vpn/. "$t/"
+   printf '\nCONNECT_TIMEOUT=20\n' >> "$t/config"
    p=$(ls "$t"/locations/*.ovpn | head -1)
    sed -i -E 's/^remote .*/remote 192.0.2.1 1194/' "$p"
-   VPN_CONFIG_DIR="$t" vpn --accessible custom "$p"
+   VPN_CONFIG_DIR="$t" vpn --accessible custom "$p"   # espeak: add 2>&1 | espeak
    rm -rf "$t"
    ```
 
-   "Still connecting to ..., 10 of 20 seconds, attempt 1 of 3" is read
-   while it waits, and never right after another line. After it fails, no
-   line comes after the prompt is back.
-4. [ ] `vpn --accessible speedtest <profile>`: "Still testing" is read
-   during the test; Ctrl-C in the middle restores the connection and
-   nothing is read afterwards.
-5. [ ] The bracketed words (`[PROGRESS]`, `[INFO]`) are fine to listen to.
+   It takes over a minute (3 attempts). "Still connecting to ..., 10 of 20
+   seconds, attempt 1 of 3" is read about 10 seconds after the line before
+   it, and the count starts again for attempts 2 and 3. After the last
+   failure, no line comes once the prompt is back.
+5. [ ] Connect first (`vpn connect`), then test another profile and press
+   Ctrl-C in the middle. With espeak, keep it alive through the Ctrl-C:
+
+   ```bash
+   vpn --accessible speedtest <profile>
+   vpn --accessible speedtest <profile> 2>&1 | (trap '' INT; exec espeak)
+   ```
+
+   "Still testing ..." is read during the test. After Ctrl-C,
+   "Reconnecting to ..." and "Back on ..." are read ("Still reconnecting to
+   ..." too, if it takes 10 seconds), and then nothing more.
+6. [ ] The bracketed words (`[PROGRESS]`, `[INFO]`) are fine to listen to.
    If they get in the way, say so: they were kept on purpose (PRD Q7).
-6. [ ] `vpn --accessible state --no-accessible`: the normal table.
+7. [ ] `vpn --accessible state --no-accessible`: the normal table.
 
 ## Running the test suite on this machine
 
