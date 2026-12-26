@@ -228,6 +228,7 @@ run_unit_tests() {
         unit/test_color_output.sh
         unit/test_accessible_mode.sh
         unit/test_accessible_output.sh
+        unit/test_number_settings.sh
         unit/test_root_user_files.sh
         unit/test_dns_guard.sh
         unit/test_dns_mismatch.sh
