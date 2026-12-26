@@ -66,6 +66,9 @@ jobs:
     name: Build Release Artifacts
     runs-on: ubuntu-latest
     needs: [validate-tag, run-tests]
+    # Step conditions cannot read the secrets context; a job-level env can
+    env:
+      HAS_GPG_KEY: ${{ secrets.GPG_PRIVATE_KEY != '' }}  # gitleaks:allow
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -84,7 +87,7 @@ jobs:
           git-chglog --version
 
       - name: Setup GPG for signing (if configured)
-        if: ${{ secrets.GPG_PRIVATE_KEY != '' }}  # gitleaks:allow
+        if: env.HAS_GPG_KEY == 'true'
         run: |
           echo "${{ secrets.GPG_PRIVATE_KEY }}" | gpg --import --batch --yes  # gitleaks:allow
           echo "${{ secrets.GPG_PASSPHRASE }}" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --quick-add-uid "$(gpg --list-secret-keys --keyid-format LONG | grep sec | awk '{print $2}' | cut -d'/' -f2)" "GitHub Release Bot"
@@ -161,7 +164,7 @@ jobs:
           cat "${ARTIFACT_NAME}.tar.gz.sha256"
 
       - name: Sign artifact (if GPG configured)
-        if: ${{ secrets.GPG_PRIVATE_KEY != '' }}  # gitleaks:allow
+        if: env.HAS_GPG_KEY == 'true'
         run: |
           VERSION="${{ needs.validate-tag.outputs.version }}"
           ARTIFACT_NAME="protonvpn-manager-${VERSION}"
@@ -173,56 +176,61 @@ jobs:
           ls -lh "${ARTIFACT_NAME}.tar.gz.asc"
 
       - name: Prepare release notes
+        env:
+          VERSION: ${{ needs.validate-tag.outputs.version }}
+          IS_PRERELEASE: ${{ needs.validate-tag.outputs.is_prerelease }}
         run: |
-          VERSION="${{ needs.validate-tag.outputs.version }}"
-          IS_PRERELEASE="${{ needs.validate-tag.outputs.is_prerelease }}"
+          ARTIFACT="protonvpn-manager-$VERSION"
+          PREVIOUS_TAG=$(git tag --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -2 | tail -1)
+          FENCE='```'
 
-          cat > release_notes.md << 'NOTES_EOF'
-          # ProtonVPN Manager v$VERSION
+          {
+            echo "# ProtonVPN Manager v$VERSION"
+            echo
+            if [[ "$IS_PRERELEASE" == "true" ]]; then
+              echo "**⚠️ Pre-release version - Use with caution**"
+              echo
+            fi
+            echo "## Installation"
+            echo
+            echo "${FENCE}bash"
+            echo "# Download and extract"
+            echo "wget https://github.com/maxrantil/protonvpn-manager/releases/download/v$VERSION/$ARTIFACT.tar.gz"
+            echo "tar -xzf $ARTIFACT.tar.gz"
+            echo "cd $ARTIFACT"
+            echo
+            echo "# Verify checksum (recommended)"
+            echo "sha256sum -c $ARTIFACT.tar.gz.sha256"
+            echo
+            echo "# Install"
+            echo "./install.sh"
+            echo "$FENCE"
+            echo
+            echo "## Verification"
+            echo
+            echo "**SHA256 Checksum:**"
+            echo "$FENCE"
+            cat "release/$ARTIFACT.tar.gz.sha256"
+            echo "$FENCE"
+            echo
+            if [[ -f "release/$ARTIFACT.tar.gz.asc" ]]; then
+              echo "**GPG Signature:**"
+              echo "This release is signed with GPG. Verify with:"
+              echo "${FENCE}bash"
+              echo "gpg --verify $ARTIFACT.tar.gz.asc $ARTIFACT.tar.gz"
+              echo "$FENCE"
+              echo
+            fi
+            echo "## Changes"
+            echo
+            cat RELEASE_CHANGELOG.md
+            echo
+            echo "---"
+            echo
+            echo "**Full Changelog**: https://github.com/maxrantil/protonvpn-manager/compare/$PREVIOUS_TAG...v$VERSION"
+          } > release_notes_final.md
 
-          $(if [[ "$IS_PRERELEASE" == "true" ]]; then echo "**⚠️ Pre-release version - Use with caution**"; echo ""; fi)
-
-          ## Installation
-
-          ```bash
-          # Download and extract
-          wget https://github.com/maxrantil/protonvpn-manager/releases/download/v$VERSION/protonvpn-manager-$VERSION.tar.gz
-          tar -xzf protonvpn-manager-$VERSION.tar.gz
-          cd protonvpn-manager-$VERSION
-
-          # Verify checksum (recommended)
-          sha256sum -c protonvpn-manager-$VERSION.tar.gz.sha256
-
-          # Install
-          ./install.sh
-          ```
-
-          ## Verification
-
-          **SHA256 Checksum:**
-          ```
-          $(cat release/protonvpn-manager-$VERSION.tar.gz.sha256)
-          ```
-
-          $(if [[ -f "release/protonvpn-manager-$VERSION.tar.gz.asc" ]]; then
-            echo "**GPG Signature:**"
-            echo "This release is signed with GPG. Verify with:"
-            echo '```bash'
-            echo "gpg --verify protonvpn-manager-$VERSION.tar.gz.asc protonvpn-manager-$VERSION.tar.gz"
-            echo '```'
-          fi)
-
-          ## Changes
-
-          $(cat RELEASE_CHANGELOG.md)
-
-          ---
-
-          **Full Changelog**: https://github.com/maxrantil/protonvpn-manager/compare/$(git tag --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -2 | tail -1)...v$VERSION
-          NOTES_EOF
-
-          # Expand variables in release notes
-          envsubst < release_notes.md > release_notes_final.md
+          cat release_notes_final.md
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
