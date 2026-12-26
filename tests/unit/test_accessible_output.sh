@@ -207,51 +207,6 @@ echo -e "${T_BLUE}========================================${T_NC}"
 O="$WORK/out"
 mkdir -p "$O"
 
-fresh
-state_tree
-run "$BASH" "$BIN/vpn" state > "$O/state.out"
-fixture normal state "$O/state.out"
-run "$BASH" "$BIN/vpn" state clean --dry-run > "$O/state-clean.out"
-fixture normal state-clean "$O/state-clean.out"
-run "$BASH" "$BIN/vpn" state clean --all --dry-run > "$O/state-clean-all.out"
-fixture normal state-clean-all "$O/state-clean-all.out"
-
-fresh
-# Every profile with an upload (no note), on 1 and 2 days
-{
-    printf '%s\tse-45.protonvpn.udp\t29.6\t9.1\t41\n' "$((NOW - 3600))"
-    printf '%s\tse-46.protonvpn.udp\t31.0\t8.0\t40\n%s\tse-46.protonvpn.udp\t33.0\t10.0\t40\n' "$((NOW - 90000))" "$((NOW - 3600))"
-} > "$S/throughput.tsv"
-chmod 600 "$S/throughput.tsv"
-run "$BASH" "$BIN/vpn-speedtest" --report > "$O/speedtest-report-upload.out"
-fixture normal speedtest-report-upload "$O/speedtest-report-upload.out"
-
-fresh
-# Without upload for some, and one profile slow enough to be proposed
-{
-    for p in se-45 se-46 dk-7; do
-        printf '%s\t%s.protonvpn.udp\t100.0\t\t\n%s\t%s.protonvpn.udp\t100.0\t20.0\t\n' "$((NOW - 90000))" "$p" "$NOW" "$p"
-    done
-    printf '%s\tch-se-01.protonvpn.udp\t5.0\t\t\n%s\tch-se-01.protonvpn.udp\t5.0\t\t\n' "$((NOW - 90000))" "$NOW"
-} > "$S/throughput.tsv"
-chmod 600 "$S/throughput.tsv"
-run "$BASH" "$BIN/vpn-speedtest" --report > "$O/speedtest-report.out"
-fixture normal speedtest-report "$O/speedtest-report.out"
-
-fresh
-profiles
-run "$BASH" "$BIN/best-vpn-profile" test > "$O/best-vpn-profile-test.out"
-fixture normal best-vpn-profile-test "$O/best-vpn-profile-test.out"
-
-fresh
-profiles
-run "$BASH" "$BIN/vpn-connector" list detailed > "$O/connector-list-detailed.out"
-fixture normal connector-list-detailed "$O/connector-list-detailed.out"
-run "$BASH" "$BIN/vpn-connector" countries > "$O/connector-countries.out"
-fixture normal connector-countries "$O/connector-countries.out"
-run "$BASH" "$BIN/vpn" list > "$O/vpn-list.out"
-fixture normal vpn-list "$O/vpn-list.out"
-
 # pty <input> <command>: runs the command on a terminal (script(1)), typing
 # the input (one line each, a pause before each); CRs removed
 pty() {
@@ -270,14 +225,71 @@ PICK='source "$BIN/vpn-connector"; connect_to_profile() { echo "CONNECT $1"; }; 
 HAVE_SCRIPT=0
 command -v script > /dev/null && HAVE_SCRIPT=1
 
-if ((HAVE_SCRIPT)); then
+# fresh_in <mode>: a fresh case, in accessible mode if asked
+fresh_in() {
     fresh
+    [[ $1 == accessible ]] && ENVV+=(VPN_ACCESSIBLE_MODE=1)
+    return 0
+}
+
+# captures <normal | accessible>: every table's output against its fixture
+captures() {
+    local mode=$1 p
+    fresh_in "$mode"
+    state_tree
+    run "$BASH" "$BIN/vpn" state > "$O/$mode-state.out"
+    fixture "$mode" state "$O/$mode-state.out"
+    run "$BASH" "$BIN/vpn" state clean --dry-run > "$O/$mode-state-clean.out"
+    fixture "$mode" state-clean "$O/$mode-state-clean.out"
+    run "$BASH" "$BIN/vpn" state clean --all --dry-run > "$O/$mode-state-clean-all.out"
+    fixture "$mode" state-clean-all "$O/$mode-state-clean-all.out"
+
+    fresh_in "$mode"
+    # Every profile with an upload (no note), on 1 and 2 days
+    {
+        printf '%s\tse-45.protonvpn.udp\t29.6\t9.1\t41\n' "$((NOW - 3600))"
+        printf '%s\tse-46.protonvpn.udp\t31.0\t8.0\t40\n%s\tse-46.protonvpn.udp\t33.0\t10.0\t40\n' "$((NOW - 90000))" "$((NOW - 3600))"
+    } > "$S/throughput.tsv"
+    chmod 600 "$S/throughput.tsv"
+    run "$BASH" "$BIN/vpn-speedtest" --report > "$O/$mode-speedtest-report-upload.out"
+    fixture "$mode" speedtest-report-upload "$O/$mode-speedtest-report-upload.out"
+
+    fresh_in "$mode"
+    # Without upload for some, and one profile slow enough to be proposed
+    {
+        for p in se-45 se-46 dk-7; do
+            printf '%s\t%s.protonvpn.udp\t100.0\t\t\n%s\t%s.protonvpn.udp\t100.0\t20.0\t\n' "$((NOW - 90000))" "$p" "$NOW" "$p"
+        done
+        printf '%s\tch-se-01.protonvpn.udp\t5.0\t\t\n%s\tch-se-01.protonvpn.udp\t5.0\t\t\n' "$((NOW - 90000))" "$NOW"
+    } > "$S/throughput.tsv"
+    chmod 600 "$S/throughput.tsv"
+    run "$BASH" "$BIN/vpn-speedtest" --report > "$O/$mode-speedtest-report.out"
+    fixture "$mode" speedtest-report "$O/$mode-speedtest-report.out"
+
+    fresh_in "$mode"
     profiles
-    pty q "$BASH -c '$PICK'" > "$O/connector-interactive.out"
-    fixture normal connector-interactive "$O/connector-interactive.out"
-else
-    skip "normal/connector-interactive" "no script(1)"
-fi
+    run "$BASH" "$BIN/best-vpn-profile" test > "$O/$mode-best-vpn-profile-test.out"
+    fixture "$mode" best-vpn-profile-test "$O/$mode-best-vpn-profile-test.out"
+
+    fresh_in "$mode"
+    profiles
+    run "$BASH" "$BIN/vpn-connector" list detailed > "$O/$mode-connector-list-detailed.out"
+    fixture "$mode" connector-list-detailed "$O/$mode-connector-list-detailed.out"
+    run "$BASH" "$BIN/vpn-connector" countries > "$O/$mode-connector-countries.out"
+    fixture "$mode" connector-countries "$O/$mode-connector-countries.out"
+    run "$BASH" "$BIN/vpn" list > "$O/$mode-vpn-list.out"
+    fixture "$mode" vpn-list "$O/$mode-vpn-list.out"
+
+    if ((HAVE_SCRIPT)); then
+        fresh_in "$mode"
+        profiles
+        pty q "$BASH -c '$PICK'" > "$O/$mode-connector-interactive.out"
+        fixture "$mode" connector-interactive "$O/$mode-connector-interactive.out"
+    else
+        skip "$mode/connector-interactive" "no script(1)"
+    fi
+}
+captures normal
 
 # vpn status: vpn-manager's show_status with its probes stubbed (connected),
 # as test_status_output.sh does; nothing real is queried
@@ -523,6 +535,143 @@ if ((HAVE_SCRIPT)); then
     check "accessible: the picker, 3: connects to the third profile" "$out" has "$out" "CONNECT @T@/home/.config/vpn/locations/se-45.protonvpn.udp.ovpn"
 else
     skip "prompts on a terminal" "no script(1)"
+fi
+
+# --- 5. Labelled lines and units (D3, D4, criteria 2 and 3) -------------------
+echo -e "${T_BLUE}Labelled lines and units${T_NC}"
+captures accessible
+
+# gaps <file>: lines with two spaces after the first non-space character
+gaps() { grep -nE '[^ ].*  ' "$1"; }
+# short_units <file>: short units, a symbol for a missing value, brackets;
+# words with a slash are paths, and left out (N/A and Mbit/s are looked for first)
+short_units() {
+    grep -nE 'N/A|Mbit/s' "$1"
+    sed -E 's#[^ ]*/[^ ]*##g' "$1" |
+        grep -nE '[0-9] ?(B|K|M|G|s|m|h|d|ms|MB)\b|Mbit|\[|\]|(^|[ ,:])-([ ,]|$)'
+}
+has_esc() { LC_ALL=C grep -q $'\x1b' "$1"; }
+bad=""
+for line in "state/x: 2.2K" "changed 6d ago" "round trip 23 ms" "10 MB per profile" "upload -" \
+    "server N/A" "x [quarantined]" "down 5.0 Mbit/s" "Down Mbit"; do
+    printf '%s\n' "$line" > "$O/known-bad"
+    [[ -n $(short_units "$O/known-bad") ]] || bad+=" [$line]"
+done
+check "the unit check finds every known-bad line" "$bad" test -z "$bad"
+printf 'name   value\n' > "$O/known-bad"
+check "the gap check finds a padded column" "" test -n "$(gaps "$O/known-bad")"
+for f in "$O"/accessible-*.out; do
+    check "${f##*/}: no colour" "$(cat "$f")" test "$(has_esc "$f" && echo esc)" == ""
+    check "${f##*/}: no padded columns" "$(gaps "$f")" test -z "$(gaps "$f")"
+    check "${f##*/}: every unit and missing value in words" "$(short_units "$f")" test -z "$(short_units "$f")"
+done
+
+fresh
+out=$(run "$BASH" -c 'source "$BIN/vpn-colors"
+    for n in 0 1 2; do vpn_plural "$n" day; echo "$REPLY"; vpn_plural "$n" entry entries; echo "$REPLY"; done')
+check "vpn_plural at 0, 1 and 2, with and without its own plural" "$out" \
+    test "$out" == $'0 days\n0 entries\n1 day\n1 entry\n2 days\n2 entries'
+out=$(run "$BASH" -c 'source "$BIN/vpn-colors"; source "$BIN/vpn-state"; set +e
+    for b in 0 1 20 1023 1024 2300 1048576 1073741824; do _state_size_words "$b"; echo "$REPLY"; done
+    _STATE_NOW=1000000000
+    for a in -5 1 30 119 120 7199 7200 172799 172800 38534400; do
+        _state_age_words "$((_STATE_NOW - a))"
+        echo "$REPLY"
+    done')
+check "sizes and ages in words change unit where the short ones do" "$out" test "$out" == "0 bytes
+1 byte
+20 bytes
+1023 bytes
+1.0 kilobytes
+2.2 kilobytes
+1.0 megabytes
+1.0 gigabytes
+0 seconds
+1 second
+30 seconds
+119 seconds
+2 minutes
+119 minutes
+2 hours
+47 hours
+2 days
+446 days"
+
+# vpn state: the cases the fixture has no room for
+fresh_in accessible
+out=$(run "$BASH" "$BIN/vpn" state)
+check "accessible: no settings" "$out" has "$out" "  None yet: run vpn setup"
+fresh_in accessible
+printf 'client\n' > "$L/se-1.ovpn"
+chmod 755 "$S"
+mkdir "$S/migration-backup"
+echo x > "$S/migration-backup/a"
+out=$(run "$BASH" "$BIN/vpn" state)
+check "accessible: a directory with one profile has 1 entry" "$out" grep -q 'config/locations: .*, 1 entry$' <<< "$out"
+check "accessible: a problem with a directory names it and the fix" "$out" \
+    grep -qE '^    Problem with the state directory: .+\. Fix: .+' <<< "$out"
+check "accessible: the files in an old directory, without brackets" "$out" \
+    grep -qE '^  state/migration-backup: .*, 1 file$' <<< "$out"
+fresh_in accessible
+state_tree
+out=$(run "$BASH" "$BIN/vpn" state clean)
+check "accessible: what was removed" "$out" has "$out" "Removed 1 item, 98 bytes"
+
+# best-vpn-profile: its probe workers never run the detection
+fresh
+profiles
+touch "$WORK/orca"
+run "$BASH" "$BIN/best-vpn-profile" test > /dev/null
+check "best-vpn-profile test: one detection, none from the probe workers" "$(cat "$CALLS")" test "$(detections)" -eq 1
+: > "$CALLS"
+printf '%s\n' "$L"/se-4*.ovpn | run "$BASH" "$BIN/best-vpn-profile" rank > "$O/rank"
+check "best-vpn-profile rank: no detection, and still tab separated" "$(cat "$O/rank" "$CALLS")" \
+    test "$(detections) $(cut -f2 "$O/rank" | grep -c '\.ovpn$')" == "0 2"
+
+# vpn speedtest's live lines, through a pretended tunnel
+fresh_in accessible
+one_profile
+touch "$WORK/connect-ok"
+mkdir "$T/fakes"
+cat > "$T/fakes/getent" << 'EOF'
+#!/bin/sh
+echo "192.0.2.50 STREAM x"
+EOF
+cat > "$T/fakes/ip" << 'EOF'
+#!/bin/sh
+case "$*" in
+    *route*) echo "192.0.2.50 dev tun0 src 10.0.0.2" ;;
+    *) echo "9: tun0: <UP> mtu 1500" ;;
+esac
+EOF
+cat > "$T/fakes/curl" << 'EOF'
+#!/bin/sh
+case "$*" in
+    *data-binary*) cat > /dev/null; echo "10000000 1137500 200 0.042" ;;
+    *) echo "25000000 3700000 200 0.042" ;;
+esac
+EOF
+chmod +x "$T/fakes"/*
+out=$(run env PATH="$T/fakes:$STUBS:/usr/bin:/bin" "$BASH" "$BIN2/vpn-speedtest" --yes --upload se-45.protonvpn.udp)
+check "accessible: the speedtest's heading and result in words" "$out" has "$out" "Testing se-45.protonvpn.udp
+   download 29.6 megabits per second, upload 9.1 megabits per second"
+
+if ((HAVE_SCRIPT)); then
+    fresh_in accessible
+    printf 'client\nremote 192.0.2.10 1194\n' > "$L/se-core-1.ovpn"
+    printf 'se-core-1\n' > "$S/quarantine"
+    chmod 600 "$S/quarantine"
+    out=$(pty q "$BASH -c '$PICK'")
+    check "accessible: the picker's tags after commas" "$out" has "$out" "  1. se-core-1, Secure Core, quarantined"
+    fresh_in accessible
+    one_profile
+    out=$(pty n "$BASH $BIN2/vpn-speedtest --all")
+    check "accessible: 1 profile and 1 minute, not 1 profiles" "$out" has "$out" "This tests 1 profile: about 1 minute, and the network"
+    fresh_in accessible
+    printf '# VPN Profile Cache\n' > "$S/vpn_profiles.cache"
+    chmod 600 "$S/vpn_profiles.cache"
+    out=$(pty n "$BASH $BIN/vpn state clean --all")
+    check "accessible: a single item is asked about as one" "$out" has "$out" "Remove this item? Type yes or no"
 fi
 
 # The speedtest runs without -e; sourcing vpn-colors must not turn it on. It

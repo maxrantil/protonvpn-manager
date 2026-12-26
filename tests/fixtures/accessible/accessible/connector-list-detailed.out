@@ -1,0 +1,6 @@
+Available VPN Profiles:
+  1. ch-se-01.protonvpn.udp: server 192.0.2.12, entry country CH, exit country SE, Secure Core
+  2. dk-7.protonvpn.udp: server address unknown, country DK
+  3. se-45.protonvpn.udp: server 192.0.2.10, country SE
+  4. se-46.protonvpn.udp: server 192.0.2.11, country SE, quarantined
+Total: 4 profiles
