@@ -139,7 +139,11 @@ restore_original() {
         vpn_running && timeout 60 "$VPN_DIR/vpn-manager" stop > /dev/null 2>&1
         if [[ -n $ORIGINAL ]]; then
             say "Reconnecting to $(quarantine_name "$ORIGINAL")..."
-            if timeout 60 "$VPN_DIR/vpn-connector" custom "$ORIGINAL" > /dev/null 2>&1; then
+            vpn_progress_start "Still reconnecting to $(quarantine_name "$ORIGINAL")" 60
+            local connected=0
+            timeout 60 "$VPN_DIR/vpn-connector" custom "$ORIGINAL" > /dev/null 2>&1 && connected=1
+            vpn_progress_stop
+            if [[ $connected == 1 ]]; then
                 say "Back on $(quarantine_name "$ORIGINAL")."
             else
                 err "Could not reconnect to $(quarantine_name "$ORIGINAL"): run vpn connect"
@@ -164,6 +168,7 @@ restore_original() {
 # The signal and exit trap: restore (once), then exit. Args: $1 = exit code
 on_exit() {
     local rc=$1
+    vpn_progress_stop
     restore_original || rc=1
     exit "$rc"
 }
@@ -235,8 +240,11 @@ measure_profile() {
     else
         say "== $name"
     fi
+    # Stopped before each result: no "Still testing" may follow one
+    vpn_progress_start "Still testing $name"
     CHANGED=1
     if ! run_child /dev/null "$VPN_DIR/vpn-connector" custom "$path"; then
+        vpn_progress_stop
         say "   could not connect; skipped"
         vpn_running && "$VPN_DIR/vpn-manager" stop > /dev/null 2>&1
         return 0
@@ -245,8 +253,10 @@ measure_profile() {
     host=$(url_host "$DOWN_URL")
     ip=$(resolve_ipv4 "$host")
     if [[ -z $tun || -z $ip ]]; then
+        vpn_progress_stop
         say "   no tunnel or no address for $host; skipped"
     elif ! routes_through "$ip" "$tun"; then
+        vpn_progress_stop
         say "   $host does not route through $tun; skipped (nothing measured outside the tunnel)"
     else
         RTT_MS=""
@@ -265,6 +275,7 @@ measure_profile() {
                     up=$MBPS
                 fi
             fi
+            vpn_progress_stop
             throughput_append "$(throughput_now)" "$name" "$down" "$up" "${RTT_MS:-}" ||
                 err "   could not record the result"
             if vpn_accessible_mode; then
@@ -273,6 +284,7 @@ measure_profile() {
                 say "   down ${down} Mbit/s${up:+, up ${up} Mbit/s}"
             fi
         else
+            vpn_progress_stop
             say "   the transfer failed; nothing recorded"
         fi
     fi
@@ -312,7 +324,11 @@ show_report() {
     proposals=$(throughput_proposals)
     if [[ -n $proposals ]]; then
         say ""
-        say "Proposed for quarantine (much slower than the rest, on at least 2 days):"
+        if ((acc)); then
+            say "Proposed for quarantine, much slower than the rest on at least 2 days:"
+        else
+            say "Proposed for quarantine (much slower than the rest, on at least 2 days):"
+        fi
         while IFS=$'\t' read -r name _; do
             say "  vpn profiles quarantine $name"
         done <<< "$proposals"
@@ -421,7 +437,11 @@ main() {
     trap 'on_exit 129' HUP
     trap 'on_exit $?' EXIT
 
-    say "Measuring through the tunnel (the network drops between profiles)..."
+    if vpn_accessible_mode; then
+        say "Measuring through the tunnel; the network drops between profiles..."
+    else
+        say "Measuring through the tunnel (the network drops between profiles)..."
+    fi
     if vpn_running; then
         CHANGED=1
         run_child /dev/null "$VPN_DIR/vpn-manager" stop

@@ -477,6 +477,10 @@ release_lock() {
 
 # EXIT trap: release the lock and remove this run's temporary files
 cleanup_on_exit() {
+    # (vpn-colors; some tests load this function alone)
+    if declare -F vpn_progress_stop > /dev/null; then
+        vpn_progress_stop
+    fi
     release_lock
     # Cleanup temp files if temp-file-manager is loaded (this trap replaces the
     # manager's own EXIT trap, so remove its registry files here as well)
@@ -1546,8 +1550,12 @@ cleanup_failed_connection_processes() {
 # Issue #69: Progressive connection feedback
 # Issue #147: WCAG 2.1 Level AA accessibility
 # Issue #62: Exponential backoff for 40% faster establishment
+# Args: $1 = profile name, $2 and $3 = attempt number and how many (optional,
+# for the progress line). Returns 0 connected, 1 authentication failed, 2
+# timeout
 monitor_connection_establishment_with_backoff() {
-    local profile_name="$1"
+    local profile_name="$1" attempt_words=""
+    [[ -n ${2:-} && -n ${3:-} ]] && attempt_words="attempt $2 of $3"
     # Poll the OpenVPN log 4 times per second instead of sleeping in growing
     # steps, so an established tunnel is noticed within 0.25s. The total
     # budget (CONNECT_TIMEOUT, default 35s) still covers post-wake restarts.
@@ -1562,6 +1570,11 @@ monitor_connection_establishment_with_backoff() {
     # Issue #147: Use semantic status announcements for accessibility
     announce_connection_status "initializing" "Initializing connection..."
     announce_connection_status "establishing" "Establishing connection"
+
+    # Accessible output: a line per interval, counted from the last line (#403)
+    vpn_progress_interval
+    local progress_interval=$REPLY started=$SECONDS
+    local next_progress=$((started + progress_interval))
 
     while [[ $poll -lt $max_polls ]]; do
         sleep "$poll_interval"
@@ -1581,6 +1594,7 @@ monitor_connection_establishment_with_backoff() {
         if [[ $progress_status == "configuring" || $progress_status == "verifying" ]]; then
             connection_stage="$progress_status"
             stage_polls=0
+            next_progress=$((SECONDS + progress_interval))
         fi
 
         # Handle status transitions and display
@@ -1600,8 +1614,13 @@ monitor_connection_establishment_with_backoff() {
                 ;;
             *)
                 # in_progress - one progress dot per second (visual mode only, Issue #147)
-                if [[ $((poll % polls_per_second)) -eq 0 ]] && ! detect_accessibility_mode; then
-                    echo -n "."
+                if ! detect_accessibility_mode; then
+                    if [[ $((poll % polls_per_second)) -eq 0 ]]; then
+                        echo -n "."
+                    fi
+                elif ((SECONDS >= next_progress)); then
+                    vpn_progress_line "Still connecting to $profile_name" "$((SECONDS - started))" "$timeout" "$attempt_words"
+                    next_progress=$((next_progress + progress_interval))
                 fi
                 ;;
         esac
@@ -1641,7 +1660,7 @@ connect_openvpn_profile() {
         # Monitor connection with exponential backoff
         # Capture exit code without tripping set -e (1 = auth failure, 2 = timeout)
         local monitor_result=0
-        monitor_connection_establishment_with_backoff "$profile_name" || monitor_result=$?
+        monitor_connection_establishment_with_backoff "$profile_name" "$attempt" "$max_attempts" || monitor_result=$?
 
         if [[ $monitor_result -eq 0 ]]; then
             # Connection established
@@ -1988,7 +2007,11 @@ connect_by_country() {
         max_age=$(connector_config_value LATENCY_CACHE_MAX_AGE 900)
         [[ $max_age =~ ^[0-9]+$ ]] || max_age=900
         echo -e "${BOLD_CYAN}Checking latency to $count servers...${NC}"
-        if best=$(select_fastest_profile "$max_age" "$(failover_count)" <<< "$profiles"); then
+        local measured=0
+        vpn_progress_start "Still checking latency"
+        best=$(select_fastest_profile "$max_age" "$(failover_count)" <<< "$profiles") && measured=1
+        vpn_progress_stop
+        if [[ $measured == 1 ]]; then
             connect_with_failover <<< "$best"
             return $?
         fi
@@ -2020,7 +2043,11 @@ best_server_connect() {
     fi
 
     echo -e "${BOLD_CYAN}Checking latency to $(wc -l <<< "$profiles") server(s)...${NC}"
-    if ! best=$(select_fastest_profile "$max_age" "$(failover_count)" <<< "$profiles"); then
+    local measured=0
+    vpn_progress_start "Still checking latency"
+    best=$(select_fastest_profile "$max_age" "$(failover_count)" <<< "$profiles") && measured=1
+    vpn_progress_stop
+    if [[ $measured == 0 ]]; then
         echo -e "${BOLD_RED}No suitable server found: no server answered the latency check${NC}"
         return 1
     fi
@@ -2049,7 +2076,9 @@ secure_core_connect() {
 
     local selected_profile=""
     if [[ $count -gt 1 ]]; then
+        vpn_progress_start "Still checking latency"
         selected_profile=$(select_fastest_profile "$(connector_config_value LATENCY_CACHE_MAX_AGE 900)" <<< "$secure_profiles") || selected_profile=""
+        vpn_progress_stop
     fi
     if [[ -z $selected_profile ]]; then
         local profile_array=()

@@ -963,7 +963,13 @@ state_clean() {
         case ${STATE_PLACE_STATE[$key]:-missing} in
             ok | missing) ;;
             changing) echo "Skipping the ${_STATE_PLACE_LABEL[$key]} directory: it changed while being read (run again)" ;;
-            *) echo "Skipping the ${_STATE_PLACE_LABEL[$key]} directory ${STATE_PLACE[$key]}: ${STATE_PLACE_PROBLEM[$key]:-} (${STATE_PLACE_FIX[$key]:-})" ;;
+            *)
+                if _state_accessible; then
+                    echo "Skipping the ${_STATE_PLACE_LABEL[$key]} directory ${STATE_PLACE[$key]}: ${STATE_PLACE_PROBLEM[$key]:-}. Fix: ${STATE_PLACE_FIX[$key]:-}"
+                else
+                    echo "Skipping the ${_STATE_PLACE_LABEL[$key]} directory ${STATE_PLACE[$key]}: ${STATE_PLACE_PROBLEM[$key]:-} (${STATE_PLACE_FIX[$key]:-})"
+                fi
+                ;;
         esac
     done
     for i in "${!ST_KEY[@]}"; do

@@ -408,7 +408,9 @@ What changes:
   per item, the name first, each value with its label.
 - **Units in words:** `2.2 kilobytes, changed 6 days ago` instead of `2.2K`
   and `6d`.
-- **Progress:** one line per stage, never a line that rewrites itself.
+- **Progress:** one line per stage, never a line that rewrites itself. In a
+  long wait (an OpenVPN connect, the latency check, a speedtest and its
+  reconnect) a line about every 10 seconds says it is still working.
 - **Questions:** in words (`Type yes or no, then Enter. Default is no:`)
   instead of `[y/N]`.
 

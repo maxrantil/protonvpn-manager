@@ -214,6 +214,83 @@ vpn_ask_yes_no() {
     return 1
 }
 
+# Progress lines during long waits (#403), in accessible output only.
+
+# Seconds between them: sets REPLY to 10, or to _VPN_PROGRESS_INTERVAL (for
+# the tests; 1 to 60)
+vpn_progress_interval() {
+    REPLY=10
+    if [[ ${_VPN_PROGRESS_INTERVAL:-} =~ ^[123456789][0123456789]?$ ]] && ((_VPN_PROGRESS_INTERVAL <= 60)); then
+        REPLY=$_VPN_PROGRESS_INTERVAL
+    fi
+}
+
+# One progress line. Args: $1 = message, $2 = elapsed seconds, $3 = limit in
+# seconds or empty, $4 = extra words or empty
+vpn_progress_line() {
+    local elapsed=$2 limit=${3:-}
+    if [[ -n $limit ]]; then
+        # A wait can run slightly over its limit: never "36 of 35"
+        ((elapsed > limit)) && elapsed=$limit
+        echo "[PROGRESS] $1: $elapsed of $limit seconds${4:+, $4}"
+    else
+        echo "[PROGRESS] $1: $elapsed seconds so far${4:+, $4}"
+    fi
+}
+
+# The running ticker's PID. Kept when this file is sourced again, but never
+# taken from the environment: vpn_progress_stop kills it
+if [[ -n ${_VPN_PROGRESS_PID+set} && ${_VPN_PROGRESS_PID@a} == *x* ]]; then
+    unset _VPN_PROGRESS_PID
+fi
+: "${_VPN_PROGRESS_PID:=}"
+
+# Wait one interval. Not sleep: the ticker has no child that could outlive
+# it. Args: $1 = seconds, $2 = a file descriptor that never has input
+_vpn_progress_wait() {
+    read -r -t "$1" -u "$2"
+    return 0
+}
+
+# Print a progress line at every interval until vpn_progress_stop, from a
+# background subshell. Does nothing in normal output. Never call it inside
+# $( ). Args: $1 = message, $2 = limit in seconds or empty
+vpn_progress_start() {
+    vpn_accessible_mode || return 0
+    vpn_progress_stop
+    vpn_progress_interval
+    local interval=$REPLY owner=$BASHPID
+    # Without the locks (7: speedtest, 200 and 201: connector): a ticker must
+    # not keep the next run waiting
+    (
+        set +e
+        start=$SECONDS
+        # A pipe held open at both ends: nothing ever arrives
+        exec {fd}<> <(:) || exit 0
+        while :; do
+            _vpn_progress_wait "$interval" "$fd"
+            kill -0 "$owner" 2> /dev/null || exit 0
+            vpn_progress_line "$1" "$((SECONDS - start))" "${2:-}"
+        done
+    ) 7>&- 200>&- 201>&- &
+    _VPN_PROGRESS_PID=$!
+    return 0
+}
+
+# Stop the ticker, if one runs; always returns 0. KILL, because a ticker
+# started while TERM was ignored ignores it too; stderr is closed to bash's
+# "Killed" notice
+vpn_progress_stop() {
+    if [[ -n $_VPN_PROGRESS_PID ]]; then
+        {
+            kill -KILL "$_VPN_PROGRESS_PID"
+            wait "$_VPN_PROGRESS_PID"
+        } 2> /dev/null || true
+        _VPN_PROGRESS_PID=""
+    fi
+    return 0
+}
+
 # Function to colorize text
 # Usage: colorize "color_name" "text"
 # Color names: red, green, yellow, blue, cyan, bold
