@@ -338,6 +338,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `vpn-connector interactive` says how to connect instead of listing the
     profiles and reading an answer; Ctrl-D cancels it.
 - `vpn speedtest --all` accepts `yes`, not only `y` (#403).
+- **The profile picker reads its number as decimal** (#412): `010` connected
+  to profile 8, `08` gave bash errors, and a very large number could select
+  a valid profile. A number with a leading zero, or too large, is an
+  invalid selection now.
 - `vpn connect se --accessible` no longer takes `--accessible` for the
   country (#174).
 - **`NO_COLOR` is honoured by every command** (#174). About 130 colour

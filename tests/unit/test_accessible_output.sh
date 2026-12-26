@@ -538,6 +538,27 @@ if ((HAVE_SCRIPT)); then
     out=$(pty 3 "$BASH -c '$PICK'")
     check "accessible: the picker asks in words" "$out" has "$out" "Type a profile number from 1 to 4, or q to quit, then Enter: "
     check "accessible: the picker, 3: connects to the third profile" "$out" has "$out" "CONNECT @T@/home/.config/vpn/locations/se-45.protonvpn.udp.ovpn"
+
+    # The number is decimal, without leading zeros, and short enough to
+    # compare (#412): bash reads 010 as 8 and wraps 2^64 + 1 to 1
+    fresh
+    for i in 01 02 03 04 05 06 07 08 09 10 11 12; do
+        printf 'client\nremote 192.0.2.10 1194\n' > "$L/se-$i.ovpn"
+    done
+    out=$(pty 10 "$BASH -c '$PICK'")
+    check "the picker, 10 of 12: connects to the tenth profile" "$out" has "$out" "CONNECT @T@/home/.config/vpn/locations/se-10.ovpn"
+    # Where en_US.UTF-8 is installed, [0-9] would also match a digit like ²
+    locale -a 2> /dev/null | grep -qix 'en_US\.utf-\?8' && ENVV+=(LC_ALL=en_US.UTF-8)
+    answers=(010 01 08 09 0 13 100000 18446744073709551617 ² 1²)
+    for i in "${!answers[@]}"; do
+        pty "${answers[i]}" "$BASH -c '$PICK'" > "$T/pick.$i" &
+    done
+    wait
+    for i in "${!answers[@]}"; do
+        out=$(cat "$T/pick.$i")
+        check "the picker, ${answers[i]} of 12: invalid, connects to nothing, no bash error" "$(tail -n 4 <<< "$out")" \
+            bash -c '[[ $0 == *"Invalid selection: $1"*"rc=1" && $0 != *CONNECT* && $0 != *": line "* ]]' "$out" "${answers[i]}"
+    done
 else
     skip "prompts on a terminal" "no script(1)"
 fi
