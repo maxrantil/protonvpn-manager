@@ -596,7 +596,7 @@ list_profiles() {
         ((++count))
 
         if [[ $show_details == "detailed" ]]; then
-            local server_ip country_info secure_core=""
+            local server_ip country_info secure_core="" words=""
             # (|| true: a profile without a remote line is listed as N/A)
             server_ip=$(grep -m1 "^remote " "$profile" | awk '{print $2}') || true
 
@@ -606,6 +606,7 @@ list_profiles() {
                 if [[ $name =~ ^([a-z]{2})-([a-z]{2})-([0-9]+) ]]; then
                     country_info=" (${BASH_REMATCH[1]^^} ${MARK_ARROW} ${BASH_REMATCH[2]^^})"
                     secure_core=" [SECURE CORE]"
+                    words=", entry country ${BASH_REMATCH[1]^^}, exit country ${BASH_REMATCH[2]^^}"
                 fi
             elif grep -iq "secure\|core" <<< "$name"; then
                 # Legacy secure core detection
@@ -613,17 +614,24 @@ list_profiles() {
                 # Extract country info from filename for legacy patterns
                 if [[ $name =~ ^([a-z]{2})-([0-9]+) ]]; then
                     country_info=" (${BASH_REMATCH[1]^^})"
+                    words=", country ${BASH_REMATCH[1]^^}"
                 fi
             else
                 # Normal profile: extract single country
                 if [[ $name =~ ^([a-z]{2})-([0-9]+) ]]; then
                     country_info=" (${BASH_REMATCH[1]^^})"
+                    words=", country ${BASH_REMATCH[1]^^}"
                 else
                     country_info=""
                 fi
             fi
 
-            printf "  %-3d %-30s %-15s%s%s%s\n" "$count" "$name" "${server_ip:-N/A}" "$country_info" "$secure_core" "$(quarantine_mark "$profile")"
+            if vpn_accessible_mode; then
+                [[ -n $secure_core ]] && words+=", Secure Core"
+                echo "  $count. $name: server ${server_ip:-address unknown}$words$(quarantine_mark "$profile")"
+            else
+                printf "  %-3d %-30s %-15s%s%s%s\n" "$count" "$name" "${server_ip:-N/A}" "$country_info" "$secure_core" "$(quarantine_mark "$profile")"
+            fi
         else
             echo "  $count. $name"
         fi
@@ -705,7 +713,11 @@ interactive_profile_selection() {
             secure_core=" [SECURE CORE]"
         fi
 
-        printf "  %-3d %s%s%s\n" "$count" "$name" "$secure_core" "$(quarantine_mark "$profile")"
+        if vpn_accessible_mode; then
+            echo "  $count. $name${secure_core:+, Secure Core}$(quarantine_mark "$profile")"
+        else
+            printf "  %-3d %s%s%s\n" "$count" "$name" "$secure_core" "$(quarantine_mark "$profile")"
+        fi
     done <<< "$profiles"
 
     echo
@@ -779,7 +791,11 @@ find_profiles_by_country() {
 # Args: $1 = profile path
 quarantine_mark() {
     if declare -F quarantine_is_listed > /dev/null && quarantine_is_listed "$1"; then
-        echo " [quarantined]"
+        if vpn_accessible_mode; then
+            echo ", quarantined"
+        else
+            echo " [quarantined]"
+        fi
     fi
     return 0
 }
@@ -2130,7 +2146,12 @@ if [[ ${BASH_SOURCE[0]} == "${0}" ]]; then
             echo -e "${BOLD_CYAN}Available countries in profiles:${NC}"
             get_available_countries | while read -r country; do
                 count=$(find_profiles_by_country "$country" | wc -l)
-                printf "  %-3s (%d profiles)\n" "${country^^}" "$count"
+                if vpn_accessible_mode; then
+                    vpn_plural "$count" profile
+                    echo "  ${country^^}: $REPLY"
+                else
+                    printf "  %-3s (%d profiles)\n" "${country^^}" "$count"
+                fi
             done
             ;;
         "list" | "l")

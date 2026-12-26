@@ -306,6 +306,18 @@ case "${1:-}" in
 			echo "No reachable VPN server found" >&2
 			exit 1
 		}
+		# Only here, never at the top: the probe workers run this file too,
+		# and each would look for a screen reader (#403)
+		# shellcheck source=src/vpn-colors
+		source "$(dirname "$SELF")/vpn-colors"
+		if vpn_accessible_mode; then
+			while IFS=$'\t' read -r rtt path; do
+				path=${path##*/}
+				vpn_plural "$rtt" millisecond
+				echo "${path%.ovpn}: round trip $REPLY"
+			done <<< "$results"
+			exit 0
+		fi
 		printf '%-10s %s\n' "RTT (ms)" "Profile"
 		while IFS=$'\t' read -r rtt path; do
 			printf '%-10s %s\n' "$rtt" "$(basename "$path")"

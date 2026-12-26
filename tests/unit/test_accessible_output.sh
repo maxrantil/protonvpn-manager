@@ -599,19 +599,21 @@ check "sizes and ages in words change unit where the short ones do" "$out" test 
 
 # vpn state: the cases the fixture has no room for
 fresh_in accessible
+mv "$K" "$T/aside"
 out=$(run "$BASH" "$BIN/vpn" state)
 check "accessible: no settings" "$out" has "$out" "  None yet: run vpn setup"
 fresh_in accessible
 printf 'client\n' > "$L/se-1.ovpn"
 chmod 755 "$S"
-mkdir "$S/migration-backup"
-echo x > "$S/migration-backup/a"
+mkdir -p "$H/.cache/vpn/migration-backup"
+chmod 700 "$H/.cache/vpn"
+echo x > "$H/.cache/vpn/migration-backup/a"
 out=$(run "$BASH" "$BIN/vpn" state)
 check "accessible: a directory with one profile has 1 entry" "$out" grep -q 'config/locations: .*, 1 entry$' <<< "$out"
 check "accessible: a problem with a directory names it and the fix" "$out" \
     grep -qE '^    Problem with the state directory: .+\. Fix: .+' <<< "$out"
 check "accessible: the files in an old directory, without brackets" "$out" \
-    grep -qE '^  state/migration-backup: .*, 1 file$' <<< "$out"
+    grep -qE '^  cache/migration-backup: .*, 1 file$' <<< "$out"
 fresh_in accessible
 state_tree
 out=$(run "$BASH" "$BIN/vpn" state clean)

@@ -265,10 +265,14 @@ case "${1:-}" in
             # shellcheck source=src/vpn-quarantine
             source "$VPN_DIR/vpn-quarantine"
             quarantine_load
+            mark=" [quarantined]"
+            if vpn_accessible_mode; then
+                mark=", quarantined"
+            fi
             find "$LOCATIONS_DIR" -name "*.ovpn" 2> /dev/null | sed 's|.*/||; s|\.ovpn$||' | sort |
                 while IFS= read -r name; do
                     if [[ -n ${QUARANTINE_SET[${name,,}]:-} ]]; then
-                        echo "$name [quarantined]"
+                        echo "$name$mark"
                     else
                         echo "$name"
                     fi
