@@ -640,12 +640,21 @@ for mode in NO_COLOR VPN_ACCESSIBLE_MODE; do
     fresh
     LOC="$T/home/.config/vpn/locations"
     for call in "connect_by_country de" "connect_by_country" "connect_random de" "best_server_connect fast" \
-        "list_profiles" "list_profiles de" "interactive_profile_selection ''"; do
+        "list_profiles" "list_profiles de"; do
         out=$(connector "$call < /dev/null" "$mode=1")
         check "no profiles, $call ($mode): where to download them" "$out" has "$out" "$DOWNLOAD"
         check "no profiles, $call ($mode): into the profiles directory" "$out" has "$out" "$LOC"
         check "no profiles, $call ($mode): returns 1" "$out" has "$out" "rc=1"
     done
+    # The profile picker only starts on a terminal (#403)
+    if command -v script > /dev/null; then
+        # shellcheck disable=SC2016  # expanded by the inner bash
+        out=$(in_env "$COPY" 'script -qec "\"$BASH\" -c \"\$PICK\"" /dev/null < /dev/null | tr -d "\r"' "$mode=1" \
+            PICK='source "$D/vpn-connector" > /dev/null 2>&1; set +e; interactive_profile_selection ""; echo "rc=$?"')
+        check "no profiles, the picker ($mode): where to download them" "$out" has "$out" "$DOWNLOAD"
+        check "no profiles, the picker ($mode): into the profiles directory" "$out" has "$out" "$LOC"
+        check "no profiles, the picker ($mode): returns 1" "$out" has "$out" "rc=1"
+    fi
     rmdir "$LOC"
     out=$(connector 'list_profiles' "$mode=1")
     check "no profiles directory, connector ($mode): The profiles directory not found" "$out" has "$out" "The profiles directory not found"

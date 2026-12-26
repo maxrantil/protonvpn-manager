@@ -833,7 +833,7 @@ _state_remove_place() {
 
 # vpn state clean [--all] [--yes] [--dry-run]
 state_clean() {
-    local all=0 yes=0 dry=0 arg i key answer reason kind
+    local all=0 yes=0 dry=0 ask_rc=0 arg i key reason kind
     local -a plan=()
     if [[ $EUID -eq 0 ]]; then
         echo "vpn state runs as you, not as root (no sudo)" >&2
@@ -890,14 +890,14 @@ state_clean() {
         return 0
     fi
     if ((all == 1 && yes == 0)); then
-        if [[ ! -t 0 ]]; then
-            echo "Nothing removed: no terminal to ask on (use --yes)" >&2
-            return 1
-        fi
-        answer=""
-        read -r -p "Remove these ${#plan[@]} items? [y/N] " answer || answer=""
-        case ${answer,,} in
-            y | yes) ;;
+        # vpn_ask_yes_no: vpn-colors, sourced by vpn
+        vpn_ask_yes_no "Remove these ${#plan[@]} items" || ask_rc=$?
+        case $ask_rc in
+            0) ;;
+            2)
+                echo "Nothing removed: no terminal to ask on (use --yes)" >&2
+                return 1
+                ;;
             *)
                 echo "Nothing removed"
                 return 0

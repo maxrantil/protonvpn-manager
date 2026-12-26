@@ -31,9 +31,10 @@ elif [[ -z ${HOME:-} ]]; then
 fi
 export REAL_USER REAL_GROUP
 
-# The global --accessible flag (#174): every exact --accessible (none after
-# --) is removed from the arguments before any command sees them, and turns
-# on accessible output for this run. vpn-colors (sourced below, with
+# The global flags --accessible (#174) and --no-accessible (#403): every
+# exact one (none after --) is removed from the arguments before any command
+# sees them, and turns accessible output on (1) or off (0) for this run; the
+# last one wins. vpn-colors (sourced below, with
 # vpn-error-handler) decides and exports the mode; the flag itself is never
 # exported. A decision left in the environment is never reused here.
 vpn_strip_accessible_flag() {
@@ -42,6 +43,10 @@ vpn_strip_accessible_flag() {
     for arg in "$@"; do
         if ((after_dd == 0)) && [[ $arg == --accessible ]]; then
             _VPN_ACCESSIBLE_FLAG_HERE=1
+            continue
+        fi
+        if ((after_dd == 0)) && [[ $arg == --no-accessible ]]; then
+            _VPN_ACCESSIBLE_FLAG_HERE=0
             continue
         fi
         if [[ $arg == -- ]]; then
@@ -143,6 +148,7 @@ show_help() {
     echo "                        (no colour, no symbols, no progress line rewrites)"
     echo "  Also VPN_ACCESSIBLE_MODE=1 (or SCREEN_READER=1, SCREEN_READER_MODE=1);"
     echo "  =0, false or no turns it off, also when a screen reader is running"
+    echo "  --no-accessible     - Normal output for this run, even with a screen reader"
     echo
     echo -e "${YELLOW}${BOLD}Examples:${NC}"
     echo "  vpn connect se             - Connect to Swedish server"
@@ -385,6 +391,10 @@ case "${1:-}" in
         ;;
     "speedtest")
         # Measures through the tunnel; restores the original state (#297)
+        # exec keeps this PID, so as root the decision's parent is ours (#403)
+        if [[ $EUID -eq 0 ]]; then
+            export VPN_ACCESSIBLE_PARENT=$PPID
+        fi
         exec "$VPN_DIR/vpn-speedtest" "${@:2}"
         ;;
     "profiles")

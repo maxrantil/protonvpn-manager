@@ -211,6 +211,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A running Orca or Fenrir, GNOME's screen-reader setting, or a braille
     console turns it on too.
   - Root (the hooks, `sudo`) ignores the variables and detection.
+- **`--no-accessible`: normal output for one run** (#403), even with a
+  screen reader running or `VPN_ACCESSIBLE_MODE=1` set. With both flags, the
+  last one wins. The notice that a screen reader was detected now names
+  `--no-accessible`.
+- **Questions in words in accessible output** (#403): `vpn state clean
+  --all` and `vpn speedtest --all` ask `Type yes or no, then Enter. Default
+  is no:` instead of `[y/N]`; the profile picker asks `Type a profile number
+  from 1 to N, or q to quit, then Enter:`.
 - **`vpn state`: see and clean the files the tool keeps** (#186).
   - `vpn state` lists every file in the config, state, cache and runtime
     directories, grouped:
@@ -315,6 +323,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Questions without a terminal** (#403):
+  - `vpn speedtest --all` says why it didn't start, on stderr, and names
+    `--yes`;
+  - `vpn-connector interactive` says how to connect instead of listing the
+    profiles and reading an answer; Ctrl-D cancels it.
+- `vpn speedtest --all` accepts `yes`, not only `y` (#403).
 - `vpn connect se --accessible` no longer takes `--accessible` for the
   country (#174).
 - **`NO_COLOR` is honoured by every command** (#174). About 130 colour

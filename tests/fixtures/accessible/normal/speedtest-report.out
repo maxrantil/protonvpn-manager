@@ -1,0 +1,9 @@
+Profile                          Samples Days  Down Mbit    Up Mbit
+ch-se-01.protonvpn.udp                 2    2        5.0          -
+dk-7.protonvpn.udp                     2    2      100.0       20.0
+se-45.protonvpn.udp                    2    2      100.0       20.0
+se-46.protonvpn.udp                    2    2      100.0       20.0
+Up "-": upload not measured; add --upload to measure it (10 MB per profile)
+
+Proposed for quarantine (much slower than the rest, on at least 2 days):
+  vpn profiles quarantine ch-se-01.protonvpn.udp

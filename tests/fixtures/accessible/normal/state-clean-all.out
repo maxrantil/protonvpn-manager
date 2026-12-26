@@ -1,0 +1,8 @@
+To remove:
+  state/openvpn.log                              4B  (older version, removed by clean --all)
+  state/vpn_connect.log                         11B
+  state/vpn_errors.log                          11B
+  state/vpn_manager.log                         11B
+  state/vpn_profiles.cache                      98B
+5 items, 135B
+Dry run: nothing removed
