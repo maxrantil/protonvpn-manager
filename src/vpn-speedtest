@@ -15,6 +15,9 @@ LOCK_FILE="$RUN_DIR/vpn_speedtest.lock"
 source "$VPN_DIR/vpn-throughput"
 # shellcheck source=src/vpn-quarantine
 source "$VPN_DIR/vpn-quarantine"
+# shellcheck source=src/vpn-colors
+source "$VPN_DIR/vpn-colors"
+set +e # vpn-colors turns it on; a failed profile must not end the run
 
 DOWN_URL="${SPEEDTEST_DOWN_URL:-https://speed.cloudflare.com/__down?bytes=25000000}"
 UP_URL="${SPEEDTEST_UP_URL:-https://speed.cloudflare.com/__up}"
@@ -343,14 +346,19 @@ main() {
 
     if [[ $all == 1 && $yes == 0 ]]; then
         say "This tests ${#profiles[@]} profiles: about $((${#profiles[@]} * 25 / 60 + 1)) minutes, and the network drops between them."
-        local answer=""
-        if [[ -t 0 ]]; then
-            read -r -p "Continue? [y/N] " answer
-        fi
-        if [[ ! $answer =~ ^[Yy]$ ]]; then
-            say "Not started."
-            return 1
-        fi
+        local ask_rc=0
+        vpn_ask_yes_no "Continue" || ask_rc=$?
+        case $ask_rc in
+            0) ;;
+            2)
+                err "Not started: no terminal to ask on (use --yes)"
+                return 1
+                ;;
+            *)
+                say "Not started."
+                return 1
+                ;;
+        esac
     fi
 
     if ! runtime_dir_ok; then

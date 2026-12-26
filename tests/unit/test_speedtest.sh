@@ -51,7 +51,7 @@ setup() {
     rm -rf "${BIN:?}" "${FAKES:?}" "${STATE:?}" "${WORK:?}/home" "${WORK:?}/run"
     mkdir -p "$BIN" "$FAKES" "$STATE" "$LOC" "$VSTATE" "$WORK/run"
     chmod 700 "$VSTATE" "$WORK/run"
-    cp "$SRC/vpn-speedtest" "$SRC/vpn-throughput" "$SRC/vpn-quarantine" "$BIN/"
+    cp "$SRC/vpn-speedtest" "$SRC/vpn-throughput" "$SRC/vpn-quarantine" "$SRC/vpn-colors" "$BIN/"
     for n in se-1 se-2 dk-1; do printf 'client\nremote 203.0.113.7 1194\n' > "$LOC/$n.ovpn"; done
     : > "$CALLS"
 

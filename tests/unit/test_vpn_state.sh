@@ -378,7 +378,10 @@ check "a symlink inside an old directory is unlinked; its target is untouched" "
 tree
 add_old
 before=$(snap)
-out=$(s 'state_clean --all < /dev/null; echo rc=$?')
+# The question is vpn_ask_yes_no's, from vpn-colors, which vpn sources first
+# (it sets -e); 0: no screen reader detection
+COLORS='VPN_ACCESSIBLE_MODE=0; source "${LIB%/*}/vpn-colors"; set +e;'
+out=$(s "$COLORS"' state_clean --all < /dev/null; echo rc=$?')
 check "clean --all without --yes and without a terminal removes nothing and returns 1" "$out" \
     bash -c '[[ $0 == *"use --yes"* && $0 == *rc=1 && $1 == "$2" ]]' "$out" "$before" "$(snap)"
 out=$(s 'state_main clean --yes --dry-run > /dev/null; echo rc=$?')
@@ -393,14 +396,14 @@ if command -v script > /dev/null; then
         asked+=$({
             printf '%s\n' "$answer"
             sleep 1
-        } | "${ENVV[@]}" script -qec "$BASH -c 'source \"\$LIB\"; state_main clean --all'" /dev/null 2>&1)
+        } | "${ENVV[@]}" script -qec "$BASH -c '$COLORS source \"\$LIB\"; state_main clean --all'" /dev/null 2>&1)
     done
     check "answering n or nothing at the prompt removes nothing" "$asked" \
         bash -c '[[ $(grep -c "Remove these" <<< "$0") -eq 2 && $1 == "$2" ]]' "$asked" "$before" "$(snap)"
     asked=$({
         printf 'y\n'
         sleep 1
-    } | "${ENVV[@]}" script -qec "$BASH -c 'source \"\$LIB\"; state_main clean --all'" /dev/null 2>&1)
+    } | "${ENVV[@]}" script -qec "$BASH -c '$COLORS source \"\$LIB\"; state_main clean --all'" /dev/null 2>&1)
     check "answering y at the prompt removes the plan" "$asked" \
         bash -c '[[ $0 == *"Remove these"* && ! -e $1 ]]' "$asked" "$S/openvpn.log"
 else

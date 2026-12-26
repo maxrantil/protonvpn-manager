@@ -666,6 +666,11 @@ detect_secure_core_raw() {
 interactive_profile_selection() {
     local filter="$1"
 
+    if [[ ! -t 0 ]]; then
+        echo "No terminal to ask on: connect with vpn connect <country> or vpn custom <profile>" >&2
+        return 1
+    fi
+
     local profiles
     if [[ -n $filter ]]; then
         profiles=$(find_profiles_by_country "$filter")
@@ -704,8 +709,14 @@ interactive_profile_selection() {
     done <<< "$profiles"
 
     echo
-    echo -n "Select profile number (1-$count) or 'q' to quit: "
-    read -r selection
+    if vpn_accessible_mode; then
+        echo -n "Type a profile number from 1 to $count, or q to quit, then Enter: "
+    else
+        echo -n "Select profile number (1-$count) or 'q' to quit: "
+    fi
+    # End of input (Ctrl-D) quits too
+    local selection=""
+    read -r selection || selection="q"
 
     if [[ $selection == "q" ]]; then
         echo "Selection cancelled"

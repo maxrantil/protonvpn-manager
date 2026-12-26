@@ -184,6 +184,26 @@ fi
 # The marks hold no % or backslash: callers put them in printf formats
 export MARK_OK MARK_FAIL MARK_WARN MARK_WARN_EMOJI MARK_INFO MARK_PROGRESS MARK_NONE MARK_BULLET MARK_SKIP MARK_ARROW
 
+# Ask a yes/no question on the terminal (#403). Args: $1 = the question,
+# without "?". Returns 0 for y or yes (any case, spaces and a CR trimmed), 1
+# for anything else (Enter, end of input), 2 when stdin is not a terminal
+# (nothing printed). Callers capture the status: under set -e a bare call
+# would exit, and `if ! vpn_ask_yes_no` would lose the difference 1/2.
+vpn_ask_yes_no() {
+    local answer="" prompt="$1? [y/N] "
+    [[ -t 0 ]] || return 2
+    if vpn_accessible_mode; then
+        prompt="$1? Type yes or no, then Enter. Default is no: "
+    fi
+    # read -p prints the prompt (on stderr) only on a terminal: checked above
+    read -r -p "$prompt" answer || answer=""
+    answer=${answer//[[:space:]]/}
+    case ${answer,,} in
+        y | yes) return 0 ;;
+    esac
+    return 1
+}
+
 # Function to colorize text
 # Usage: colorize "color_name" "text"
 # Color names: red, green, yellow, blue, cyan, bold
