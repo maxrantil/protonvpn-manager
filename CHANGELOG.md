@@ -213,10 +213,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Root (the hooks, `sudo`) ignores the variables and detection.
 - **`--no-accessible`: normal output for one run** (#403), even with a
   screen reader running or `VPN_ACCESSIBLE_MODE=1` set. With both flags, the
-  last one wins. The line that says a screen reader was detected names it.
+  last one wins. The notice that a screen reader was detected now names
+  `--no-accessible`.
 - **Questions in words in accessible output** (#403): `vpn state clean
-  --all`, `vpn speedtest --all` and the profile picker say what to type
-  (`Type yes or no, then Enter. Default is no:`) instead of `[y/N]`.
+  --all` and `vpn speedtest --all` ask `Type yes or no, then Enter. Default
+  is no:` instead of `[y/N]`; the profile picker asks `Type a profile number
+  from 1 to N, or q to quit, then Enter:`.
 - **`vpn state`: see and clean the files the tool keeps** (#186).
   - `vpn state` lists every file in the config, state, cache and runtime
     directories, grouped:
