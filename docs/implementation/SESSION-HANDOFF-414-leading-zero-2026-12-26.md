@@ -23,9 +23,8 @@ hook ran without that limit. The issue only asked to check these two.
 refusing a leading zero (the default applies, no octal). The grace check
 lists its digits now: `1²` passed it and gave a bash error.
 
-**To do on this machine:** `50-vpn-reconnect` is installed here, in the
-version before this fix. `install.sh` doesn't update it; install it again
-(MACHINE-VALIDATION §9).
+**On this machine:** this branch and its `50-vpn-reconnect` were installed on
+2026-12-26 (`install.sh` doesn't update that hook; MACHINE-VALIDATION §9).
 
 ## 🎯 Current Project State
 
@@ -35,7 +34,11 @@ version before this fix. `install.sh` doesn't update it; install it again
   59/59, 3 seconds. 30 of the first 56 failed before the code.
 - With `[0-9]` put back, 9 checks fail (in `en_US.UTF-8`, which the test
   uses where it is installed; `C.UTF-8` doesn't show the difference).
-- All 65 scripts of the suite passed before the review changes.
+- All 65 scripts of the suite pass.
+- The first CI run failed on the new test: its fake `xargs` didn't read its
+  input, and with SIGPIPE ignored (as in CI) the writer reported a broken
+  pipe. With SIGPIPE ignored here: 16 of 24 runs failed before the fix, 0
+  of 24 after.
 
 **Lint**: pre-commit is clean on every commit.
 
@@ -57,8 +60,7 @@ version before this fix. `install.sh` doesn't update it; install it again
 ## 🚀 Next Session Priorities
 
 1. #403: MACHINE-VALIDATION §17 (by ear) with Doctor Hubert, then close it.
-2. Install `50-vpn-reconnect` again.
-3. Still open: #392's resume gate pass, #385's OpenVPN off run, #167.
+2. Still open: #392's resume gate pass, #385's OpenVPN off run, #167.
 
 ## 📝 Startup Prompt for Next Session
 
