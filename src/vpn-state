@@ -646,9 +646,9 @@ _state_age() {
 
 # vpn state / vpn state list. Returns 1 when there's a problem.
 # Accessible output (#403)? Off when this library is sourced alone, without
-# vpn-colors
+# vpn-colors (vpn_plural tells: vpn_accessible_mode is exported to children)
 _state_accessible() {
-    if declare -F vpn_accessible_mode > /dev/null && vpn_accessible_mode; then
+    if declare -F vpn_plural > /dev/null && vpn_accessible_mode; then
         return 0
     fi
     return 1

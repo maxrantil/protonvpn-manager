@@ -207,17 +207,22 @@ echo -e "${T_BLUE}========================================${T_NC}"
 O="$WORK/out"
 mkdir -p "$O"
 
-# pty <input> <command>: runs the command on a terminal (script(1)), typing
-# the input (one line each, a pause before each); CRs removed
+# pty <input> <command>: runs the command on a terminal (script(1)) and types
+# the input once a question is on the screen (its last line ends in ": " or
+# "] "), however long that takes; CRs removed
 pty() {
-    local input=$1 cmd=$2
+    local input=$1 cmd=$2 screen
+    screen=$(mktemp "$T/screen.XXXXXX")
+    # shellcheck disable=SC2094  # reading the screen while it is written is the point
     {
-        while IFS= read -r line; do
-            sleep 0.5
-            printf '%s\n' "$line"
-        done <<< "$input"
-        sleep 0.5
-    } | timeout 20 "${ENVV[@]}" script -qec "$cmd" /dev/null 2>&1 | tr -d '\r' | sed "s|$T|@T@|g; s|$WORK|@W@|g"
+        for ((n = 0; n < 200; n++)); do
+            [[ $(tail -c 2 "$screen") == [:\]]" " ]] && break
+            sleep 0.05
+        done
+        printf '%s\n' "$input"
+        sleep 0.3
+    } | timeout 20 "${ENVV[@]}" script -qefc "$cmd" /dev/null > "$screen" 2>&1
+    tr -d '\r' < "$screen" | sed "s|$T|@T@|g; s|$WORK|@W@|g"
 }
 # The connector's profile picker, sourced (nothing connects: connect_to_profile
 # says what it would connect to)
@@ -597,6 +602,12 @@ check "sizes and ages in words change unit where the short ones do" "$out" test 
 2 days
 446 days"
 
+# vpn_accessible_mode is exported to child shells, vpn_plural isn't: a child
+# that sources vpn-state alone prints the normal output, never half of each
+fresh_in accessible
+out=$(run "$BASH" -c 'source "$BIN/vpn-colors"; "$BASH" -c "source \"\$BIN/vpn-state\"; _state_size 1; echo \"\$REPLY\""')
+check "vpn-state without vpn-colors in a child of accessible mode: normal output" "$out" test "$out" == "1B"
+
 # vpn state: the cases the fixture has no room for
 fresh_in accessible
 mv "$K" "$T/aside"
@@ -618,6 +629,11 @@ fresh_in accessible
 state_tree
 out=$(run "$BASH" "$BIN/vpn" state clean)
 check "accessible: what was removed" "$out" has "$out" "Removed 1 item, 98 bytes"
+
+fresh_in accessible
+one_profile
+out=$(run "$BASH" "$BIN/vpn-connector" list detailed)
+check "accessible: a list of one profile has a total of 1 profile" "$out" test "$(tail -n 1 <<< "$out")" == "Total: 1 profile"
 
 # best-vpn-profile: its probe workers never run the detection
 fresh

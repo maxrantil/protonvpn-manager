@@ -637,7 +637,12 @@ list_profiles() {
         fi
     done <<< "$profiles"
 
-    echo -e "${BOLD_GRAY}Total: $count profiles${NC}"
+    if vpn_accessible_mode; then
+        vpn_plural "$count" profile
+        echo "Total: $REPLY"
+    else
+        echo -e "${BOLD_GRAY}Total: $count profiles${NC}"
+    fi
     return 0
 }
 
