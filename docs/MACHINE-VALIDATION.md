@@ -919,6 +919,40 @@ connected beyond one failed authentication.
    colour and no symbols. Try it in a screen reader if you want to.
 4. [ ] `vpn-connector countries` lists every country, `BE` included.
 
+## 17. Accessible output by ear (#403)
+
+PRD-ACCESSIBLE-OUTPUT success criterion 8. Listen with Orca, or pipe a
+command to `espeak`: `vpn --accessible state 2>&1 | espeak`. Step 3 and 4
+drop the connection.
+
+1. [ ] `vpn --accessible state`: every line makes sense on its own, without
+   counting columns; sizes and ages are words ("2.2 kilobytes, changed 6
+   days ago"); no bracket or punctuation gets in the way.
+2. [ ] `vpn --accessible speedtest --report`: each profile's line says what
+   each number is. (No measurements yet: it says so. Step 4 makes some.)
+3. [ ] A connect to a slow or unreachable profile, with progress lines. A
+   copy of the settings, so yours stay as they are:
+
+   ```bash
+   vpn disconnect
+   t=$(mktemp -d) && command cp -a ~/.config/vpn/. "$t/"
+   echo 'CONNECT_TIMEOUT=20' >> "$t/config"
+   p=$(ls "$t"/locations/*.ovpn | head -1)
+   sed -i -E 's/^remote .*/remote 192.0.2.1 1194/' "$p"
+   VPN_CONFIG_DIR="$t" vpn --accessible custom "$p"
+   rm -rf "$t"
+   ```
+
+   "Still connecting to ..., 10 of 20 seconds, attempt 1 of 3" is read
+   while it waits, and never right after another line. After it fails, no
+   line comes after the prompt is back.
+4. [ ] `vpn --accessible speedtest <profile>`: "Still testing" is read
+   during the test; Ctrl-C in the middle restores the connection and
+   nothing is read afterwards.
+5. [ ] The bracketed words (`[PROGRESS]`, `[INFO]`) are fine to listen to.
+   If they get in the way, say so: they were kept on purpose (PRD Q7).
+6. [ ] `vpn --accessible state --no-accessible`: the normal table.
+
 ## Running the test suite on this machine
 
 `cd tests && ./run_tests.sh` is safe while you work, also next to a running VPN:

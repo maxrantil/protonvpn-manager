@@ -224,6 +224,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `[SECURE CORE]` become `, quarantined` and `, Secure Core`, also in
     `vpn list`.
   - Normal output and machine-readable output are unchanged.
+- **Progress lines during long waits in accessible output** (#403).
+  Connecting, the latency check and `vpn speedtest` say every 10 seconds
+  that they are still working: `[PROGRESS] Still connecting to se-45: 10 of
+  35 seconds, attempt 1 of 3`.
 - **Questions in words in accessible output** (#403): `vpn state clean
   --all` and `vpn speedtest --all` ask `Type yes or no, then Enter. Default
   is no:` instead of `[y/N]`; the profile picker asks `Type a profile number
