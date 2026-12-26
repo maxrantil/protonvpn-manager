@@ -119,7 +119,7 @@ fresh() {
     mkdir -p "$L" "$S" "$RT" "$SYS"
     chmod 700 "$K" "$L" "$S" "$RT"
     : > "$CALLS"
-    rm -f "$WORK/orca"
+    rm -f "$WORK/orca" "$WORK/connect-ok"
     ENVV=(env -i PATH="$STUBS:/usr/bin:/bin" HOME="$H" XDG_CONFIG_HOME="$H/.config"
         XDG_STATE_HOME="$H/.local/state" XDG_CACHE_HOME="$H/.cache" XDG_RUNTIME_DIR="$RT"
         VPN_CONFIG_DIR="$K" LOCATIONS_DIR="$L" VPN_TUNNEL_WATCH="$T/none" VPN_TUNNEL_WATCH_PID="$T/none.pid"
@@ -302,7 +302,8 @@ fixture normal vpn-logs "$O/vpn-logs.out"
 
 # --- 2. --no-accessible (D1, criterion 1) --------------------------------------
 # A second copy of src/ whose connector and manager only say what they were
-# given; the connector fails, so a speedtest that starts goes nowhere
+# given; the connector fails (unless $WORK/connect-ok exists), so a speedtest
+# that starts goes nowhere
 BIN2="$WORK/bin2"
 mkdir -p "$BIN2"
 command cp -f "$SRC_DIR"/* "$BIN2/"
@@ -311,7 +312,7 @@ for s in vpn-connector vpn-manager; do
 #!/bin/bash
 echo "$s \$* RESOLVED=\${VPN_ACCESSIBLE_RESOLVED:-}" >> "$CALLS"
 echo "$s ARGS:\$* RESOLVED=\${VPN_ACCESSIBLE_RESOLVED:-} MODE=\${VPN_ACCESSIBLE_MODE:-} SR=\${SCREEN_READER:-} SRM=\${SCREEN_READER_MODE:-} NO_COLOR=\${NO_COLOR:-}."
-[[ $s == vpn-manager ]]
+[[ $s == vpn-manager || -e "$WORK/connect-ok" ]]
 EOF
     chmod +x "$BIN2/$s"
 done
@@ -463,6 +464,9 @@ if ((HAVE_SCRIPT)); then
             bad+=" [$(cat -v <<< "${cases[i]}"): $(cat "$T/ask.$i")]"
     done
     check "vpn_ask_yes_no: y, yes, YES and ' y ' are yes; n, Enter, yess and Ctrl-D are no" "$bad" test -z "$bad"
+    # The terminal passes the CR on instead of making it a newline
+    out=$(pty $'yes\r' "stty -icrnl; $BASH $WORK/ask.sh")
+    check "vpn_ask_yes_no: a CR after yes is trimmed" "$out" test "$(tail -n 1 <<< "$out")" == "rc=0"
     out=$(pty n "$BASH $WORK/ask.sh")
     check "the normal question keeps [y/N], and % is plain text" "$out" has "$out" "Remove 100%s of it? [y/N] "
     ENVV+=("${ACC[@]}")
@@ -521,12 +525,19 @@ else
     skip "prompts on a terminal" "no script(1)"
 fi
 
-# The speedtest runs without -e; sourcing vpn-colors must not turn it on
+# The speedtest runs without -e; sourcing vpn-colors must not turn it on. It
+# connects, then the address lookup fails in a bare assignment: -e would end
+# the run there
 fresh
 profiles
-noterm "$BASH" "$BIN2/vpn-speedtest" --yes se-45.protonvpn.udp dk-7.protonvpn.udp
-check "the speedtest goes on to the next profile after a failed connect" "rc=$RC $OUT $ERR" \
-    test "$(grep -c '^vpn-connector custom ' "$CALLS")" -eq 2
+touch "$WORK/connect-ok"
+mkdir "$T/fakes"
+printf '#!/bin/sh\nexit 1\n' > "$T/fakes/getent"
+printf '#!/bin/sh\nexit 0\n' > "$T/fakes/ip"
+chmod +x "$T/fakes"/*
+noterm env PATH="$T/fakes:$STUBS:/usr/bin:/bin" "$BASH" "$BIN2/vpn-speedtest" --yes se-45.protonvpn.udp dk-7.protonvpn.udp
+check "the speedtest skips a profile whose lookup fails and goes on to the next" "rc=$RC $OUT $ERR" \
+    bash -c '[[ $(grep -c "no tunnel or no address" <<< "$0") -eq 2 && $1 -eq 2 ]]' "$OUT" "$(grep -c '^vpn-connector custom ' "$CALLS")"
 
 echo ""
 echo -e "${T_BLUE}Results: $TESTS_PASSED/$TESTS_RUN passed${T_NC}"
