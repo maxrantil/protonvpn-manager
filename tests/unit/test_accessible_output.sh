@@ -547,10 +547,17 @@ if ((HAVE_SCRIPT)); then
     done
     out=$(pty 10 "$BASH -c '$PICK'")
     check "the picker, 10 of 12: connects to the tenth profile" "$out" has "$out" "CONNECT @T@/home/.config/vpn/locations/se-10.ovpn"
-    for answer in 010 08 09 0 13 18446744073709551617; do
-        out=$(pty "$answer" "$BASH -c '$PICK'")
-        check "the picker, $answer of 12: invalid, connects to nothing, no bash error" "$(tail -n 4 <<< "$out")" \
-            bash -c '[[ $0 == *"Invalid selection: $1"*"rc=1" && $0 != *CONNECT* && $0 != *"value too great"* ]]' "$out" "$answer"
+    # Where en_US.UTF-8 is installed, [0-9] would also match a digit like ²
+    locale -a 2> /dev/null | grep -qix 'en_US\.utf-\?8' && ENVV+=(LC_ALL=en_US.UTF-8)
+    answers=(010 01 08 09 0 13 100000 18446744073709551617 ² 1²)
+    for i in "${!answers[@]}"; do
+        pty "${answers[i]}" "$BASH -c '$PICK'" > "$T/pick.$i" &
+    done
+    wait
+    for i in "${!answers[@]}"; do
+        out=$(cat "$T/pick.$i")
+        check "the picker, ${answers[i]} of 12: invalid, connects to nothing, no bash error" "$(tail -n 4 <<< "$out")" \
+            bash -c '[[ $0 == *"Invalid selection: $1"*"rc=1" && $0 != *CONNECT* && $0 != *": line "* ]]' "$out" "${answers[i]}"
     done
 else
     skip "prompts on a terminal" "no script(1)"

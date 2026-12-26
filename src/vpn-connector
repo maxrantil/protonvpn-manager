@@ -741,8 +741,8 @@ interactive_profile_selection() {
     fi
 
     # No leading zero (bash reads 010 as octal 8), at most 5 digits (a longer
-    # number can wrap around)
-    if ! [[ $selection =~ ^[1-9][0-9]{0,4}$ ]] || [[ $selection -gt $count ]]; then
+    # number can wrap around). Digits listed: in some locales [0-9] matches ²
+    if ! [[ $selection =~ ^[123456789][0123456789]{0,4}$ ]] || [[ $selection -gt $count ]]; then
         echo -e "${BOLD_RED}Invalid selection: $selection${NC}"
         return 1
     fi
