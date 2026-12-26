@@ -403,6 +403,11 @@ What changes:
 - **Plain text:** no colour, no box drawing, no title underlines.
 - **Words, not symbols:** `[SUCCESS]`, `[ERROR]`, `[WARNING]`, `[INFO]`,
   `[PROGRESS]`, `[NONE]`.
+- **Lists, not tables:** `vpn state`, `vpn speedtest --report`, `vpn list`
+  and the profile lists print one line per item, the name first, each value
+  with its label.
+- **Units in words:** `2.2 kilobytes, changed 6 days ago` instead of `2.2K`
+  and `6d`.
 - **Progress:** one line per stage, never a line that rewrites itself.
 - **Questions:** in words (`Type yes or no, then Enter. Default is no:`)
   instead of `[y/N]`.
