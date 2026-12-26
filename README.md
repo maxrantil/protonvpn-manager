@@ -393,19 +393,25 @@ vpn connect se --accessible
 vpn status --accessible
 ```
 
+`--no-accessible` does the opposite: normal output for that run, even with
+a screen reader running or `VPN_ACCESSIBLE_MODE=1` set. If both are given,
+the last one wins.
+
 What changes:
 
 - **Plain text:** no colour, no box drawing, no title underlines.
 - **Words, not symbols:** `[SUCCESS]`, `[ERROR]`, `[WARNING]`, `[INFO]`,
   `[PROGRESS]`, `[NONE]`.
 - **Progress:** one line per stage, never a line that rewrites itself.
+- **Questions:** in words (`Type yes or no, then Enter. Default is no:`)
+  instead of `[y/N]`.
 
 **Turning it on for good:** set `VPN_ACCESSIBLE_MODE=1` in your shell.
 `SCREEN_READER=1` and `SCREEN_READER_MODE=1` are accepted too. If any of
 them is on, it is on.
 
 **Turning it off:** `0`, `false` or `no` turns it off. That also wins over
-detection.
+detection. For one run, use `--no-accessible`.
 
 **Detection:** with none of these set, a running Orca or Fenrir, GNOME's
 screen-reader setting, or a braille console turns it on. The output then
@@ -413,7 +419,7 @@ says so in one line, with how to turn it off.
 
 **Root:** the sleep and network hooks and `sudo` commands ignore these
 variables and detection, so their output stays as before.
-`sudo vpn --accessible ...` still works.
+`sudo vpn --accessible ...` and `sudo vpn --no-accessible ...` still work.
 
 `NO_COLOR` on its own only removes colour; the symbols stay.
 
