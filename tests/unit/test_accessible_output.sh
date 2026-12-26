@@ -795,13 +795,14 @@ job function accessible "$TICK"'
     f; pid=$_VPN_PROGRESS_PID; alive "$pid" && echo started
     source "$BIN/vpn-colors"; set +e
     vpn_progress_stop; alive "$pid" || echo stopped
-    echo "children: [$(cat /proc/$$/task/$$/children)]"'
+    read -r c < /proc/$$/task/$$/children; echo "children: [$c]"'
 job second accessible "$TICK"'
     vpn_progress_start "Still a" > "$T/out"; one=$_VPN_PROGRESS_PID; alive "$one" && echo one
     vpn_progress_start "Still b" > "$T/out"; alive "$one" || echo "one at a time"
     vpn_progress_stop'
 job normal-mode normal 'source "$BIN/vpn-colors"; set +e
-    vpn_progress_start "Still a"; echo "rc=$? pid=[$_VPN_PROGRESS_PID] children=[$(cat /proc/$$/task/$$/children)]"; vpn_progress_stop; echo "stop=$?"'
+    vpn_progress_start "Still a"; echo "rc=$? pid=[$_VPN_PROGRESS_PID]"
+    read -r c < /proc/$$/task/$$/children; echo "children=[$c]"; vpn_progress_stop; echo "stop=$?"'
 job ignored-term accessible 'source "$BIN/vpn-colors"; set +e
     trap "" INT TERM HUP
     vpn_progress_start "Still a"; pid=$_VPN_PROGRESS_PID; sleep 0.2
@@ -815,12 +816,13 @@ job locks accessible 'source "$BIN/vpn-colors"; set +e
     exec 7>&- 200>&- 201>&-
     kill -0 "$_VPN_PROGRESS_PID" && for l in l7 l200 l201; do flock -n "$T/$l" true && echo "$l free"; done
     vpn_progress_stop'
-job owner accessible '"$BASH" -c "source \"\$BIN/vpn-colors\"; vpn_progress_start \"Still a\" > /dev/null; echo \$_VPN_PROGRESS_PID > \"\$T/pid\"; kill -KILL \$\$"  2> /dev/null
+job owner accessible '{ "$BASH" -c "source \"\$BIN/vpn-colors\"; vpn_progress_start \"Still a\" > /dev/null; echo \$_VPN_PROGRESS_PID > \"\$T/pid\"; kill -KILL \$\$"; } 2> /dev/null
     pid=$(cat "$T/pid"); kill -0 "$pid" 2> /dev/null && echo "outlived its owner"
     for ((i = 0; i < 60; i++)); do kill -0 "$pid" 2> /dev/null || { echo "then ended"; break; }; sleep 0.05; done' _VPN_PROGRESS_INTERVAL=1
 job inherited accessible 'sleep 15 & victim=$!
     _VPN_PROGRESS_PID=$victim "$BASH" -c "source \"\$BIN/vpn-colors\"; vpn_progress_stop; echo \"[\$_VPN_PROGRESS_PID]\""
-    kill -0 "$victim" && echo "not killed"; kill "$victim"'
+    # 143: ended by the TERM here, not by a KILL before it
+    { kill "$victim"; wait "$victim"; } 2> /dev/null; echo "ended by $?"'
 # The real wait: it survives the timeouts, and the pipe outlives its writer
 job real accessible 'source "$BIN/vpn-colors"; set -e
     vpn_progress_start "Still a"; sleep 2.5; vpn_progress_stop; echo done; sleep 1' _VPN_PROGRESS_INTERVAL=1
@@ -852,10 +854,11 @@ job restore accessible 'one() { printf "client\nremote 192.0.2.10 1194\n" > "$LO
     echo "$LOCATIONS_DIR/dk-7.ovpn" > "$XDG_STATE_HOME/vpn/last_profile"
     "$BASH" "$BIN2/vpn-speedtest" --yes se-45' _VPN_PROGRESS_INTERVAL=1 STUB_SLOW=1.5 STUB_OK=1 STUB_VPN_UP=1 BIN2="$BIN2"
 # TERM, not INT: a suite started in the background ignores INT, and both run
-# on_exit. --foreground: only the speedtest gets it, not its ticker
-job interrupted accessible 'printf "client\nremote 192.0.2.10 1194\n" > "$LOCATIONS_DIR/se-45.ovpn"
-    timeout --foreground -s TERM 1.5 "$BASH" "$BIN2/vpn-speedtest" --yes se-45; echo "rc=$?"
-    echo "left: [$(/usr/bin/pgrep -f "$BIN2/vpn-speedtest --yes se-45" | grep -vx $$)]"' _VPN_PROGRESS_INTERVAL=10 STUB_SLOW=8 BIN2="$BIN2"
+# on_exit. --foreground: only the speedtest gets it, not its ticker. Its own
+# profile name: the other jobs run a speedtest too
+job interrupted accessible 'printf "client\nremote 192.0.2.10 1194\n" > "$LOCATIONS_DIR/se-99.ovpn"
+    timeout --foreground -s TERM 1.5 "$BASH" "$BIN2/vpn-speedtest" --yes se-99; echo "rc=$?"
+    echo "left: [$(/usr/bin/pgrep -f "$BIN2/vpn-speedtest --yes se-99" | grep -vx $$)]"' _VPN_PROGRESS_INTERVAL=10 STUB_SLOW=8 BIN2="$BIN2"
 wait
 
 check "the interval: 1 to 60 without a leading zero, otherwise 10" "$(said interval)" is interval "10 2 60 10 10 10 10 10 10 "
@@ -895,7 +898,8 @@ stopped
 children: []"
 check "the ticker: a second start stops the first" "$(said second)" is second "one
 one at a time"
-check "the ticker: normal mode starts nothing" "$(said normal-mode)" is normal-mode "rc=0 pid=[] children=[]
+check "the ticker: normal mode starts nothing" "$(said normal-mode)" is normal-mode "rc=0 pid=[]
+children=[]
 stop=0"
 check "the ticker: with TERM ignored, stop still works at once" "$(said ignored-term)" is ignored-term "TERM is ignored
 fast
@@ -906,7 +910,7 @@ l201 free"
 check "the ticker: ends by itself when its owner is killed" "$(said owner)" is owner "outlived its owner
 then ended"
 check "an inherited _VPN_PROGRESS_PID is never killed" "$(said inherited)" is inherited "[]
-not killed"
+ended by 143"
 check "the real wait at 1 second: 2 lines in 2.5 seconds, none after stop" "$(said real)" is real "[PROGRESS] Still a: 1 seconds so far
 [PROGRESS] Still a: 2 seconds so far
 done"
