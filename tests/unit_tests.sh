@@ -218,6 +218,8 @@ run_unit_tests() {
         unit/test_hardening.sh
         # The release archive: content, same bytes twice, installing from it
         unit/test_release_archive.sh
+        # What install.sh and uninstall.sh do, compared with a record
+        unit/test_install_record.sh
         # Latency-based server selection tests
         unit/test_latency_selection.sh
         # Focused suites that used to exist without being run by anything
