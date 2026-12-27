@@ -923,9 +923,13 @@ connected beyond one failed authentication.
 
 PRD-ACCESSIBLE-OUTPUT success criterion 8. Listen with Orca, or pipe a
 command to `espeak`: `vpn --accessible state 2>&1 | espeak`. Steps 4
-and 5 drop the connection.
+and 5 drop the connection and turn the kill switch off: if you use it, run
+`vpn kill-switch on` once you are connected again.
 
-1. [ ] Install the current version (`vpn` is the installed copy), and check
+**Passed 2026-12-27**, all seven steps, with `espeak` (Orca is not installed
+on this machine). The bracketed words were fine to listen to, so they stay.
+
+1. [x] Install the current version (`vpn` is the installed copy), and check
    that it has the new flag:
 
    ```bash
@@ -933,12 +937,12 @@ and 5 drop the connection.
    vpn help | grep -- --no-accessible
    ```
 
-2. [ ] `vpn --accessible state`: every line makes sense on its own, without
+2. [x] `vpn --accessible state`: every line makes sense on its own, without
    counting columns; sizes and ages are words ("2.2 kilobytes, changed 6
    days ago"); no bracket or punctuation gets in the way.
-3. [ ] `vpn --accessible speedtest --report`: each profile's line says what
+3. [x] `vpn --accessible speedtest --report`: each profile's line says what
    each number is. (No measurements yet: it says so. Step 5 makes some.)
-4. [ ] A connect to a slow or unreachable profile, with progress lines. A
+4. [x] A connect to a slow or unreachable profile, with progress lines. A
    copy of the settings, so yours stay as they are:
 
    ```bash
@@ -955,10 +959,13 @@ and 5 drop the connection.
    seconds, attempt 1 of 3" is read about 10 seconds after the line before
    it, and the count starts again for attempts 2 and 3. After the last
    failure, no line comes once the prompt is back.
-5. [ ] Connect first (`vpn connect`), then test another profile and press
-   Ctrl-C in the middle. With espeak, keep it alive through the Ctrl-C:
+5. [x] Connect to an OpenVPN profile first, then test another profile and
+   press Ctrl-C in the middle. (From a WireGuard connection, every
+   profile is skipped: #418.) With espeak, keep it alive through the Ctrl-C:
 
    ```bash
+   vpn disconnect
+   vpn connect <country>
    vpn --accessible speedtest <profile>
    vpn --accessible speedtest <profile> 2>&1 | (trap '' INT; exec espeak)
    ```
@@ -966,9 +973,9 @@ and 5 drop the connection.
    "Still testing ..." is read during the test. After Ctrl-C,
    "Reconnecting to ..." and "Back on ..." are read ("Still reconnecting to
    ..." too, if it takes 10 seconds), and then nothing more.
-6. [ ] The bracketed words (`[PROGRESS]`, `[INFO]`) are fine to listen to.
+6. [x] The bracketed words (`[PROGRESS]`, `[INFO]`) are fine to listen to.
    If they get in the way, say so: they were kept on purpose (PRD Q7).
-7. [ ] `vpn --accessible state --no-accessible`: the normal table.
+7. [x] `vpn --accessible state --no-accessible`: the normal table.
 
 ## Running the test suite on this machine
 
