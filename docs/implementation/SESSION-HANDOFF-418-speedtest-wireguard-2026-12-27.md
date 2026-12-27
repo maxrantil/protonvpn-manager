@@ -10,14 +10,14 @@ profile is skipped
 - `vpn_running` in `src/vpn-speedtest` also sees `wgproton0`, as the
   connector does. A WireGuard connection is remembered, stopped before the
   first profile, and restored at the end and on a signal.
-- WireGuard is not taken down when its profile is unknown, a
-  symlink or outside the locations directory: the run is refused first.
+- WireGuard is not taken down when its profile is unknown, a symlink
+  or outside the locations directory: the run is refused first.
 - A connection (either kind) that stays up after the stop ends the run.
 - When the kill switch was on and the run turned it off, it says so at the
   end, with the command to turn it on.
 - The restore's children no longer inherit the speedtest's lock.
 - Tests: `test_speedtest.sh` has 17 more checks. `test_accessible_output.sh`
-  no longer sees this machine's own WireGuard.
+  and `test_number_settings.sh` no longer see this machine's own WireGuard.
 
 ## 🎯 Current Project State
 
@@ -36,14 +36,14 @@ profile is skipped
   it on again by itself would be a new feature.
 - Left out: `vpn disconnect` with a `wgproton0` that has no session record
   says "not running", returns 0 and releases the kill switch, while the
-  interface stays (the DNS guard goes too). Older; it changes `vpn disconnect`, so it needs its own
-  issue.
+  interface stays (the DNS guard goes too). Older: #422.
 
 ## 🚀 Next Session Priorities
 
 1. #167: PKGBUILD for the AUR (PRD first if needed).
 2. The live check of #418 (§12).
-3. #420: two messages with brackets.
+3. #422: disconnect without a session record; #420: two messages with
+   brackets.
 
 ## 📝 Startup Prompt for Next Session
 
