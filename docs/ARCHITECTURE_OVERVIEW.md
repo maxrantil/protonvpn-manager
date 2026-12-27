@@ -370,7 +370,8 @@ it with the code, the `PKGBUILD` and the package names in messages.
 - **curl**: External IP detection and speed testing
 - **iproute2, iptables**: Interfaces, routes, the kill switch and the guards
 - **iputils** (`ping`): Server latency testing
-- **resolvconf**: The VPN's DNS (tested with openresolv)
+- **openresolv**: The VPN's DNS (`systemd-resolvconf` also provides it,
+  untested)
 - **sudo**: Privilege escalation for VPN operations
 - **util-linux** (`flock`, `runuser`), **procps-ng** (`pgrep`), **coreutils**,
   **diffutils**, **findutils**, **gawk**, **grep**, **sed**

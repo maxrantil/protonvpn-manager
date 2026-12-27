@@ -45,12 +45,12 @@ as_user() { runuser -u "$user" -- env -i HOME="/home/$user" PATH=/usr/bin TERM=d
 clean() { ! grep -qiE "error|failed|warning|line [0-9]+:|could not" <<< "$1"; }
 
 # Every path with its type, mode, owner, link target and content. Not
-# pacman's own records, what sudo writes, the test's own sudo rule, or the
-# user's home: that has its own check
+# pacman's own records, what sudo, logins, openresolv and Docker write, the
+# test's own sudo rule, or the user's home: that has its own check
 system_files() {
     find /etc /usr /var /home /root /opt /srv /run \
         \( -path /var/lib/pacman -o -path /var/cache -o -path /var/log -o -path /run/lock -o -path /etc/ld.so.cache \
-        -o -path /run/sudo -o -path /etc/sudoers.d -o -path "/home/$user" \) -prune -o "$@"
+        -o -path /run/sudo -o -path /var/lib/lastlog -o -path /run/resolvconf -o -path /run/docker.sock -o -path /etc/sudoers.d -o -path "/home/$user" \) -prune -o "$@"
 }
 snapshot() {
     system_files -printf '%y %m %U:%G %p %l\n' | sort
@@ -71,6 +71,9 @@ useradd -m "$user"
 mkdir -p /etc/NetworkManager/{conf.d,dispatcher.d}
 printf '#!/bin/bash\necho "$*" >> /var/log/nmcli-calls\n' > /usr/bin/nmcli
 chmod 755 /usr/bin/nmcli
+# Called by the user and by root
+touch /var/log/nmcli-calls
+chmod 666 /var/log/nmcli-calls
 snapshot > "$work/before"
 
 echo "Installing"
@@ -108,7 +111,7 @@ check "all links reach a file of the package" "" test -f "$dropin" -a -x "$repai
 
 echo "Updating"
 # As if the next version's DNS settings differ, and with a hook copied by hand
-echo "# before the update" >> "$(realpath "$dropin")"
+[[ ! -L $dropin ]] || echo "# before the update" >> "$(realpath "$dropin")"
 rm "$reconnect"
 install -m 755 "$root/etc/NetworkManager/dispatcher.d/50-vpn-reconnect" "$reconnect"
 cp /etc/protonvpn-manager.conf "$work/conf"
@@ -146,7 +149,6 @@ check "removed once it is off" "rc=$rc $out" bash -c '[[ $0 == 0 ]] && ! pacman 
 check "no step complained" "$out" clean "$out"
 check "NetworkManager gets its DNS back" "$out" grep -qx "general reload conf" /var/log/nmcli-calls
 check "the user's home is as it was" "$(diff "$work/home" <(home_files))" cmp -s "$work/home" <(home_files)
-rmdir /run/resolvconf/keys /run/resolvconf 2> /dev/null
 snapshot > "$work/after"
 check "nothing of it is left, and nothing else changed" "$(diff "$work/before" "$work/after" | head -30)" cmp -s "$work/before" "$work/after"
 

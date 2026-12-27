@@ -62,7 +62,7 @@ common=(awk bc busctl cmp column curl dbus-send dialog diff dig drill ethtool fi
     whiptail xdg-open xxd zenity)
 bad=$(for program in "${common[@]}"; do
     ! grep -qE "^$program " <<< "$(entries)" || continue
-    grep -HnE "(^|[|;&(]|\\\$\(|then|do|if|!|sudo|sudo -n|timeout [^ ]+)[[:space:]]*$program( |\$)" "${code[@]}" | grep -vE ':[0-9]+:[[:space:]]*#|echo |printf |log_|_error |Install|details' | cut -c1-140
+    grep -HnE "(^|[|;&(]|\\\$\(|then|do|if|!|sudo|sudo -n|timeout [^ ]+)[[:space:]]*([A-Z_]+=[^ ]+ )*$program( |\$)" "${code[@]}" | grep -vE ':[0-9]+:[[:space:]]*#|echo |printf |log_|_error |Install|details' | cut -c1-140
 done)
 check "no other program is called" "$bad" test -z "$bad"
 bad=$(entries | while read -r program package _; do

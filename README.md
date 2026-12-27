@@ -70,8 +70,10 @@ Put your OpenVPN / IKEv2 username on line 1 and password on line 2 of
 - **Updating:** with your AUR helper (`yay -Syu`). A running VPN stays up.
   `vpn` uses the new version at once; the watcher for lost connections from
   the next connect.
-- **Optional hooks:** `vpn setup --enable reconnect` (after a lost network)
-  and `vpn setup --enable sleep` (after a suspend, with elogind).
+- **Optional hooks:** `vpn setup --enable reconnect` brings a lost VPN back
+  (NetworkManager); `vpn setup --enable sleep` disconnects before a suspend
+  (elogind). To reconnect, both need `vpn config auto-reconnect on` and the
+  kill switch.
 - **Optional packages:** `wireguard-tools` for WireGuard profiles,
   `networkmanager` for recovery after a resume, `libnotify` for notifications.
 - **DNS:** tested with `openresolv`, with and without NetworkManager. Not

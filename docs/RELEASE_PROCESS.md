@@ -601,18 +601,20 @@ content. It takes the tag's own `packaging/aur`, sets the version and the
 checksum, and writes `.SRCINFO`. Commit that through a pull request, then:
 
 ```bash
-git clone ssh://aur@aur.archlinux.org/protonvpn-manager.git /tmp/aur
+git -c init.defaultBranch=master clone ssh://aur@aur.archlinux.org/protonvpn-manager.git /tmp/aur
 command cp -f packaging/aur/{PKGBUILD,.SRCINFO,protonvpn-manager.install} /tmp/aur/
-cd /tmp/aur && makepkg          # builds it from the published archive
+cd /tmp/aur && makepkg -s       # builds it from the published archive
 git add PKGBUILD .SRCINFO protonvpn-manager.install
 git commit -m "Update to 1.2.3" && git push
 ```
 
-A fix of the packaging alone keeps the version: raise `pkgrel` by hand, and
-write `.SRCINFO` anew.
+A fix of the `PKGBUILD` or the `.install` file alone keeps the version: raise
+`pkgrel` by hand, write `.SRCINFO` anew, then commit and push as above.
 
-Before the first upload, the `PKGBUILD` needs a `# Maintainer:` line. The AUR
-shows that name and address to everyone.
+Before the first release for the AUR, the `PKGBUILD` needs a `# Maintainer:`
+line. Add it before tagging: the script takes the tag's `PKGBUILD` and
+overwrites the one in your checkout. The AUR shows that name and address to
+everyone.
 
 ---
 
