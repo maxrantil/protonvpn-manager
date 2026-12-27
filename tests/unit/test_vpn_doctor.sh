@@ -305,6 +305,15 @@ if [[ $OUT == *"Failed: 1 checks"* ]]; then
 else
 	test_fail "missing credentials: failure counted once" "$(tail -8 <<< "$OUT")"
 fi
+setup_env
+printf 'your-username-here\nyour-password-here\n' > "$WORK/home/.config/vpn/vpn-credentials.txt"
+run_doctor "4242"
+expect_rc "credentials never filled in" 1
+if [[ $OUT == *"still has the example text"* ]]; then
+	test_pass "credentials never filled in: it says so"
+else
+	test_fail "credentials never filled in: it says so" "$(tail -8 <<< "$OUT")"
+fi
 
 echo ""
 echo -e "${T_BLUE}========================================${T_NC}"

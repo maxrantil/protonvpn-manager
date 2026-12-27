@@ -60,11 +60,15 @@ jobs:
           echo "All features must have tests before merging"
 
   # The pacman package (#167): built as a normal user, as makepkg demands, and
-  # compared with packaging/files. Nothing is installed or published.
+  # compared with packaging/files. Then the real pacman installs, updates and
+  # removes it in this container, which may change its own firewall for that
+  # (NET_ADMIN). Nothing is published.
   package:
     name: Build Package
     runs-on: ubuntu-latest
-    container: archlinux:base-devel
+    container:
+      image: archlinux:base-devel
+      options: --cap-add NET_ADMIN
     timeout-minutes: 10
     permissions:
       contents: read
@@ -81,7 +85,11 @@ jobs:
         run: |
           useradd -m builder
           chown -R builder: .
-          runuser -u builder -- ./scripts/test-package.sh
+          install -d -o builder /tmp/packages
+          runuser -u builder -- ./scripts/test-package.sh /tmp/packages
+
+      - name: Install, update and remove it
+        run: ./scripts/test-package-install.sh /tmp/packages --in-a-container
 
   # Old copies are recognised by checksum (#167): every version in the
   # history has to be in packaging/known-files.sha256 and known-headers

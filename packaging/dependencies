@@ -1,0 +1,33 @@
+# ABOUTME: The programs the tool uses and the packages they are in: the tests compare it with the PKGBUILD, the code and the packages its messages name
+# ABOUTME: required: the package depends on it; optional: a part of the tool needs it. bash and coreutils stand for all of theirs
+# openresolv: the tested one. systemd-resolvconf also provides it, for those who have that
+#
+# program  package  need
+bash              bash             required
+timeout           coreutils        required
+curl              curl             required
+cmp               diffutils        required
+find              findutils        required
+awk               gawk             required
+grep              grep             required
+ip                iproute2         required
+iptables          iptables         required
+ip6tables         iptables         required
+iptables-restore  iptables         required
+ip6tables-restore iptables         required
+ping              iputils          required
+openvpn           openvpn          required
+pgrep             procps-ng        required
+pkill             procps-ng        required
+ps                procps-ng        required
+resolvconf        openresolv       required
+sed               sed              required
+sudo              sudo             required
+flock             util-linux       required
+logger            util-linux       required
+runuser           util-linux       required
+setpriv           util-linux       required
+setsid            util-linux       required
+wg                wireguard-tools  optional
+nmcli             networkmanager   optional
+notify-send       libnotify        optional

@@ -43,6 +43,48 @@ This project follows the Unix philosophy: **"Do one thing and do it right."** It
 
 ## Installation
 
+### From the AUR
+
+Not published yet (#167). Once it is, on Artix or Arch Linux, with your AUR
+helper:
+
+```bash
+yay -S protonvpn-manager
+vpn setup           # DNS and the settings, as your own user
+```
+
+Used `install.sh` before? See
+[Moving from install.sh to the package](#moving-from-installsh-to-the-package)
+first.
+
+Then download the OpenVPN profiles from account.protonvpn.com (Downloads →
+OpenVPN configuration files → Linux) and unpack them:
+
+```bash
+unzip ~/Downloads/<file>.zip -d ~/.config/vpn/locations/
+```
+
+Put your OpenVPN / IKEv2 username on line 1 and password on line 2 of
+`~/.config/vpn/vpn-credentials.txt`. `vpn doctor` says what is still missing.
+
+- **Updating:** with your AUR helper (`yay -Syu`). A running VPN stays up.
+  `vpn` uses the new version at once; the watcher for lost connections from
+  the next connect.
+- **Optional hooks:** `vpn setup --enable reconnect` brings a lost VPN back
+  (NetworkManager); `vpn setup --enable sleep` disconnects before a suspend
+  (elogind). To reconnect, both need `vpn config auto-reconnect on` and the
+  kill switch.
+- **Optional packages:** `wireguard-tools` for WireGuard profiles,
+  `networkmanager` for recovery after a resume, `libnotify` for notifications.
+- **DNS:** tested with `openresolv`, with and without NetworkManager. Not
+  tested with systemd-resolved (`systemd-resolvconf`).
+- **Removing:** `sudo pacman -R protonvpn-manager` refuses while the VPN is in
+  use (connected or reconnecting, or the kill switch, a guard or its DNS still
+  on) or when it can't check that. It says what to run first. Your files in
+  your home directory stay.
+
+The rest of this section installs from a checkout.
+
 ### Prerequisites
 
 - **Operating System**: Artix Linux or Arch Linux
@@ -1409,7 +1451,7 @@ package (`sudo pacman -S iproute2`). The rule and its catalogue:
 - **No profiles**: download OpenVPN profiles from
   account.protonvpn.com/downloads into `~/.config/vpn/locations`. A country
   with none lists the countries you have profiles for
-  (`vpn-connector countries` too).
+  (from a checkout, `./src/vpn-connector countries` does too).
 
 ### Connection Issues
 

@@ -14,6 +14,7 @@ The ProtonVPN Manager project uses an automated release workflow that creates Gi
 6. [Artifact Structure](#artifact-structure)
 7. [GPG Signing](#gpg-signing)
 8. [Troubleshooting](#troubleshooting)
+9. [The AUR Package](#the-aur-package)
 
 ---
 
@@ -582,6 +583,41 @@ git push origin v1.2.4
 
 ---
 
+## The AUR Package
+
+Nothing is on the AUR yet (#167). After a stable release (`vX.Y.Z`, never a
+prerelease), on Arch or Artix (it needs `makepkg`), with the release's archive
+downloaded from GitHub:
+
+```bash
+git switch master && git pull --tags
+git switch -c chore/aur-1.2.3
+./scripts/update-pkgbuild.sh 1.2.3 ~/Downloads/protonvpn-manager-1.2.3.tar.gz
+git diff packaging/aur
+```
+
+The script builds the archive again from the tag and refuses one with other
+content. It takes the tag's own `packaging/aur`, sets the version and the
+checksum, and writes `.SRCINFO`. Commit that through a pull request, then:
+
+```bash
+git -c init.defaultBranch=master clone ssh://aur@aur.archlinux.org/protonvpn-manager.git /tmp/aur
+command cp -f packaging/aur/{PKGBUILD,.SRCINFO,protonvpn-manager.install} /tmp/aur/
+cd /tmp/aur && makepkg -s &&    # builds it from the published archive
+    git add PKGBUILD .SRCINFO protonvpn-manager.install &&
+    git commit -m "Update to 1.2.3" && git push
+```
+
+A fix of the `PKGBUILD` or the `.install` file alone keeps the version: raise
+`pkgrel` by hand, write `.SRCINFO` anew, then commit and push as above.
+
+Before the first release for the AUR, the `PKGBUILD` needs a `# Maintainer:`
+line. Add it before tagging: the script takes the tag's `PKGBUILD` and
+overwrites the one in your checkout. The AUR shows that name and address to
+everyone.
+
+---
+
 ## Automation Summary
 
 The release workflow automates:
@@ -602,6 +638,7 @@ Manual steps required:
 ⚠️ Pushing tag to trigger workflow
 ⚠️ Reviewing generated release notes
 ⚠️ Publishing release (if draft)
+⚠️ Updating the AUR package
 
 ---
 

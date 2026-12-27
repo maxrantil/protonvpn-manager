@@ -97,9 +97,6 @@ files:
   drwx------ /home/.config/vpn
   drwx------ /home/.config/vpn/locations
   -rw------- /home/.config/vpn/vpn-credentials.txt
-      # ProtonVPN OpenVPN Credentials
-      # Line 1: Username
-      # Line 2: Password
       your-username-here
       your-password-here
   drwxr-xr-x /tmp
@@ -215,9 +212,6 @@ files:
   drwx------ /home/.config/vpn
   drwx------ /home/.config/vpn/locations
   -rw------- /home/.config/vpn/vpn-credentials.txt
-      # ProtonVPN OpenVPN Credentials
-      # Line 1: Username
-      # Line 2: Password
       your-username-here
       your-password-here
   drwxr-xr-x /tmp
@@ -338,9 +332,6 @@ files:
   drwx------ /home/.config/vpn
   drwx------ /home/.config/vpn/locations
   -rw------- /home/.config/vpn/vpn-credentials.txt
-      # ProtonVPN OpenVPN Credentials
-      # Line 1: Username
-      # Line 2: Password
       your-username-here
       your-password-here
   drwxr-xr-x /tmp
@@ -406,9 +397,6 @@ files:
   drwx------ /home/.config/vpn
   drwx------ /home/.config/vpn/locations
   -rw------- /home/.config/vpn/vpn-credentials.txt
-      # ProtonVPN OpenVPN Credentials
-      # Line 1: Username
-      # Line 2: Password
       your-username-here
       your-password-here
   drwxr-xr-x /tmp
@@ -572,9 +560,6 @@ files:
   drwx------ /home/.config/vpn
   drwx------ /home/.config/vpn/locations
   -rw------- /home/.config/vpn/vpn-credentials.txt
-      # ProtonVPN OpenVPN Credentials
-      # Line 1: Username
-      # Line 2: Password
       your-username-here
       your-password-here
   drwxr-xr-x /tmp
@@ -688,9 +673,6 @@ files:
   drwx------ /home/.config/vpn
   drwx------ /home/.config/vpn/locations
   -rw------- /home/.config/vpn/vpn-credentials.txt
-      # ProtonVPN OpenVPN Credentials
-      # Line 1: Username
-      # Line 2: Password
       your-username-here
       your-password-here
   drwxr-xr-x /tmp
@@ -947,9 +929,6 @@ files:
   drwx------ /home/.config/vpn
   drwx------ /home/.config/vpn/locations
   -rw------- /home/.config/vpn/vpn-credentials.txt
-      # ProtonVPN OpenVPN Credentials
-      # Line 1: Username
-      # Line 2: Password
       your-username-here
       your-password-here
   drwxr-xr-x /tmp
@@ -1194,9 +1173,6 @@ files:
   drwx------ /home/.config/vpn
   drwx------ /home/.config/vpn/locations
   -rw------- /home/.config/vpn/vpn-credentials.txt
-      # ProtonVPN OpenVPN Credentials
-      # Line 1: Username
-      # Line 2: Password
       your-username-here
       your-password-here
   drwxr-xr-x /tmp
@@ -1323,9 +1299,6 @@ files:
   drwx------ /home/.config/vpn
   drwx------ /home/.config/vpn/locations
   -rw------- /home/.config/vpn/vpn-credentials.txt
-      # ProtonVPN OpenVPN Credentials
-      # Line 1: Username
-      # Line 2: Password
       your-username-here
       your-password-here
   drwxr-xr-x /tmp
@@ -1460,9 +1433,6 @@ files:
   drwx------ /home/.config/vpn
   drwx------ /home/.config/vpn/locations
   -rw------- /home/.config/vpn/vpn-credentials.txt
-      # ProtonVPN OpenVPN Credentials
-      # Line 1: Username
-      # Line 2: Password
       your-username-here
       your-password-here
   drwx------ /home/vpn-backup-<time>
@@ -1594,9 +1564,6 @@ files:
   drwx------ /home/.config/vpn
   drwx------ /home/.config/vpn/locations
   -rw------- /home/.config/vpn/vpn-credentials.txt
-      # ProtonVPN OpenVPN Credentials
-      # Line 1: Username
-      # Line 2: Password
       your-username-here
       your-password-here
   drwxr-xr-x /tmp
@@ -1703,9 +1670,6 @@ files:
   drwx------ /home/.config/vpn
   drwx------ /home/.config/vpn/locations
   -rw------- /home/.config/vpn/vpn-credentials.txt
-      # ProtonVPN OpenVPN Credentials
-      # Line 1: Username
-      # Line 2: Password
       your-username-here
       your-password-here
   drwxr-xr-x /tmp
@@ -1816,9 +1780,6 @@ files:
   drwx------ /home/.config/vpn
   drwx------ /home/.config/vpn/locations
   -rw------- /home/.config/vpn/vpn-credentials.txt
-      # ProtonVPN OpenVPN Credentials
-      # Line 1: Username
-      # Line 2: Password
       your-username-here
       your-password-here
   drwxr-xr-x /tmp
@@ -1926,9 +1887,6 @@ files:
   drwx------ /home/.config/vpn
   drwx------ /home/.config/vpn/locations
   -rw------- /home/.config/vpn/vpn-credentials.txt
-      # ProtonVPN OpenVPN Credentials
-      # Line 1: Username
-      # Line 2: Password
       your-username-here
       your-password-here
   drwxr-xr-x /tmp
@@ -1989,9 +1947,6 @@ files:
   drwx------ /home/.config/vpn
   drwx------ /home/.config/vpn/locations
   -rw------- /home/.config/vpn/vpn-credentials.txt
-      # ProtonVPN OpenVPN Credentials
-      # Line 1: Username
-      # Line 2: Password
       your-username-here
       your-password-here
   drwxr-xr-x /tmp
@@ -2144,9 +2099,6 @@ files:
   drwx------ /home/.config/vpn
   drwx------ /home/.config/vpn/locations
   -rw------- /home/.config/vpn/vpn-credentials.txt
-      # ProtonVPN OpenVPN Credentials
-      # Line 1: Username
-      # Line 2: Password
       your-username-here
       your-password-here
   drwxr-xr-x /home/vpn-backup-<time>
@@ -2307,9 +2259,6 @@ files:
   drwx------ /home/.config/vpn
   drwx------ /home/.config/vpn/locations
   -rw------- /home/.config/vpn/vpn-credentials.txt
-      # ProtonVPN OpenVPN Credentials
-      # Line 1: Username
-      # Line 2: Password
       your-username-here
       your-password-here
   drwxr-xr-x /tmp
@@ -2434,9 +2383,6 @@ files:
   drwx------ /home/.config/vpn
   drwx------ /home/.config/vpn/locations
   -rw------- /home/.config/vpn/vpn-credentials.txt
-      # ProtonVPN OpenVPN Credentials
-      # Line 1: Username
-      # Line 2: Password
       your-username-here
       your-password-here
   drwxr-xr-x /home/vpn-backup-<time>
@@ -2686,9 +2632,6 @@ files:
   drwx------ /home/.config/vpn
   drwx------ /home/.config/vpn/locations
   -rw------- /home/.config/vpn/vpn-credentials.txt
-      # ProtonVPN OpenVPN Credentials
-      # Line 1: Username
-      # Line 2: Password
       your-username-here
       your-password-here
   drwxr-xr-x /tmp
@@ -2702,7 +2645,7 @@ $ install.sh
 exit code 1
   | VPN Manager - Simple Installation
   | ==================================
-  | packaging/files, line 51: not a valid entry: file src/vpn 755 /usr/local/bin/vpn
+  | packaging/files, line 54: not a valid entry: file src/vpn 755 /usr/local/bin/vpn
 $ uninstall.sh
 exit code 1
   |
@@ -2712,7 +2655,7 @@ exit code 1
   | ╚═══════════════════════════════════════════════════════════╝
   |
   | [INFO] Starting VPN Management System uninstallation...
-  | <source>/packaging/files, line 51: not a valid entry: file src/vpn 755 /usr/local/bin/vpn
+  | <source>/packaging/files, line 54: not a valid entry: file src/vpn 755 /usr/local/bin/vpn
 files:
   drwxr-xr-x /etc
   drwxr-xr-x /etc/NetworkManager
@@ -2775,9 +2718,6 @@ files:
   drwx------ /home/.config/vpn
   drwx------ /home/.config/vpn/locations
   -rw------- /home/.config/vpn/vpn-credentials.txt
-      # ProtonVPN OpenVPN Credentials
-      # Line 1: Username
-      # Line 2: Password
       your-username-here
       your-password-here
   drwxr-xr-x /tmp

@@ -202,6 +202,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The pacman package is complete** (#167): dependencies, install steps, and
+  a hook that stops its removal while the VPN or kill switch is on. CI
+  installs, updates and removes it with the real pacman. It is not on the AUR
+  yet.
 - **`--accessible` works with every command** (#174), anywhere on the line.
   It turns on plain text for screen readers: no colour, words instead of
   symbols (`[SUCCESS]`, `[ERROR]`, `[WARNING]`, ...), no progress line that
@@ -338,6 +342,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The credentials file that the setup creates has only the two lines to fill
+  in. The comment lines above them were read as the username and password.
+  `vpn doctor` says when the example text is still there.
+- `install.sh` names packages when something is missing (`iproute2`, not
+  `ip`), and `vpn doctor` no longer needs `host` from `bind` (#167).
 - Messages that count something say "1 server" or "3 servers", not
   "server(s)": the latency check, the OpenVPN processes and WireGuard interface
   found when connecting, and the cleanup after a failed attempt. `vpn state

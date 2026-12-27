@@ -1,0 +1,14 @@
+# ABOUTME: What pacman runs around installing, updating and removing: each step is one call to the package's own root script
+# ABOUTME: A step never fails pacman; the refusal of a removal is the pacman hook's
+# shellcheck shell=bash
+
+_step() {
+    # Before an update, the installed version may be one without the script
+    [ -x /usr/lib/protonvpn-manager/package-steps ] || return 0
+    /usr/lib/protonvpn-manager/package-steps "$1" || true
+}
+
+post_install() { _step post-install; }
+pre_upgrade() { _step pre-upgrade; }
+post_upgrade() { _step post-upgrade; }
+pre_remove() { _step pre-remove; }

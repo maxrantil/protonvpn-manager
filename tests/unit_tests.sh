@@ -226,6 +226,8 @@ run_unit_tests() {
         unit/test_vpn_setup.sh
         # What pacman runs around the package, and old copies
         unit/test_package_steps.sh
+        # The PKGBUILD, its dependencies and the pacman hook
+        unit/test_pkgbuild.sh
         # Latency-based server selection tests
         unit/test_latency_selection.sh
         # Focused suites that used to exist without being run by anything

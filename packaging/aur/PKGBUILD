@@ -1,6 +1,6 @@
 # ABOUTME: Builds the pacman package from the release archive; packaging/files in the archive says what goes where
-# ABOUTME: Not published yet: version 0.0.0 is the test build of scripts/test-package.sh, without dependencies or install steps
-# shellcheck shell=bash disable=SC2154  # makepkg sets srcdir and pkgdir
+# ABOUTME: scripts/update-pkgbuild.sh sets the version and the checksum; 0.0.0 with SKIP is the test version, never published
+# shellcheck shell=bash disable=SC2034,SC2154  # makepkg reads the variables and sets srcdir and pkgdir
 
 pkgname=protonvpn-manager
 pkgver=0.0.0
@@ -9,7 +9,32 @@ pkgdesc="Command-line manager for ProtonVPN connections, without systemd"
 arch=('any')
 url="https://github.com/maxrantil/protonvpn-manager"
 license=('MIT')
-source=("$pkgname-$pkgver.tar.gz")
+# The programs behind each one: packaging/dependencies in the repository
+depends=(
+    'bash'
+    'coreutils'
+    'curl'
+    'diffutils'
+    'findutils'
+    'gawk'
+    'grep'
+    'iproute2'
+    'iptables'
+    'iputils'
+    'openresolv'
+    'openvpn'
+    'procps-ng'
+    'sed'
+    'sudo'
+    'util-linux'
+)
+optdepends=(
+    'libnotify: desktop notifications'
+    'networkmanager: recovery after a resume, and its DNS handling'
+    'wireguard-tools: WireGuard profiles'
+)
+install=protonvpn-manager.install
+source=("$url/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz")
 sha256sums=('SKIP')
 
 package() {

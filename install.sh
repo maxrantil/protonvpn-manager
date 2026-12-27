@@ -35,16 +35,18 @@ fi
 
 # Check for required dependencies
 check_dependencies() {
-	local missing=()
-	for cmd in openvpn curl ip flock; do
-		if ! command -v "$cmd" &>/dev/null; then
-			missing+=("$cmd")
+	local program missing=() packages=()
+	for program in curl ip openvpn flock; do
+		if ! command -v "$program" &>/dev/null; then
+			missing+=("$program")
+			# shellcheck source=src/vpn-utils
+			packages+=("$(source "$(dirname "${BASH_SOURCE[0]}")/src/vpn-utils" && package_for_program "$program")")
 		fi
 	done
 
 	if [[ ${#missing[@]} -gt 0 ]]; then
 		log_error "Missing dependencies: ${missing[*]}"
-		log_info "Install with: sudo pacman -S ${missing[*]}"
+		log_info "Install with: sudo pacman -S ${packages[*]}"
 		exit 1
 	fi
 }
