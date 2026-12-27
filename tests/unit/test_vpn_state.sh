@@ -740,8 +740,8 @@ check "vpn state equals vpn state list" "" test "$a" == "$b"
 check "vpn state lists the groups" "$a" bash -c '[[ $0 == *Settings* && $0 == *Logs* ]]' "$a"
 out=$("${ENVV[@]}" "$BASH" "$SRC_DIR/vpn" help 2>&1)
 check "vpn help lists state" "" grep -q '^  state' <<< "$out"
-check "install.sh and uninstall.sh both list vpn-state" "" \
-    bash -c 'grep -q "\"vpn-state\"" "$0/install.sh" && grep -q "vpn-state" "$0/uninstall.sh"' "$PROJECT_ROOT"
+check "install.sh and uninstall.sh both have vpn-state" "" \
+    bash -c 'grep -qE "^file +src/vpn-state +755 +/usr/local/bin/vpn-state " "$0/packaging/files" && grep -qxF "  > sudo rm -f /usr/local/bin/vpn-state" "$0/tests/fixtures/install-record.txt"' "$PROJECT_ROOT"
 
 # --- Mounts ------------------------------------------------------------------
 out=$(s '_state_is_mount /proc && echo proc-yes; _state_is_mount /proc/self || echo self-no')

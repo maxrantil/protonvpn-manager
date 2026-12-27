@@ -1174,8 +1174,8 @@ test_recovery_library() {
     done
 
     assert_flow "#376: install.sh installs vpn-recovery with the core components" \
-        "$(grep -q '"vpn-recovery"' < <(sed -n '/^COMPONENTS=(/,/^)/p' "$PROJECT_DIR/install.sh") && echo yes)" \
-        "vpn-recovery not in COMPONENTS"
+        "$(grep -qE '^file +src/vpn-recovery +755 +/usr/local/bin/vpn-recovery ' "$PROJECT_DIR/packaging/files" && echo yes)" \
+        "vpn-recovery not in packaging/files"
 }
 
 # ============================================================================

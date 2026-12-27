@@ -220,6 +220,8 @@ run_unit_tests() {
         unit/test_release_archive.sh
         # What install.sh and uninstall.sh do, compared with a record
         unit/test_install_record.sh
+        # The file list both installers and the package read, and the package's tree
+        unit/test_package_files.sh
         # Latency-based server selection tests
         unit/test_latency_selection.sh
         # Focused suites that used to exist without being run by anything

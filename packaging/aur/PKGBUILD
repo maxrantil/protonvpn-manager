@@ -1,0 +1,17 @@
+# ABOUTME: Builds the pacman package from the release archive; packaging/files in the archive says what goes where
+# ABOUTME: Not published yet: version 0.0.0 is the test build of scripts/test-package.sh, without dependencies or install steps
+# shellcheck shell=bash disable=SC2154  # makepkg sets srcdir and pkgdir
+
+pkgname=protonvpn-manager
+pkgver=0.0.0
+pkgrel=1
+pkgdesc="Command-line manager for ProtonVPN connections, without systemd"
+arch=('any')
+url="https://github.com/maxrantil/protonvpn-manager"
+license=('MIT')
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+    "$srcdir/$pkgname-$pkgver/packaging/build-tree.sh" "$srcdir/$pkgname-$pkgver" "$pkgdir"
+}

@@ -259,6 +259,7 @@ Each release creates a `protonvpn-manager-X.Y.Z.tar.gz` with:
 protonvpn-manager-X.Y.Z/
 ├── src/            # All programs, with the version written in
 ├── etc/            # NetworkManager hooks and DNS drop-in, the sleep hook
+├── packaging/      # The list of installed files; what the package is built with
 ├── install.sh
 ├── uninstall.sh
 ├── README.md

@@ -12,6 +12,16 @@ notify_event() {
     echo "[INFO] $event_type: $arg1 $arg2" >&2
 }
 
+# How to reinstall this tool: with the package or with install.sh, told by
+# where this library is. One line.
+reinstall_advice() {
+    if [[ $(dirname "$(realpath "${BASH_SOURCE[0]}")") == */usr/lib/protonvpn-manager ]]; then
+        echo "Reinstall the protonvpn-manager package."
+    else
+        echo "Reinstall: from the source directory, ./install.sh."
+    fi
+}
+
 # Log message function with timestamp
 # Usage: log_message "message" "log_file_path"
 # Format: [YYYY-MM-DD HH:MM:SS] message

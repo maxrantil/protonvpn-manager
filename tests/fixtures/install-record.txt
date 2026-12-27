@@ -1205,6 +1205,175 @@ files:
   drwxr-xr-x /usr/local
   drwxr-xr-x /usr/local/bin
 
+##### install-beside-the-package
+$ install.sh
+exit code 1
+  | VPN Manager - Simple Installation
+  | ==================================
+  | [ERROR] The protonvpn-manager package is installed. Remove the package first: sudo pacman -R protonvpn-manager
+$ install.sh --uninstall-nm-dns
+exit code 1
+  | [ERROR] The protonvpn-manager package is installed. Remove the package first: sudo pacman -R protonvpn-manager
+$ install.sh --help
+exit code 0
+  | Usage: ./install.sh [--no-nm-dns | --uninstall-nm-dns]
+  |   (no option)         install everything, including the NetworkManager DNS setup
+  |   --no-nm-dns         install everything except the NetworkManager DNS setup (and undo it)
+  |   --uninstall-nm-dns  only undo the NetworkManager DNS setup
+  | The 41-vpn-server-route hook (VPN recovery after a resume) is installed with
+  | or without --no-nm-dns, and --uninstall-nm-dns leaves it in place.
+files:
+  drwxr-xr-x /etc
+  drwxr-xr-x /etc/NetworkManager
+  -rw-r--r-- /etc/NetworkManager/NetworkManager.conf
+      [main]
+      plugins=keyfile
+  drwxr-xr-x /etc/NetworkManager/conf.d
+  drwxr-xr-x /etc/NetworkManager/dispatcher.d
+  -rw-r--r-- /etc/resolv.conf
+      nameserver 192.0.2.53
+  drwxr-xr-x /home
+  drwxr-xr-x /tmp
+  drwxr-xr-x /usr
+  drwxr-xr-x /usr/local
+  drwxr-xr-x /usr/local/bin
+
+##### uninstall-beside-the-package
+$ uninstall.sh
+exit code 1
+  |
+  | ╔═══════════════════════════════════════════════════════════╗
+  | ║              VPN Management System Uninstaller            ║
+  | ║                    Artix/Arch Linux                       ║
+  | ╚═══════════════════════════════════════════════════════════╝
+  |
+  | [INFO] Starting VPN Management System uninstallation...
+  |
+  | [WARNING] This will remove the VPN Management System and all its components.
+  | [INFO] The following will be removed:
+  |   • VPN scripts and utilities
+  |   • Configuration files (except credentials)
+  |   • Log files and caches
+  |
+  | [INFO] The following will be preserved:
+  |   • Your ProtonVPN configuration files (*.ovpn)
+  |   • Your credentials file (vpn-credentials.txt)
+  |   • System packages (openvpn, curl, etc.)
+  |
+  |
+  | [INFO] Ensuring VPN is disconnected...
+  | [SUCCESS] VPN disconnected
+  | [INFO] Cleaning up temporary files...
+  | [INFO] No temporary files to clean up
+  | [INFO] Backing up user data...
+  | [SUCCESS] Created backup directory: /home/vpn-backup-<time>
+  | [INFO] No user data found to backup
+  | [INFO] Removing installed components...
+  | [INFO] Kept: the protonvpn-manager package and its settings in /etc
+  | [SUCCESS] Removed 19 installed file(s)
+  | [INFO] Source directory kept: <source> (delete it manually if you no longer need it)
+  | [INFO] Kept: /etc/NetworkManager/dispatcher.d/41-vpn-server-route (a link of the package)
+  | [WARNING] /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair is still there and does nothing now: the VPN's DNS is no longer repaired. Undo the old DNS setup: remove it and /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf, then restart NetworkManager
+  | [INFO] Checking for package removal options...
+  | [INFO] The following packages could be removed if no longer needed:
+  |   • openvpn
+  |
+  | [WARNING] To remove these packages manually, run:
+  |   sudo pacman -Rs openvpn
+  |
+  | [INFO] The following packages are commonly used by other applications and were kept:
+  |   • curl
+  |   • bc
+  |   • libnotify
+  |   • iproute2
+  | [INFO] Running post-uninstall verification...
+  | [ERROR] ✗ VPN directory still exists: <source>
+  > vpn disconnect
+  > sudo rm -f /usr/local/bin/vpn
+  > sudo rm -f /usr/local/bin/vpn-manager
+  > sudo rm -f /usr/local/bin/vpn-connector
+  > sudo rm -f /usr/local/bin/vpn-error-handler
+  > sudo rm -f /usr/local/bin/vpn-utils
+  > sudo rm -f /usr/local/bin/vpn-recovery
+  > sudo rm -f /usr/local/bin/vpn-colors
+  > sudo rm -f /usr/local/bin/vpn-validators
+  > sudo rm -f /usr/local/bin/best-vpn-profile
+  > sudo rm -f /usr/local/bin/vpn-doctor
+  > sudo rm -f /usr/local/bin/vpn-kill-switch
+  > sudo rm -f /usr/local/bin/temp-file-manager
+  > sudo rm -f /usr/local/bin/vpn-quarantine
+  > sudo rm -f /usr/local/bin/vpn-throughput
+  > sudo rm -f /usr/local/bin/vpn-speedtest
+  > sudo rm -f /usr/local/bin/vpn-wireguard
+  > sudo rm -f /usr/local/bin/vpn-state
+  > sudo /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop
+  > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
+  > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-dns-update
+  > sudo rmdir /usr/local/lib/protonvpn-manager
+files:
+  drwxr-xr-x /etc
+  drwxr-xr-x /etc/NetworkManager
+  -rw-r--r-- /etc/NetworkManager/NetworkManager.conf
+      [main]
+      plugins=keyfile
+  drwxr-xr-x /etc/NetworkManager/conf.d
+  -rw-r--r-- /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf = etc/NetworkManager/conf.d/protonvpn-manager-dns.conf
+  drwxr-xr-x /etc/NetworkManager/dispatcher.d
+  -rwxr-xr-x /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair = etc/NetworkManager/dispatcher.d/40-vpn-dns-repair
+  lrwxrwxrwx /etc/NetworkManager/dispatcher.d/41-vpn-server-route -> /usr/share/protonvpn-manager/hook
+  -rw-r--r-- /etc/protonvpn-manager.conf
+      # ProtonVPN Manager - user whose VPN the system hooks manage
+      VPN_USER=tester
+  -rw-r--r-- /etc/resolv.conf
+      nameserver 192.0.2.53
+  drwxr-xr-x /home
+  drwx------ /home/.config
+  drwx------ /home/.config/vpn
+  drwx------ /home/.config/vpn/locations
+  -rw------- /home/.config/vpn/vpn-credentials.txt
+      # ProtonVPN OpenVPN Credentials
+      # Line 1: Username
+      # Line 2: Password
+      your-username-here
+      your-password-here
+  drwxr-xr-x /tmp
+  drwxr-xr-x /usr
+  drwxr-xr-x /usr/local
+  drwxr-xr-x /usr/local/bin
+  drwxr-xr-x /usr/local/lib
+
+##### the-file-list-is-damaged
+$ install.sh
+exit code 1
+  | VPN Manager - Simple Installation
+  | ==================================
+  | packaging/files, line 45: not a valid entry: file src/vpn 755 /usr/local/bin/vpn
+$ uninstall.sh
+exit code 1
+  |
+  | ╔═══════════════════════════════════════════════════════════╗
+  | ║              VPN Management System Uninstaller            ║
+  | ║                    Artix/Arch Linux                       ║
+  | ╚═══════════════════════════════════════════════════════════╝
+  |
+  | [INFO] Starting VPN Management System uninstallation...
+  | <source>/packaging/files, line 45: not a valid entry: file src/vpn 755 /usr/local/bin/vpn
+files:
+  drwxr-xr-x /etc
+  drwxr-xr-x /etc/NetworkManager
+  -rw-r--r-- /etc/NetworkManager/NetworkManager.conf
+      [main]
+      plugins=keyfile
+  drwxr-xr-x /etc/NetworkManager/conf.d
+  drwxr-xr-x /etc/NetworkManager/dispatcher.d
+  -rw-r--r-- /etc/resolv.conf
+      nameserver 192.0.2.53
+  drwxr-xr-x /home
+  drwxr-xr-x /tmp
+  drwxr-xr-x /usr
+  drwxr-xr-x /usr/local
+  drwxr-xr-x /usr/local/bin
+
 ##### uninstall-answered-no
 $ uninstall.sh
 exit code 0

@@ -49,8 +49,8 @@ printf '#!/bin/bash\n[[ $1 == -un ]] && echo tester\n' > "$FAKES/id"
 printf '#!/bin/bash\nexit 1\n' > "$FAKES/pgrep"
 # Refuses everything: nothing here may end a process
 printf '#!/bin/bash\necho "KILL: $*" >> "$SANDBOX/../outside"\nexit 99\n' > "$FAKES/kill"
-# Every package but this tool's own is installed
-printf '#!/bin/bash\n[[ $* != *protonvpn-manager* ]]\n' > "$FAKES/pacman"
+# Every package is installed; this tool's own only with PACKAGE=1
+printf '#!/bin/bash\n[[ $* != *protonvpn-manager* || ${PACKAGE:-0} == 1 ]]\n' > "$FAKES/pacman"
 for f in openvpn curl ip; do printf '#!/bin/bash\nexit 0\n' > "$FAKES/$f"; done
 chmod +x "$FAKES"/*
 
@@ -63,8 +63,8 @@ begin() {
         "$SANDBOX/etc/NetworkManager/conf.d" "$SANDBOX/etc/NetworkManager/dispatcher.d"
     printf '[main]\nplugins=keyfile\n' > "$SANDBOX/etc/NetworkManager/NetworkManager.conf"
     printf 'nameserver 192.0.2.53\n' > "$SANDBOX/etc/resolv.conf"
-    cp -r "$PROJECT_ROOT/src" "$PROJECT_ROOT/etc" "$PROJECT_ROOT/install.sh" "$PROJECT_ROOT/uninstall.sh" "$COPY/"
-    if [[ -d $PROJECT_ROOT/packaging ]]; then cp -r "$PROJECT_ROOT/packaging" "$COPY/"; fi
+    cp -R "$PROJECT_ROOT/src" "$PROJECT_ROOT/etc" "$PROJECT_ROOT/install.sh" "$PROJECT_ROOT/uninstall.sh" "$COPY/"
+    if [[ -d $PROJECT_ROOT/packaging ]]; then cp -R "$PROJECT_ROOT/packaging" "$COPY/"; fi
     # Only the paths are changed
     local file
     for file in "$COPY/install.sh" "$COPY/uninstall.sh" "$COPY"/packaging/*; do
@@ -86,7 +86,7 @@ run() {
     : > "$CASE/calls"
     echo "\$ $*"
     (cd "$COPY" && env -i PATH="$FAKES:/usr/bin:/bin" HOME="$SANDBOX/home" USER=tester LC_ALL=C SANDBOX="$SANDBOX" \
-        VPN_PID_FILE="$SANDBOX/run/openvpn.pid" NM_DOWN="${NM_DOWN:-0}" NM_RELOAD_FAILS="${NM_RELOAD_FAILS:-0}" \
+        VPN_PID_FILE="$SANDBOX/run/openvpn.pid" NM_DOWN="${NM_DOWN:-0}" NM_RELOAD_FAILS="${NM_RELOAD_FAILS:-0}" PACKAGE="${PACKAGE:-0}" \
         bash "./$1" "${@:2}" > "$CASE/out" 2>&1)
     echo "exit code $?"
     plain < "$CASE/out" | sed -e 's/^/  | /' -e 's/ *$//'
@@ -100,7 +100,9 @@ state() {
     while IFS= read -r path; do
         rel=${path#"$SANDBOX"}
         src=""
-        if [[ -f $path ]]; then
+        if [[ -L $path ]]; then
+            src=" -> $(readlink "$path")"
+        elif [[ -f $path ]]; then
             for src in "$PROJECT_ROOT"/src/"${path##*/}" "$PROJECT_ROOT"/etc/*/*/"${path##*/}"; do
                 cmp -s "$src" "$path" && break
                 src=""
@@ -194,6 +196,27 @@ record() {
 
     begin uninstall-nothing-installed
     stub_vpn
+    run uninstall.sh <<< y
+    state
+
+    begin install-beside-the-package
+    PACKAGE=1 run install.sh
+    PACKAGE=1 run install.sh --uninstall-nm-dns
+    PACKAGE=1 run install.sh --help
+    state
+
+    # Old copies from install.sh go; the package's link and settings stay
+    begin uninstall-beside-the-package
+    run install.sh > /dev/null
+    ln -sf /usr/share/protonvpn-manager/hook "$SANDBOX/etc/NetworkManager/dispatcher.d/41-vpn-server-route"
+    stub_vpn
+    PACKAGE=1 run uninstall.sh <<< y
+    grep -q "WARNING.*40-vpn-dns-repair" "$CASE/out" || echo "NO WARNING about the hook that is left" >> "$CASE/outside"
+    state
+
+    begin the-file-list-is-damaged
+    echo "file src/vpn 755 /usr/local/bin/vpn" >> "$COPY/packaging/files"
+    run install.sh
     run uninstall.sh <<< y
     state
 

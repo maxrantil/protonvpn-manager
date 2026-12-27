@@ -19,14 +19,12 @@ if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]]; then
     exit 1
 fi
 
-# What the archive holds. packaging/ is there once it exists; the documents
-# are the ones the README sends users to
+# What the archive holds. The documents are the ones the README sends users to
 REQUIRED=(
-    src etc install.sh uninstall.sh
+    src etc packaging install.sh uninstall.sh
     README.md LICENSE SECURITY.md CHANGELOG.md
     docs/MACHINE-VALIDATION.md docs/TROUBLESHOOTING-KILL-SWITCH.md docs/USER_GUIDE.md
 )
-OPTIONAL=(packaging)
 
 # cd would print the directory, or go to another one
 unset CDPATH
@@ -41,11 +39,6 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 
 paths=("${REQUIRED[@]}" CONTRIBUTING.md)
-for path in "${OPTIONAL[@]}"; do
-    if git -C "$root" cat-file -e "HEAD:$path" 2> /dev/null; then
-        paths+=("$path")
-    fi
-done
 if [[ -n $(git -C "$root" status --porcelain --untracked-files=no) ]]; then
     echo "Warning: changes that are not committed are not in this archive" >&2
 fi

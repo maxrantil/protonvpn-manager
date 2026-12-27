@@ -117,13 +117,37 @@ set textwidth=88
 
 ## Code Standards
 
+### Files That Are Installed
+
+`packaging/files` lists every file that is installed: its mode, where
+`install.sh` puts it, and where the package puts it. `install.sh`,
+`uninstall.sh`, the package and the tests read it. `packaging/file-list.sh`
+reads the list and refuses a line it doesn't understand.
+
+- **A new script** needs a line there, and the record below written anew. When
+  the tool can't work without it, add it to `post_install_check` in
+  `vpn-doctor` too.
+- **A new hook** also needs its own code in `install.sh`, which installs hooks
+  only where NetworkManager runs. A test compares that with the list.
+- **Paths:** write the ones of `install.sh` (`/usr/local/...`) in the code.
+  `packaging/build-tree.sh` changes them for the package, and fails when
+  anything still names `/usr/local`.
+- **Advice to reinstall** comes from `reinstall_advice` in `vpn-utils`, which
+  fits both ways of installing.
+- **`tests/fixtures/install-record.txt`** holds what both installers do: files,
+  modes, output and `sudo` calls. After a change that is meant to alter that,
+  run `UPDATE_RECORD=1 tests/unit/test_install_record.sh` and review the
+  difference in git like code.
+- **`scripts/test-package.sh`** builds the package on Arch or Artix, and
+  installs nothing. CI runs it too.
+
 ### Files That Go into a Release
 
 `scripts/build-archive.sh` makes the release archive from the current commit.
-It holds `src/`, `etc/`, the installers and a few documents. When the program
-needs a file from another place, add it to the list at the top of that script;
-`tests/unit/test_release_archive.sh` installs from the archive and shows what
-is missing. See [RELEASE_PROCESS.md](RELEASE_PROCESS.md).
+It holds `src/`, `etc/`, `packaging/`, the installers and a few documents. When
+the program needs a file from another place, add it to the list at the top of
+that script; `tests/unit/test_release_archive.sh` installs from the archive and
+shows what is missing. See [RELEASE_PROCESS.md](RELEASE_PROCESS.md).
 
 ### Bash Scripting Standards
 

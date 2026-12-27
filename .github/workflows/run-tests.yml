@@ -29,6 +29,12 @@ jobs:
           cd tests
           ./run_tests.sh
 
+      # Ubuntu blocks what this part needs, and the suite then skips it
+      - name: Run the package's programs from their own paths
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          REQUIRE_NAMESPACES=1 ./tests/unit/test_package_files.sh
+
       - name: Install VPN Manager
         run: |
           ./install.sh
@@ -52,6 +58,30 @@ jobs:
           echo ""
           echo "Per CLAUDE.md Section 3: TDD is MANDATORY"
           echo "All features must have tests before merging"
+
+  # The pacman package (#167): built as a normal user, as makepkg demands, and
+  # compared with packaging/files. Nothing is installed or published.
+  package:
+    name: Build Package
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Install git
+        run: pacman -Syu --noconfirm --needed git
+
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build the package and compare its files
+        run: |
+          useradd -m builder
+          chown -R builder: .
+          runuser -u builder -- ./scripts/test-package.sh
 
   # Coverage (#169): the same suite under kcov, limited to src/. Advisory:
   # it never fails the PR; the figure goes to the job summary and the HTML

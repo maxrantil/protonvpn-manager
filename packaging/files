@@ -1,0 +1,44 @@
+# ABOUTME: Every file that is installed: read by install.sh, uninstall.sh, packaging/build-tree.sh (the package) and the tests
+# ABOUTME: The order is the order of installing; packaging/file-list.sh reads it and refuses anything it doesn't know
+#
+# type     file, or link (its source is then the package's file it points to)
+# source   in this repository
+# mode     755 or 644, always owned by root
+# local    where install.sh puts it, or - for not at all
+# package  where the package puts it, or - for not at all
+# who      always, or setup: installed only as part of a setup the user can
+#          leave out. The package holds those under /usr/share, not active
+
+# Commands and their libraries
+file src/vpn                                            755  /usr/local/bin/vpn                                         /usr/lib/protonvpn-manager/vpn                                           always
+file src/vpn-manager                                    755  /usr/local/bin/vpn-manager                                 /usr/lib/protonvpn-manager/vpn-manager                                   always
+file src/vpn-connector                                  755  /usr/local/bin/vpn-connector                               /usr/lib/protonvpn-manager/vpn-connector                                 always
+file src/vpn-error-handler                              755  /usr/local/bin/vpn-error-handler                           /usr/lib/protonvpn-manager/vpn-error-handler                             always
+file src/vpn-utils                                      755  /usr/local/bin/vpn-utils                                   /usr/lib/protonvpn-manager/vpn-utils                                     always
+file src/vpn-recovery                                   755  /usr/local/bin/vpn-recovery                                /usr/lib/protonvpn-manager/vpn-recovery                                  always
+file src/vpn-colors                                     755  /usr/local/bin/vpn-colors                                  /usr/lib/protonvpn-manager/vpn-colors                                    always
+file src/vpn-validators                                 755  /usr/local/bin/vpn-validators                              /usr/lib/protonvpn-manager/vpn-validators                                always
+file src/best-vpn-profile                               755  /usr/local/bin/best-vpn-profile                            /usr/lib/protonvpn-manager/best-vpn-profile                              always
+file src/vpn-doctor                                     755  /usr/local/bin/vpn-doctor                                  /usr/lib/protonvpn-manager/vpn-doctor                                    always
+file src/vpn-kill-switch                                755  /usr/local/bin/vpn-kill-switch                             /usr/lib/protonvpn-manager/vpn-kill-switch                               always
+file src/temp-file-manager                              755  /usr/local/bin/temp-file-manager                           /usr/lib/protonvpn-manager/temp-file-manager                             always
+file src/vpn-quarantine                                 755  /usr/local/bin/vpn-quarantine                              /usr/lib/protonvpn-manager/vpn-quarantine                                always
+file src/vpn-throughput                                 755  /usr/local/bin/vpn-throughput                              /usr/lib/protonvpn-manager/vpn-throughput                                always
+file src/vpn-speedtest                                  755  /usr/local/bin/vpn-speedtest                               /usr/lib/protonvpn-manager/vpn-speedtest                                 always
+file src/vpn-wireguard                                  755  /usr/local/bin/vpn-wireguard                               /usr/lib/protonvpn-manager/vpn-wireguard                                 always
+file src/vpn-state                                      755  /usr/local/bin/vpn-state                                   /usr/lib/protonvpn-manager/vpn-state                                     always
+link /usr/lib/protonvpn-manager/vpn                     -    -                                                          /usr/bin/vpn                                                             always
+
+# Run as root by OpenVPN and through sudo
+file src/vpn-dns-update                                 755  /usr/local/lib/protonvpn-manager/vpn-dns-update            /usr/lib/protonvpn-manager/vpn-dns-update                                always
+file src/vpn-tunnel-watch                               755  /usr/local/lib/protonvpn-manager/vpn-tunnel-watch          /usr/lib/protonvpn-manager/vpn-tunnel-watch                              always
+
+# Hooks and settings. install.sh installs the first three only where
+# NetworkManager runs; the last two are turned on by hand
+file etc/NetworkManager/dispatcher.d/41-vpn-server-route 755  /etc/NetworkManager/dispatcher.d/41-vpn-server-route       /usr/lib/NetworkManager/dispatcher.d/41-vpn-server-route                 always
+file etc/NetworkManager/dispatcher.d/40-vpn-dns-repair  755  /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair         /usr/share/protonvpn-manager/etc/NetworkManager/dispatcher.d/40-vpn-dns-repair setup
+file etc/NetworkManager/conf.d/protonvpn-manager-dns.conf 644  /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf      /usr/share/protonvpn-manager/etc/NetworkManager/conf.d/protonvpn-manager-dns.conf setup
+file etc/NetworkManager/dispatcher.d/50-vpn-reconnect   755  -                                                          /usr/share/protonvpn-manager/etc/NetworkManager/dispatcher.d/50-vpn-reconnect setup
+file etc/elogind/system-sleep/50-vpn-sleep              755  -                                                          /usr/share/protonvpn-manager/etc/elogind/system-sleep/50-vpn-sleep       setup
+
+file LICENSE                                            644  -                                                          /usr/share/licenses/protonvpn-manager/LICENSE                            always

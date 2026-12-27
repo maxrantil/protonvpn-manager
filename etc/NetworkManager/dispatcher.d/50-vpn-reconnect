@@ -96,7 +96,7 @@ VPN_CONNECTOR="$VPN_DIR/vpn-connector"
 recovery_missing() {
     local line
     local -a run_as=(runuser -u "$REAL_USER" --)
-    line="[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [ERROR] $VPN_DIR/vpn-recovery is missing, not root-owned or broken; auto-reconnect does nothing until install.sh is run again"
+    line="[$(date -u +%Y-%m-%dT%H:%M:%SZ)] [ERROR] $VPN_DIR/vpn-recovery is missing, not root-owned or broken; auto-reconnect does nothing until VPN Manager is reinstalled"
     logger -t vpn-reconnect "$line" 2> /dev/null || true
     if ! command -v runuser > /dev/null 2>&1; then
         run_as=(setpriv --reuid="$REAL_USER" --regid="$(id -g "$REAL_USER" 2> /dev/null)" --init-groups --)

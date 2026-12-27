@@ -15,6 +15,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VPN_DIR="$SCRIPT_DIR"
 LOCATIONS_DIR="$VPN_DIR/locations"
 SRC_DIR="$VPN_DIR/src"
+# Where install.sh puts what packaging/files lists
+INSTALL_DIR=/usr/local/bin
+HELPER_DIR=/usr/local/lib/protonvpn-manager
 
 # Functions
 print_banner() {
@@ -40,6 +43,11 @@ log_warning() {
 
 log_error() {
 	echo -e "${RED}[ERROR]${NC} $1"
+}
+
+# Whether the package is installed too: its files and settings are not ours
+package_installed() {
+	command -v pacman &>/dev/null && pacman -Q protonvpn-manager &>/dev/null
 }
 
 confirm_uninstall() {
@@ -177,33 +185,33 @@ remove_vpn_directory() {
 	# would destroy a git working tree (and any uncommitted work in it).
 	log_info "Removing installed components..."
 
-	local components=(
-		vpn vpn-manager vpn-connector vpn-error-handler vpn-utils vpn-recovery vpn-colors
-		vpn-validators best-vpn-profile vpn-doctor vpn-kill-switch temp-file-manager vpn-quarantine vpn-throughput vpn-speedtest vpn-wireguard vpn-state
-	)
-	local removed=0 component
-	for component in "${components[@]}"; do
-		if [[ -f "/usr/local/bin/$component" ]]; then
+	local removed=0 i target
+	for target in "${FILE_LOCAL[@]}"; do
+		if [[ ${target%/*} == "$INSTALL_DIR" && -f $target ]]; then
 			# Plain arithmetic: ((removed++)) returns 1 when removed is 0 (set -e)
-			if sudo rm -f "/usr/local/bin/$component"; then
+			if sudo rm -f "$target"; then
 				removed=$((removed + 1))
 			fi
 		fi
 	done
-	# The dead-peer watcher (#379): stopped, then removed
-	if [[ -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch ]]; then
-		sudo /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop 2>/dev/null || true
-		if sudo rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch; then
+	# The root helpers, the last one first: the dead-peer watcher (#379) is
+	# stopped, then removed
+	for ((i = ${#FILE_LOCAL[@]} - 1; i >= 0; i--)); do
+		target=${FILE_LOCAL[i]}
+		[[ ${target%/*} == "$HELPER_DIR" && -f $target ]] || continue
+		if [[ ${target##*/} == vpn-tunnel-watch ]]; then
+			sudo "$target" stop 2>/dev/null || true
+		fi
+		if sudo rm -f "$target"; then
 			removed=$((removed + 1))
 		fi
+	done
+	if [[ -d $HELPER_DIR ]]; then
+		sudo rmdir "$HELPER_DIR" 2>/dev/null || true
 	fi
-	if [[ -f /usr/local/lib/protonvpn-manager/vpn-dns-update ]]; then
-		if sudo rm -f /usr/local/lib/protonvpn-manager/vpn-dns-update; then
-			removed=$((removed + 1))
-		fi
-		sudo rmdir /usr/local/lib/protonvpn-manager 2>/dev/null || true
-	fi
-	if [[ -f /etc/protonvpn-manager.conf ]]; then
+	if package_installed; then
+		log_info "Kept: the protonvpn-manager package and its settings in /etc"
+	elif [[ -f /etc/protonvpn-manager.conf ]]; then
 		if sudo rm -f /etc/protonvpn-manager.conf; then
 			removed=$((removed + 1))
 		fi
@@ -217,12 +225,19 @@ remove_vpn_directory() {
 # reads its dispatcher scripts on every event: nothing to restart.
 remove_server_route_hook() {
 	local dir=/etc/NetworkManager/dispatcher.d
-	if [[ -f $dir/41-vpn-server-route ]]; then
+	if [[ -L $dir/41-vpn-server-route ]] && package_installed; then
+		log_info "Kept: $dir/41-vpn-server-route (a link of the package)"
+	elif [[ -f $dir/41-vpn-server-route ]]; then
 		if sudo rm -f "$dir/41-vpn-server-route"; then
 			log_success "Removed $dir/41-vpn-server-route"
 		else
 			log_warning "Could not remove $dir/41-vpn-server-route"
 		fi
+	fi
+	# The DNS setup stays, as always, but its hook needs the programs that
+	# are gone now; the package has its own
+	if [[ -f $dir/40-vpn-dns-repair && ! -L $dir/40-vpn-dns-repair ]] && package_installed; then
+		log_warning "$dir/40-vpn-dns-repair is still there and does nothing now: the VPN's DNS is no longer repaired. Undo the old DNS setup: remove it and /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf, then restart NetworkManager"
 	fi
 	if [[ -e $dir/.41-vpn-server-route.tmp ]]; then
 		sudo rm -f "$dir/.41-vpn-server-route.tmp" 2>/dev/null || true
@@ -352,6 +367,12 @@ main() {
 	print_banner
 
 	log_info "Starting VPN Management System uninstallation..."
+
+	# What install.sh installed; stops here, before any change, when it
+	# can't be read
+	# shellcheck source=packaging/file-list.sh
+	source "$VPN_DIR/packaging/file-list.sh"
+	read_file_list "$VPN_DIR/packaging/files"
 
 	# Confirm with user
 	confirm_uninstall

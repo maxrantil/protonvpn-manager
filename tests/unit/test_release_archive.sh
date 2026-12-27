@@ -131,6 +131,10 @@ bad=$(find "$U/src" "$U/etc" "$U/install.sh" "$U/uninstall.sh" -type f -perm -u+
     while IFS= read -r f; do bash -n "$f" 2>&1; done)
 check "every program has valid syntax" "$bad" test -z "$bad" -a -d "$U/src"
 
+out=$("$U/packaging/build-tree.sh" "$U" "$WORK/tree" 2>&1)
+check "the package's files can be made from it, with its version" "$out" \
+    grep -qx "VPN Manager v$V" <<< "$(HOME="$WORK/home" "$WORK/tree/usr/bin/vpn" --version 2>&1)"
+
 echo "Installing from the archive"
 ROOT="$WORK/root"
 FAKES="$WORK/fakes"
@@ -151,12 +155,12 @@ done
 exec /usr/bin/install "${args[@]}"
 EOF
 printf '#!/bin/bash\n[[ $1 == --version ]] && echo "openresolv 3.17.4"\nexit 0\n' > "$FAKES/resolvconf"
-printf '#!/bin/bash\nexit 1\n' > "$FAKES/pgrep"
+printf '#!/bin/bash\nexit 1\n' | tee "$FAKES/pgrep" > "$FAKES/pacman"
 for f in nmcli openvpn curl ip chown; do printf '#!/bin/bash\nexit 0\n' > "$FAKES/$f"; done
 chmod +x "$FAKES"/*
 if [[ -f $U/install.sh ]]; then
     # Only the paths are changed
-    sed -i -E "s#([\"(= ])/(usr/local|usr/lib|etc|run)/#\1$ROOT/\2/#g" "$U/install.sh"
+    sed -i -E "s#([\"(= ])/(usr/local|usr/lib|etc|run)/#\1$ROOT/\2/#g" "$U/install.sh" "$U/packaging/files"
     out=$(cd "$U" && env -i PATH="$FAKES:/usr/bin:/bin" HOME="$WORK/home" USER=tester bash ./install.sh 2>&1)
     rc=$?
 else

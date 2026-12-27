@@ -716,15 +716,13 @@ test_uninstall_disconnected
 test_uninstall_tunnel_unconfirmed
 
 # Every script in src/ is installed and uninstalled (a new library that is
-# missing from the lists breaks the installed tool), except vpn-dns-update
-# (#355) and vpn-tunnel-watch (#379), which are installed root-owned elsewhere
+# missing from packaging/files breaks the installed tool)
 test_every_script_installed() {
     local f name missing=""
     for f in "$PROJECT_ROOT"/src/*; do
         name=${f##*/}
-        [[ $name == vpn-dns-update || $name == vpn-tunnel-watch ]] && continue
-        grep -qE "^[[:space:]]*\"$name\"$" "$INSTALLER" || missing+=" install:$name"
-        grep -qE "(^|[[:space:]])$name([[:space:]]|$)" <(sed -n '/local components=(/,/)/p' "$PROJECT_ROOT/uninstall.sh") || missing+=" uninstall:$name"
+        grep -qE "^file +src/$name +755 +/usr/local/(bin|lib/protonvpn-manager)/$name " "$PROJECT_ROOT/packaging/files" || missing+=" list:$name"
+        grep -qE "^  > sudo rm -f /usr/local/(bin|lib/protonvpn-manager)/$name\$" "$PROJECT_ROOT/tests/fixtures/install-record.txt" || missing+=" uninstall:$name"
     done
     check "every script in src/ is installed and uninstalled" "missing:$missing" test -z "$missing"
 }

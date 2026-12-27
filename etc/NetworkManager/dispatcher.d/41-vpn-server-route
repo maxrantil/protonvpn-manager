@@ -82,7 +82,7 @@ source "$VPN_DIR/vpn-utils"
 if ! declare -F openvpn_is_ours vpn_restore_server_route default_routes path_private \
     run_dir_private rate_exceeded rate_record is_unicast_ipv4 is_ipv4 ipv4_canonical \
     root_log_append restore_record_update openvpn_pid_read > /dev/null; then
-    timeout 2 logger -t vpn-server-route -- "[WARN] $VPN_DIR/vpn-utils is older than this hook; re-run install.sh" 2> /dev/null || true
+    timeout 2 logger -t vpn-server-route -- "[WARN] $VPN_DIR/vpn-utils is older than this hook; reinstall VPN Manager" 2> /dev/null || true
     exit 0
 fi
 
