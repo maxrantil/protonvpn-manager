@@ -606,6 +606,8 @@ the clock keeps running while the machine sleeps.
       connected and measured in turn; afterwards you are back on the original
       server (`vpn status`), and `~/.local/state/vpn/last_profile` names it again.
 - [ ] Ctrl-C during a measurement: the same restore happens.
+- [ ] The same two from a WireGuard connection (#418), with the kill switch
+      on: it says at the end that the kill switch went off.
 - [ ] `vpn speedtest --report` lists the medians. On another day, run it again
       for the same profiles; a clearly slow one is then proposed.
 - [ ] `vpn profiles quarantine <name>`, then `vpn connect <its country>` never
@@ -960,8 +962,8 @@ on this machine). The bracketed words were fine to listen to, so they stay.
    it, and the count starts again for attempts 2 and 3. After the last
    failure, no line comes once the prompt is back.
 5. [x] Connect to an OpenVPN profile first, then test another profile and
-   press Ctrl-C in the middle. (From a WireGuard connection, every
-   profile is skipped: #418.) With espeak, keep it alive through the Ctrl-C:
+   press Ctrl-C in the middle. (From a WireGuard connection: §12, #418.)
+   With espeak, keep it alive through the Ctrl-C:
 
    ```bash
    vpn disconnect

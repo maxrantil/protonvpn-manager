@@ -131,7 +131,7 @@ speedtest_seconds() {
     command cp -f "$SRC"/vpn-{throughput,quarantine,colors} "$copy/"
     sed '$d' "$SRC/vpn-speedtest" > "$copy/vpn-speedtest"
     SPEEDTEST_SECONDS=$1 "$BASH" -c 'source "$0/vpn-speedtest"
-        lock() { :; }; vpn_running() { return 1; }; show_report() { :; }
+        lock() { :; }; vpn_running() { return 1; }; wireguard_up() { return 1; }; kill_switch_on() { return 1; }; show_report() { :; }
         timeout() { echo "$1" >&3; shift; "$@"; }
         curl() { while [[ $1 != --max-time ]]; do shift; done; echo "$2" >&3; }
         measure_profile() { measure_mbps tun0 192.0.2.1 "$DOWN_URL" down; }

@@ -338,6 +338,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `vpn speedtest` started from a WireGuard connection now measures (#418): the
+  connection is stopped first and restored afterwards, also after Ctrl-C.
+  Before, it wasn't noticed, and every profile "could not connect". When the
+  current connection (either kind) can't be stopped, the run ends and says so.
+  It also says when the kill switch was on and the run turned it off.
 - **Number settings with a leading zero are read as decimal** (#414): `010`
   is 10 and `08` is 8. Bash read them as octal: `CONNECT_TIMEOUT=010` waited
   8 seconds, and `08` printed a bash error and gave the default. In the

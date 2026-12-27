@@ -49,16 +49,17 @@ fi
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 BIN="$WORK/bin"     # a copy of src/
-STUBS="$WORK/stubs" # first on PATH: pgrep, gsettings, ping, stat, curl, sudo
+STUBS="$WORK/stubs" # first on PATH: pgrep, gsettings, ping, stat, ip, curl, sudo
 CALLS="$WORK/calls" # every stub call, one line each
 mkdir -p "$BIN" "$STUBS"
 command cp -f "$SRC_DIR"/* "$BIN/"
-# pgrep says orca runs when $WORK/orca exists, and nothing else runs
+# pgrep says orca runs when $WORK/orca exists, openvpn with STUB_VPN_UP until
+# vpn-manager stops it ($T/stopped), and nothing else
 cat > "$STUBS/pgrep" << EOF
 #!/bin/sh
 echo "pgrep \$*" >> "$CALLS"
 [ -f "$WORK/orca" ] && case "\$*" in *orca*) exit 0 ;; esac
-[ -n "\$STUB_VPN_UP" ] && case "\$*" in *openvpn*) exit 0 ;; esac
+[ -n "\$STUB_VPN_UP" ] && [ ! -e "\$T/stopped" ] && case "\$*" in *openvpn*) exit 0 ;; esac
 exit 1
 EOF
 cat > "$STUBS/gsettings" << EOF
@@ -95,6 +96,12 @@ while IFS= read -r -d '' name && mapfile -t -d '' -n 7 f && ((${#f[@]} == 7)); d
     esac
     printf '%s\0' "$name" "${f[@]}"
 done < <(/usr/bin/stat "$@")
+EOF
+# ip: the real one, but never this machine's own WireGuard
+cat > "$STUBS/ip" << 'EOF'
+#!/bin/sh
+case "$*" in *wgproton0*) exit 1 ;; esac
+PATH=/usr/sbin:/usr/bin:/sbin:/bin exec ip "$@"
 EOF
 for s in curl sudo; do
     printf '#!/bin/sh\necho "%s $*" >> "%s"\nexit 1\n' "$s" "$CALLS" > "$STUBS/$s"
@@ -333,6 +340,7 @@ echo "$s ARGS:\$* RESOLVED=\${VPN_ACCESSIBLE_RESOLVED:-} MODE=\${VPN_ACCESSIBLE_
 # STUB_SLOW: seconds the connector takes; STUB_OK: it succeeds;
 # STUB_STOP_SLOW: seconds a disconnect takes
 [[ $s == vpn-manager && \$1 == stop && -n \${STUB_STOP_SLOW:-} ]] && sleep "\$STUB_STOP_SLOW"
+[[ $s == vpn-manager && \$1 == stop && -n \${STUB_VPN_UP:-} ]] && : > "\$T/stopped"
 [[ $s == vpn-connector && -n \${STUB_SLOW:-} ]] && sleep "\$STUB_SLOW"
 [[ $s == vpn-manager || -n \${STUB_OK:-} || -e "$WORK/connect-ok" ]]
 EOF
@@ -685,6 +693,7 @@ cat > "$T/fakes/ip" << 'EOF'
 #!/bin/sh
 case "$*" in
     *route*) echo "192.0.2.50 dev tun0 src 10.0.0.2" ;;
+    *wgproton0*) exit 1 ;;
     *) echo "9: tun0: <UP> mtu 1500" ;;
 esac
 EOF
