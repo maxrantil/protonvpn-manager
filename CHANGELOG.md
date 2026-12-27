@@ -338,6 +338,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Messages that count something say "1 server" or "3 servers", not
+  "server(s)": the latency check, the OpenVPN processes and WireGuard interface
+  found when connecting, and the cleanup after a failed attempt. `vpn state
+  clean` says "Run the command again." instead of "(run again)" (#420).
 - `vpn disconnect` takes `wgproton0` down also when its session record is gone
   (#422). Before, it said "VPN is not currently running" and turned the kill
   switch off, with the tunnel still up. The kill switch now goes off only once

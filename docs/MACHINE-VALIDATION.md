@@ -157,7 +157,7 @@ Switching country with the kill switch on (verified 2026-11-10, `se` → `dk`;
 use any country you have profiles for):
 
 - [ ] `vpn connect dk --kill-switch` while connected is refused
-      ("OpenVPN process(es) already running"). The current connection and
+      ("1 OpenVPN process already running"). The current connection and
       the kill switch stay as they were.
 - [ ] `vpn disconnect`, then `vpn connect dk --kill-switch`, connects. The
       kill switch allows only the new server's IP (`sudo iptables -S

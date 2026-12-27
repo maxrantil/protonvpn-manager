@@ -1016,14 +1016,16 @@ check_vpn_processes() {
     wireguard_interfaces=${wireguard_interfaces:-0}
 
     if [[ $openvpn_processes -gt 0 ]]; then
-        echo -e "${BOLD_RED}${MARK_WARN_EMOJI} BLOCKED: $openvpn_processes OpenVPN process(es) already running!${NC}"
+        vpn_plural "$openvpn_processes" "OpenVPN process" "OpenVPN processes"
+        echo -e "${BOLD_RED}${MARK_WARN_EMOJI} BLOCKED: $REPLY already running!${NC}"
         echo -e "${BOLD_YELLOW}   Multiple VPN connections cause network conflicts and performance issues.${NC}"
         echo -e "${BOLD_YELLOW}   Run 'vpn cleanup' or 'vpn disconnect' first, then try again.${NC}"
         return 1
     fi
 
     if [[ $wireguard_interfaces -gt 0 ]]; then
-        echo -e "${BOLD_RED}${MARK_WARN_EMOJI} BLOCKED: $wireguard_interfaces WireGuard interface(s) already active!${NC}"
+        vpn_plural "$wireguard_interfaces" "WireGuard interface"
+        echo -e "${BOLD_RED}${MARK_WARN_EMOJI} BLOCKED: $REPLY already active!${NC}"
         echo -e "${BOLD_YELLOW}   Multiple VPN connections cause network conflicts and performance issues.${NC}"
         echo -e "${BOLD_YELLOW}   Run 'vpn disconnect' to close existing WireGuard connections first.${NC}"
         return 1
@@ -1528,7 +1530,8 @@ cleanup_failed_connection_processes() {
     pids=$(find_openvpn_pids)
     [[ -z $pids ]] && return 0
 
-    echo -e "${BOLD_YELLOW}  Stopping $(wc -l <<< "$pids") unfinished OpenVPN process(es)${NC}"
+    vpn_plural "$(wc -l <<< "$pids")" "unfinished OpenVPN process" "unfinished OpenVPN processes"
+    echo -e "${BOLD_YELLOW}  Stopping $REPLY${NC}"
     local pid
     for pid in $pids; do
         signal_openvpn_process TERM "$pid" || true
@@ -2054,7 +2057,8 @@ best_server_connect() {
         return 1
     fi
 
-    echo -e "${BOLD_CYAN}Checking latency to $(wc -l <<< "$profiles") server(s)...${NC}"
+    vpn_plural "$(wc -l <<< "$profiles")" server
+    echo -e "${BOLD_CYAN}Checking latency to $REPLY...${NC}"
     local measured=0
     vpn_progress_start "Still checking latency"
     best=$(select_fastest_profile "$max_age" "$(failover_count)" <<< "$profiles") && measured=1
