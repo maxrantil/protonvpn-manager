@@ -110,6 +110,7 @@ EOF
 
 # Run the doctor; sets OUT and RC
 run_doctor() {
+	echo "VPN_USER=tester" > "$WORK/system.conf" # the setup has been run
 	local pids="$1"
 	shift
 	OUT=$(env -u VPN_CONFIG_DIR -u LOCATIONS_DIR HOME="$WORK/home" \
@@ -119,16 +120,17 @@ run_doctor() {
 		FAKE_DNS_GUARD="${FAKE_DNS_GUARD:-}" FAKE_TUN0="${FAKE_TUN0:-}" NO_COLOR=1 \
 		VPN_WATCH_STATE_FILE="$WORK/watch-state" VPN_SESSION_DIR="$WORK/session" STATE="$WORK" \
 		VPN_TUNNEL_WATCH_PID="$WORK/no-watch.pid" \
+		VPN_SYSTEM_CONF="$WORK/system.conf" \
 		bash "$DOCTOR" --no-network "$@" 2>&1 < /dev/null)
 	RC=$?
 }
 
 expect_complete_run() {
 	local name="$1"
-	if [[ $OUT == *"[7/7]"* && $OUT == *"Diagnostic Summary"* ]]; then
-		test_pass "$name: all 7 checks and the summary are printed"
+	if [[ $OUT == *"[8/8]"* && $OUT == *"Diagnostic Summary"* ]]; then
+		test_pass "$name: all 8 checks and the summary are printed"
 	else
-		test_fail "$name: all 7 checks and the summary are printed" "rc=$RC; last lines:\n$(tail -5 <<< "$OUT")"
+		test_fail "$name: all 8 checks and the summary are printed" "rc=$RC; last lines:\n$(tail -5 <<< "$OUT")"
 	fi
 }
 

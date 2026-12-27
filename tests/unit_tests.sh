@@ -222,6 +222,8 @@ run_unit_tests() {
         unit/test_install_record.sh
         # The file list both installers and the package read, and the package's tree
         unit/test_package_files.sh
+        # vpn setup in both layouts, and the vpn forms of old commands
+        unit/test_vpn_setup.sh
         # Latency-based server selection tests
         unit/test_latency_selection.sh
         # Focused suites that used to exist without being run by anything

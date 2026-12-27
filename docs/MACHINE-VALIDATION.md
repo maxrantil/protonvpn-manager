@@ -76,7 +76,7 @@ it out again. DNS is handled by the new helper now.
 ## 3. Latency measurement (fastest server)
 
 ```bash
-best-vpn-profile test se
+vpn latency test se
 ```
 
 - [ ] A table of RTT values in milliseconds, lowest first.
@@ -180,8 +180,8 @@ gw=$(ip route show default | awk '{print $3; exit}')
 src=$(ls ~/.config/vpn/locations/se-*.ovpn | head -1)
 sed -E "s/^remote .*/remote $gw 1194/" "$src" > ~/.config/vpn/locations/se-999.ovpn
 echo "CONNECT_TIMEOUT=10" >> ~/.config/vpn/config
-best-vpn-profile clear
-best-vpn-profile test se   # se-999 should be at the top
+vpn latency clear
+vpn latency test se   # se-999 should be at the top
 vpn connect se
 ```
 
@@ -197,7 +197,7 @@ Clean up afterwards:
 vpn disconnect
 rm ~/.config/vpn/locations/se-999.ovpn
 sed -i '/^CONNECT_TIMEOUT=10$/d' ~/.config/vpn/config
-best-vpn-profile clear
+vpn latency clear
 ```
 
 ## 8. Smaller checks
@@ -323,7 +323,7 @@ counted() { # port-53 packets that left $dev, IPv4 + IPv6
 	echo "$n"
 }
 leak_probe() { { printf 'x' >"/dev/udp/$gw/53"; } 2>/dev/null; sleep 0.5; } # one byte to the router's DNS port
-guard() { vpn-kill-switch dns-guard status 2>/dev/null | head -1; }
+guard() { vpn kill-switch dns-guard status 2>/dev/null | head -1; }
 
 # Pre-check
 sudo -v || exit 1
@@ -347,11 +347,11 @@ restore() {
 			echo "WARNING: drop-in not restored; run: sudo mv -T $aside $dropin && sudo nmcli general reload conf"
 	fi
 	if [[ $ks0 == on ]]; then
-		vpn-kill-switch enable >/dev/null || echo "WARNING: kill switch not re-enabled; run: vpn kill-switch on"
+		vpn kill-switch on >/dev/null || echo "WARNING: kill switch not re-enabled; run: vpn kill-switch on"
 	else
-		vpn-kill-switch disable >/dev/null || echo "WARNING: kill switch not disabled; run: vpn kill-switch off"
+		vpn kill-switch off >/dev/null || echo "WARNING: kill switch not disabled; run: vpn kill-switch off"
 	fi
-	vpn-kill-switch dns-guard on >/dev/null || echo "WARNING: DNS guard not back on; run: vpn-kill-switch dns-guard on"
+	vpn kill-switch dns-guard on >/dev/null || echo "WARNING: DNS guard not back on; run: vpn kill-switch dns-guard on"
 	for t in iptables ip6tables; do
 		sudo "$t" -t mangle -D POSTROUTING -o "$dev" -j DNSVAL 2>/dev/null
 		sudo "$t" -t mangle -F DNSVAL 2>/dev/null
@@ -435,8 +435,8 @@ lookup "step 3"
 echo "== 4. Kill switch on/off x guard on/off (only off/off may reach the router)"
 for ks in on off; do
 	for g in on off; do
-		if [[ $ks == on ]]; then vpn-kill-switch enable >/dev/null; else vpn-kill-switch disable >/dev/null; fi
-		vpn-kill-switch dns-guard "$g" >/dev/null
+		if [[ $ks == on ]]; then vpn kill-switch on >/dev/null; else vpn kill-switch off >/dev/null; fi
+		vpn kill-switch dns-guard "$g" >/dev/null
 		lookup "kill switch $ks, guard $g"
 		ok "kill switch $ks, guard $g: lookups work"
 		c0=$(counted)
@@ -450,7 +450,7 @@ for ks in on off; do
 		fi
 	done
 done
-vpn-kill-switch dns-guard on >/dev/null
+vpn kill-switch dns-guard on >/dev/null
 [[ $(guard) == on ]] && ok "guard back on and first in OUTPUT" || bad "guard not on/first"
 EOF
 chmod 700 ~/dns-validation.sh && ~/dns-validation.sh
@@ -480,7 +480,7 @@ Wifi re-activation is left out until #294 is fixed: it kills the tunnel.
 
 ```bash
 vpn disconnect
-vpn-kill-switch dns-guard status
+vpn kill-switch dns-guard status
 cat /etc/resolv.conf
 getent hosts example.com
 ```
@@ -501,7 +501,7 @@ sleep 2
 vpn status
 time getent hosts example.com
 vpn cleanup
-vpn-kill-switch dns-guard status
+vpn kill-switch dns-guard status
 getent hosts example.com
 ```
 
@@ -529,12 +529,12 @@ Start after step 6, with no VPN running. With no VPN DNS entry and the kill
 switch off, the `40-vpn-dns-repair` hook removes a leftover guard on the next DNS change:
 
 ```bash
-vpn-kill-switch status              # must be DISABLED for this step
-vpn-kill-switch dns-guard on        # a leftover guard, as after a resume
+vpn kill-switch status              # must be DISABLED for this step
+vpn kill-switch dns-guard on        # a leftover guard, as after a resume
 getent hosts example.com            # fails: DNS fails closed
 sudo nmcli general reload dns-full
 sleep 2
-vpn-kill-switch dns-guard status
+vpn kill-switch dns-guard status
 getent hosts example.com
 ```
 
@@ -545,12 +545,12 @@ VPN the kill switch blocks all traffic, so there is no internet until the
 last line:
 
 ```bash
-vpn-kill-switch enable --force      # no VPN: everything is blocked
-vpn-kill-switch dns-guard on
+vpn kill-switch on --force      # no VPN: everything is blocked
+vpn kill-switch dns-guard on
 sudo nmcli general reload dns-full
 sleep 2
-vpn-kill-switch dns-guard status    # still on
-vpn-kill-switch disable && vpn-kill-switch dns-guard off
+vpn kill-switch dns-guard status    # still on
+vpn kill-switch off && vpn kill-switch dns-guard off
 ```
 
 - [ ] The guard status after the reload is `on`; after the last line both
@@ -1025,7 +1025,7 @@ sudo cat /run/protonvpn-manager/dns-repair.log
 sudo cat /run/protonvpn-manager/server-route.log
 cat /etc/resolv.conf
 resolvconf -l
-vpn-kill-switch dns-guard status
+vpn kill-switch dns-guard status
 sudo iptables -S OUTPUT; sudo ip6tables -S OUTPUT
 sudo iptables -S VPN_KILL_SWITCH 2>/dev/null
 ls -l /etc/NetworkManager/conf.d/ /etc/NetworkManager/dispatcher.d/

@@ -22,6 +22,7 @@ exit code 0
   | [INFO] Installed: vpn-speedtest
   | [INFO] Installed: vpn-wireguard
   | [INFO] Installed: vpn-state
+  | [INFO] Installed: vpn-setup
   | [INFO] Installed: /usr/local/lib/protonvpn-manager/vpn-dns-update
   | [INFO] Installed: /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
   | [INFO] Installed: /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair
@@ -57,6 +58,7 @@ exit code 0
   > sudo install -o root -g root -m 755 src/vpn-speedtest /usr/local/bin/vpn-speedtest
   > sudo install -o root -g root -m 755 src/vpn-wireguard /usr/local/bin/vpn-wireguard
   > sudo install -o root -g root -m 755 src/vpn-state /usr/local/bin/vpn-state
+  > sudo install -o root -g root -m 755 src/vpn-setup /usr/local/bin/vpn-setup
   > sudo install -d -o root -g root -m 755 /usr/local/lib/protonvpn-manager
   > sudo install -o root -g root -m 755 src/vpn-dns-update /usr/local/lib/protonvpn-manager/vpn-dns-update
   > sudo install -o root -g root -m 755 src/vpn-tunnel-watch /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
@@ -70,7 +72,10 @@ exit code 0
   > sudo resolvconf -l tun0.protonvpn
   > sudo install -T -o root -g root -m 755 etc/NetworkManager/dispatcher.d/41-vpn-server-route /etc/NetworkManager/dispatcher.d/.41-vpn-server-route.tmp
   > sudo mv -T /etc/NetworkManager/dispatcher.d/.41-vpn-server-route.tmp /etc/NetworkManager/dispatcher.d/41-vpn-server-route
-  > sudo install -o root -g root -m 644 /dev/stdin /etc/protonvpn-manager.conf
+  > sudo rm -f /etc/.protonvpn-manager.conf.tmp
+  > sudo tee /etc/.protonvpn-manager.conf.tmp
+  > sudo chmod 644 /etc/.protonvpn-manager.conf.tmp
+  > sudo mv -T /etc/.protonvpn-manager.conf.tmp /etc/protonvpn-manager.conf
 files:
   drwxr-xr-x /etc
   drwxr-xr-x /etc/NetworkManager
@@ -112,6 +117,7 @@ files:
   -rwxr-xr-x /usr/local/bin/vpn-manager = src/vpn-manager
   -rwxr-xr-x /usr/local/bin/vpn-quarantine = src/vpn-quarantine
   -rwxr-xr-x /usr/local/bin/vpn-recovery = src/vpn-recovery
+  -rwxr-xr-x /usr/local/bin/vpn-setup = src/vpn-setup
   -rwxr-xr-x /usr/local/bin/vpn-speedtest = src/vpn-speedtest
   -rwxr-xr-x /usr/local/bin/vpn-state = src/vpn-state
   -rwxr-xr-x /usr/local/bin/vpn-throughput = src/vpn-throughput
@@ -146,13 +152,14 @@ exit code 0
   | [INFO] Installed: vpn-speedtest
   | [INFO] Installed: vpn-wireguard
   | [INFO] Installed: vpn-state
+  | [INFO] Installed: vpn-setup
   | [INFO] Installed: /usr/local/lib/protonvpn-manager/vpn-dns-update
   | [INFO] Installed: /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
   | [INFO] Installed: /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair
   | [INFO] Unchanged: /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf
   | [INFO] Undo with: ./install.sh --uninstall-nm-dns
   | [INFO] Installed: /etc/NetworkManager/dispatcher.d/41-vpn-server-route (the VPN recovers by itself after a resume)
-  | [INFO] Wrote /etc/protonvpn-manager.conf (VPN_USER=tester)
+  | [INFO] Unchanged: /etc/protonvpn-manager.conf (VPN_USER=tester)
   | [INFO] Creating config directory: /home/.config/vpn
   |
   | [INFO] Installation complete!
@@ -179,6 +186,7 @@ exit code 0
   > sudo install -o root -g root -m 755 src/vpn-speedtest /usr/local/bin/vpn-speedtest
   > sudo install -o root -g root -m 755 src/vpn-wireguard /usr/local/bin/vpn-wireguard
   > sudo install -o root -g root -m 755 src/vpn-state /usr/local/bin/vpn-state
+  > sudo install -o root -g root -m 755 src/vpn-setup /usr/local/bin/vpn-setup
   > sudo install -d -o root -g root -m 755 /usr/local/lib/protonvpn-manager
   > sudo install -o root -g root -m 755 src/vpn-dns-update /usr/local/lib/protonvpn-manager/vpn-dns-update
   > sudo install -o root -g root -m 755 src/vpn-tunnel-watch /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
@@ -186,7 +194,6 @@ exit code 0
   > sudo mv -T /etc/NetworkManager/dispatcher.d/.40-vpn-dns-repair.tmp /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair
   > sudo install -T -o root -g root -m 755 etc/NetworkManager/dispatcher.d/41-vpn-server-route /etc/NetworkManager/dispatcher.d/.41-vpn-server-route.tmp
   > sudo mv -T /etc/NetworkManager/dispatcher.d/.41-vpn-server-route.tmp /etc/NetworkManager/dispatcher.d/41-vpn-server-route
-  > sudo install -o root -g root -m 644 /dev/stdin /etc/protonvpn-manager.conf
 files:
   drwxr-xr-x /etc
   drwxr-xr-x /etc/NetworkManager
@@ -228,6 +235,7 @@ files:
   -rwxr-xr-x /usr/local/bin/vpn-manager = src/vpn-manager
   -rwxr-xr-x /usr/local/bin/vpn-quarantine = src/vpn-quarantine
   -rwxr-xr-x /usr/local/bin/vpn-recovery = src/vpn-recovery
+  -rwxr-xr-x /usr/local/bin/vpn-setup = src/vpn-setup
   -rwxr-xr-x /usr/local/bin/vpn-speedtest = src/vpn-speedtest
   -rwxr-xr-x /usr/local/bin/vpn-state = src/vpn-state
   -rwxr-xr-x /usr/local/bin/vpn-throughput = src/vpn-throughput
@@ -262,6 +270,7 @@ exit code 0
   | [INFO] Installed: vpn-speedtest
   | [INFO] Installed: vpn-wireguard
   | [INFO] Installed: vpn-state
+  | [INFO] Installed: vpn-setup
   | [INFO] Installed: /usr/local/lib/protonvpn-manager/vpn-dns-update
   | [INFO] Installed: /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
   | [INFO] Kept: /etc/NetworkManager/dispatcher.d/41-vpn-server-route (not part of the DNS setup; uninstall.sh removes it)
@@ -294,6 +303,7 @@ exit code 0
   > sudo install -o root -g root -m 755 src/vpn-speedtest /usr/local/bin/vpn-speedtest
   > sudo install -o root -g root -m 755 src/vpn-wireguard /usr/local/bin/vpn-wireguard
   > sudo install -o root -g root -m 755 src/vpn-state /usr/local/bin/vpn-state
+  > sudo install -o root -g root -m 755 src/vpn-setup /usr/local/bin/vpn-setup
   > sudo install -d -o root -g root -m 755 /usr/local/lib/protonvpn-manager
   > sudo install -o root -g root -m 755 src/vpn-dns-update /usr/local/lib/protonvpn-manager/vpn-dns-update
   > sudo install -o root -g root -m 755 src/vpn-tunnel-watch /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
@@ -304,7 +314,10 @@ exit code 0
   > sudo nmcli general reload dns-full
   > sudo install -T -o root -g root -m 755 etc/NetworkManager/dispatcher.d/41-vpn-server-route /etc/NetworkManager/dispatcher.d/.41-vpn-server-route.tmp
   > sudo mv -T /etc/NetworkManager/dispatcher.d/.41-vpn-server-route.tmp /etc/NetworkManager/dispatcher.d/41-vpn-server-route
-  > sudo install -o root -g root -m 644 /dev/stdin /etc/protonvpn-manager.conf
+  > sudo rm -f /etc/.protonvpn-manager.conf.tmp
+  > sudo tee /etc/.protonvpn-manager.conf.tmp
+  > sudo chmod 644 /etc/.protonvpn-manager.conf.tmp
+  > sudo mv -T /etc/.protonvpn-manager.conf.tmp /etc/protonvpn-manager.conf
 files:
   drwxr-xr-x /etc
   drwxr-xr-x /etc/NetworkManager
@@ -317,6 +330,7 @@ files:
   -rw-r--r-- /etc/protonvpn-manager.conf
       # ProtonVPN Manager - user whose VPN the system hooks manage
       VPN_USER=tester
+      NM_DNS=off
   -rw-r--r-- /etc/resolv.conf
       nameserver 192.0.2.53
   drwxr-xr-x /home
@@ -344,6 +358,7 @@ files:
   -rwxr-xr-x /usr/local/bin/vpn-manager = src/vpn-manager
   -rwxr-xr-x /usr/local/bin/vpn-quarantine = src/vpn-quarantine
   -rwxr-xr-x /usr/local/bin/vpn-recovery = src/vpn-recovery
+  -rwxr-xr-x /usr/local/bin/vpn-setup = src/vpn-setup
   -rwxr-xr-x /usr/local/bin/vpn-speedtest = src/vpn-speedtest
   -rwxr-xr-x /usr/local/bin/vpn-state = src/vpn-state
   -rwxr-xr-x /usr/local/bin/vpn-throughput = src/vpn-throughput
@@ -360,12 +375,17 @@ $ install.sh --uninstall-nm-dns
 exit code 0
   | [INFO] Kept: /etc/NetworkManager/dispatcher.d/41-vpn-server-route (not part of the DNS setup; uninstall.sh removes it)
   | [INFO] Removed: /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf and /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair
+  | [INFO] Wrote /etc/protonvpn-manager.conf (VPN_USER=tester)
   | [INFO] NetworkManager DNS setup undone (see any warnings above)
   > sudo rm -f /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair
   > sudo nmcli general reload conf
   > sudo resolvconf -l tun0.protonvpn
   > sudo resolvconf -f -d NetworkManager
   > sudo nmcli general reload dns-full
+  > sudo rm -f /etc/.protonvpn-manager.conf.tmp
+  > sudo tee /etc/.protonvpn-manager.conf.tmp
+  > sudo chmod 644 /etc/.protonvpn-manager.conf.tmp
+  > sudo mv -T /etc/.protonvpn-manager.conf.tmp /etc/protonvpn-manager.conf
 files:
   drwxr-xr-x /etc
   drwxr-xr-x /etc/NetworkManager
@@ -377,6 +397,173 @@ files:
   -rwxr-xr-x /etc/NetworkManager/dispatcher.d/41-vpn-server-route = etc/NetworkManager/dispatcher.d/41-vpn-server-route
   -rw-r--r-- /etc/protonvpn-manager.conf
       # ProtonVPN Manager - user whose VPN the system hooks manage
+      VPN_USER=tester
+      NM_DNS=off
+  -rw-r--r-- /etc/resolv.conf
+      nameserver 192.0.2.53
+  drwxr-xr-x /home
+  drwx------ /home/.config
+  drwx------ /home/.config/vpn
+  drwx------ /home/.config/vpn/locations
+  -rw------- /home/.config/vpn/vpn-credentials.txt
+      # ProtonVPN OpenVPN Credentials
+      # Line 1: Username
+      # Line 2: Password
+      your-username-here
+      your-password-here
+  drwxr-xr-x /tmp
+  drwxr-xr-x /usr
+  drwxr-xr-x /usr/local
+  drwxr-xr-x /usr/local/bin
+  -rwxr-xr-x /usr/local/bin/best-vpn-profile = src/best-vpn-profile
+  -rwxr-xr-x /usr/local/bin/temp-file-manager = src/temp-file-manager
+  -rwxr-xr-x /usr/local/bin/vpn = src/vpn
+  -rwxr-xr-x /usr/local/bin/vpn-colors = src/vpn-colors
+  -rwxr-xr-x /usr/local/bin/vpn-connector = src/vpn-connector
+  -rwxr-xr-x /usr/local/bin/vpn-doctor = src/vpn-doctor
+  -rwxr-xr-x /usr/local/bin/vpn-error-handler = src/vpn-error-handler
+  -rwxr-xr-x /usr/local/bin/vpn-kill-switch = src/vpn-kill-switch
+  -rwxr-xr-x /usr/local/bin/vpn-manager = src/vpn-manager
+  -rwxr-xr-x /usr/local/bin/vpn-quarantine = src/vpn-quarantine
+  -rwxr-xr-x /usr/local/bin/vpn-recovery = src/vpn-recovery
+  -rwxr-xr-x /usr/local/bin/vpn-setup = src/vpn-setup
+  -rwxr-xr-x /usr/local/bin/vpn-speedtest = src/vpn-speedtest
+  -rwxr-xr-x /usr/local/bin/vpn-state = src/vpn-state
+  -rwxr-xr-x /usr/local/bin/vpn-throughput = src/vpn-throughput
+  -rwxr-xr-x /usr/local/bin/vpn-utils = src/vpn-utils
+  -rwxr-xr-x /usr/local/bin/vpn-validators = src/vpn-validators
+  -rwxr-xr-x /usr/local/bin/vpn-wireguard = src/vpn-wireguard
+  drwxr-xr-x /usr/local/lib
+  drwxr-xr-x /usr/local/lib/protonvpn-manager
+  -rwxr-xr-x /usr/local/lib/protonvpn-manager/vpn-dns-update = src/vpn-dns-update
+  -rwxr-xr-x /usr/local/lib/protonvpn-manager/vpn-tunnel-watch = src/vpn-tunnel-watch
+
+##### undo-the-dns-setup-from-another-directory
+exit code 0
+[INFO] Kept: /etc/NetworkManager/dispatcher.d/41-vpn-server-route (not part of the DNS setup; uninstall.sh removes it)
+[INFO] Removed: /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf and /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair
+[INFO] Wrote /etc/protonvpn-manager.conf (VPN_USER=tester)
+[INFO] NetworkManager DNS setup undone (see any warnings above)
+
+##### undo-the-dns-setup-with-another-user
+$ install.sh --uninstall-nm-dns
+exit code 0
+  | [INFO] NetworkManager DNS setup not installed; nothing to undo
+  | [WARNING] /etc/protonvpn-manager.conf names another user: the hooks manage the VPN of other, not of tester. To change it, edit the line VPN_USER= as root
+  | [INFO] Wrote /etc/protonvpn-manager.conf (VPN_USER=other)
+  | [INFO] NetworkManager DNS setup undone (see any warnings above)
+  > sudo rm -f /etc/.protonvpn-manager.conf.tmp
+  > sudo tee /etc/.protonvpn-manager.conf.tmp
+  > sudo chmod 644 /etc/.protonvpn-manager.conf.tmp
+  > sudo mv -T /etc/.protonvpn-manager.conf.tmp /etc/protonvpn-manager.conf
+files:
+  drwxr-xr-x /etc
+  drwxr-xr-x /etc/NetworkManager
+  -rw-r--r-- /etc/NetworkManager/NetworkManager.conf
+      [main]
+      plugins=keyfile
+  drwxr-xr-x /etc/NetworkManager/conf.d
+  drwxr-xr-x /etc/NetworkManager/dispatcher.d
+  -rw-r--r-- /etc/protonvpn-manager.conf
+      VPN_USER=other
+      NM_DNS=off
+  -rw-r--r-- /etc/resolv.conf
+      nameserver 192.0.2.53
+  drwxr-xr-x /home
+  drwxr-xr-x /tmp
+  drwxr-xr-x /usr
+  drwxr-xr-x /usr/local
+  drwxr-xr-x /usr/local/bin
+
+##### another-user-in-the-settings-file
+$ install.sh
+exit code 0
+  | VPN Manager - Simple Installation
+  | ==================================
+  | [INFO] Installing VPN Manager components to /usr/local/bin
+  | [INFO] Installed: vpn
+  | [INFO] Installed: vpn-manager
+  | [INFO] Installed: vpn-connector
+  | [INFO] Installed: vpn-error-handler
+  | [INFO] Installed: vpn-utils
+  | [INFO] Installed: vpn-recovery
+  | [INFO] Installed: vpn-colors
+  | [INFO] Installed: vpn-validators
+  | [INFO] Installed: best-vpn-profile
+  | [INFO] Installed: vpn-doctor
+  | [INFO] Installed: vpn-kill-switch
+  | [INFO] Installed: temp-file-manager
+  | [INFO] Installed: vpn-quarantine
+  | [INFO] Installed: vpn-throughput
+  | [INFO] Installed: vpn-speedtest
+  | [INFO] Installed: vpn-wireguard
+  | [INFO] Installed: vpn-state
+  | [INFO] Installed: vpn-setup
+  | [INFO] Installed: /usr/local/lib/protonvpn-manager/vpn-dns-update
+  | [INFO] Installed: /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
+  | [INFO] Installed: /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair
+  | [INFO] Installed: /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf (NetworkManager hands its DNS to resolvconf)
+  | [INFO] Undo with: ./install.sh --uninstall-nm-dns
+  | [INFO] Installed: /etc/NetworkManager/dispatcher.d/41-vpn-server-route (the VPN recovers by itself after a resume)
+  | [INFO] Wrote /etc/protonvpn-manager.conf (VPN_USER=tester)
+  | [INFO] Creating config directory: /home/.config/vpn
+  | [WARNING] Created credentials template: /home/.config/vpn/vpn-credentials.txt
+  | [WARNING] Edit this file with your actual ProtonVPN credentials
+  |
+  | [INFO] Installation complete!
+  |
+  | Next steps:
+  | 1. Edit credentials: /home/.config/vpn/vpn-credentials.txt
+  | 2. Copy .ovpn files to: /home/.config/vpn/locations/
+  | 3. Test with: vpn help
+  |
+  > sudo install -o root -g root -m 755 src/vpn /usr/local/bin/vpn
+  > sudo install -o root -g root -m 755 src/vpn-manager /usr/local/bin/vpn-manager
+  > sudo install -o root -g root -m 755 src/vpn-connector /usr/local/bin/vpn-connector
+  > sudo install -o root -g root -m 755 src/vpn-error-handler /usr/local/bin/vpn-error-handler
+  > sudo install -o root -g root -m 755 src/vpn-utils /usr/local/bin/vpn-utils
+  > sudo install -o root -g root -m 755 src/vpn-recovery /usr/local/bin/vpn-recovery
+  > sudo install -o root -g root -m 755 src/vpn-colors /usr/local/bin/vpn-colors
+  > sudo install -o root -g root -m 755 src/vpn-validators /usr/local/bin/vpn-validators
+  > sudo install -o root -g root -m 755 src/best-vpn-profile /usr/local/bin/best-vpn-profile
+  > sudo install -o root -g root -m 755 src/vpn-doctor /usr/local/bin/vpn-doctor
+  > sudo install -o root -g root -m 755 src/vpn-kill-switch /usr/local/bin/vpn-kill-switch
+  > sudo install -o root -g root -m 755 src/temp-file-manager /usr/local/bin/temp-file-manager
+  > sudo install -o root -g root -m 755 src/vpn-quarantine /usr/local/bin/vpn-quarantine
+  > sudo install -o root -g root -m 755 src/vpn-throughput /usr/local/bin/vpn-throughput
+  > sudo install -o root -g root -m 755 src/vpn-speedtest /usr/local/bin/vpn-speedtest
+  > sudo install -o root -g root -m 755 src/vpn-wireguard /usr/local/bin/vpn-wireguard
+  > sudo install -o root -g root -m 755 src/vpn-state /usr/local/bin/vpn-state
+  > sudo install -o root -g root -m 755 src/vpn-setup /usr/local/bin/vpn-setup
+  > sudo install -d -o root -g root -m 755 /usr/local/lib/protonvpn-manager
+  > sudo install -o root -g root -m 755 src/vpn-dns-update /usr/local/lib/protonvpn-manager/vpn-dns-update
+  > sudo install -o root -g root -m 755 src/vpn-tunnel-watch /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
+  > sudo install -T -o root -g root -m 755 etc/NetworkManager/dispatcher.d/40-vpn-dns-repair /etc/NetworkManager/dispatcher.d/.40-vpn-dns-repair.tmp
+  > sudo mv -T /etc/NetworkManager/dispatcher.d/.40-vpn-dns-repair.tmp /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair
+  > sudo rm -f /etc/NetworkManager/conf.d/.protonvpn-manager-dns.conf.previous
+  > sudo install -T -o root -g root -m 644 etc/NetworkManager/conf.d/protonvpn-manager-dns.conf /etc/NetworkManager/conf.d/.protonvpn-manager-dns.conf.tmp
+  > sudo mv -T /etc/NetworkManager/conf.d/.protonvpn-manager-dns.conf.tmp /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf
+  > sudo nmcli general reload conf
+  > sudo rm -f /etc/NetworkManager/conf.d/.protonvpn-manager-dns.conf.previous
+  > sudo resolvconf -l tun0.protonvpn
+  > sudo install -T -o root -g root -m 755 etc/NetworkManager/dispatcher.d/41-vpn-server-route /etc/NetworkManager/dispatcher.d/.41-vpn-server-route.tmp
+  > sudo mv -T /etc/NetworkManager/dispatcher.d/.41-vpn-server-route.tmp /etc/NetworkManager/dispatcher.d/41-vpn-server-route
+  > sudo rm -f /etc/.protonvpn-manager.conf.tmp
+  > sudo tee /etc/.protonvpn-manager.conf.tmp
+  > sudo chmod 644 /etc/.protonvpn-manager.conf.tmp
+  > sudo mv -T /etc/.protonvpn-manager.conf.tmp /etc/protonvpn-manager.conf
+files:
+  drwxr-xr-x /etc
+  drwxr-xr-x /etc/NetworkManager
+  -rw-r--r-- /etc/NetworkManager/NetworkManager.conf
+      [main]
+      plugins=keyfile
+  drwxr-xr-x /etc/NetworkManager/conf.d
+  -rw-r--r-- /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf = etc/NetworkManager/conf.d/protonvpn-manager-dns.conf
+  drwxr-xr-x /etc/NetworkManager/dispatcher.d
+  -rwxr-xr-x /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair = etc/NetworkManager/dispatcher.d/40-vpn-dns-repair
+  -rwxr-xr-x /etc/NetworkManager/dispatcher.d/41-vpn-server-route = etc/NetworkManager/dispatcher.d/41-vpn-server-route
+  -rw-r--r-- /etc/protonvpn-manager.conf
       VPN_USER=tester
   -rw-r--r-- /etc/resolv.conf
       nameserver 192.0.2.53
@@ -405,6 +592,7 @@ files:
   -rwxr-xr-x /usr/local/bin/vpn-manager = src/vpn-manager
   -rwxr-xr-x /usr/local/bin/vpn-quarantine = src/vpn-quarantine
   -rwxr-xr-x /usr/local/bin/vpn-recovery = src/vpn-recovery
+  -rwxr-xr-x /usr/local/bin/vpn-setup = src/vpn-setup
   -rwxr-xr-x /usr/local/bin/vpn-speedtest = src/vpn-speedtest
   -rwxr-xr-x /usr/local/bin/vpn-state = src/vpn-state
   -rwxr-xr-x /usr/local/bin/vpn-throughput = src/vpn-throughput
@@ -439,6 +627,7 @@ exit code 0
   | [INFO] Installed: vpn-speedtest
   | [INFO] Installed: vpn-wireguard
   | [INFO] Installed: vpn-state
+  | [INFO] Installed: vpn-setup
   | [INFO] Installed: /usr/local/lib/protonvpn-manager/vpn-dns-update
   | [INFO] Installed: /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
   | [WARNING] Skipping NetworkManager DNS setup: NetworkManager is not running
@@ -473,10 +662,14 @@ exit code 0
   > sudo install -o root -g root -m 755 src/vpn-speedtest /usr/local/bin/vpn-speedtest
   > sudo install -o root -g root -m 755 src/vpn-wireguard /usr/local/bin/vpn-wireguard
   > sudo install -o root -g root -m 755 src/vpn-state /usr/local/bin/vpn-state
+  > sudo install -o root -g root -m 755 src/vpn-setup /usr/local/bin/vpn-setup
   > sudo install -d -o root -g root -m 755 /usr/local/lib/protonvpn-manager
   > sudo install -o root -g root -m 755 src/vpn-dns-update /usr/local/lib/protonvpn-manager/vpn-dns-update
   > sudo install -o root -g root -m 755 src/vpn-tunnel-watch /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
-  > sudo install -o root -g root -m 644 /dev/stdin /etc/protonvpn-manager.conf
+  > sudo rm -f /etc/.protonvpn-manager.conf.tmp
+  > sudo tee /etc/.protonvpn-manager.conf.tmp
+  > sudo chmod 644 /etc/.protonvpn-manager.conf.tmp
+  > sudo mv -T /etc/.protonvpn-manager.conf.tmp /etc/protonvpn-manager.conf
 files:
   drwxr-xr-x /etc
   drwxr-xr-x /etc/NetworkManager
@@ -515,6 +708,7 @@ files:
   -rwxr-xr-x /usr/local/bin/vpn-manager = src/vpn-manager
   -rwxr-xr-x /usr/local/bin/vpn-quarantine = src/vpn-quarantine
   -rwxr-xr-x /usr/local/bin/vpn-recovery = src/vpn-recovery
+  -rwxr-xr-x /usr/local/bin/vpn-setup = src/vpn-setup
   -rwxr-xr-x /usr/local/bin/vpn-speedtest = src/vpn-speedtest
   -rwxr-xr-x /usr/local/bin/vpn-state = src/vpn-state
   -rwxr-xr-x /usr/local/bin/vpn-throughput = src/vpn-throughput
@@ -549,6 +743,7 @@ exit code 0
   | [INFO] Installed: vpn-speedtest
   | [INFO] Installed: vpn-wireguard
   | [INFO] Installed: vpn-state
+  | [INFO] Installed: vpn-setup
   | [INFO] Installed: /usr/local/lib/protonvpn-manager/vpn-dns-update
   | [INFO] Installed: /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
   | [INFO] Installed: /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair
@@ -582,6 +777,7 @@ exit code 0
   > sudo install -o root -g root -m 755 src/vpn-speedtest /usr/local/bin/vpn-speedtest
   > sudo install -o root -g root -m 755 src/vpn-wireguard /usr/local/bin/vpn-wireguard
   > sudo install -o root -g root -m 755 src/vpn-state /usr/local/bin/vpn-state
+  > sudo install -o root -g root -m 755 src/vpn-setup /usr/local/bin/vpn-setup
   > sudo install -d -o root -g root -m 755 /usr/local/lib/protonvpn-manager
   > sudo install -o root -g root -m 755 src/vpn-dns-update /usr/local/lib/protonvpn-manager/vpn-dns-update
   > sudo install -o root -g root -m 755 src/vpn-tunnel-watch /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
@@ -596,7 +792,10 @@ exit code 0
   > sudo resolvconf -l tun0.protonvpn
   > sudo install -T -o root -g root -m 755 etc/NetworkManager/dispatcher.d/41-vpn-server-route /etc/NetworkManager/dispatcher.d/.41-vpn-server-route.tmp
   > sudo mv -T /etc/NetworkManager/dispatcher.d/.41-vpn-server-route.tmp /etc/NetworkManager/dispatcher.d/41-vpn-server-route
-  > sudo install -o root -g root -m 644 /dev/stdin /etc/protonvpn-manager.conf
+  > sudo rm -f /etc/.protonvpn-manager.conf.tmp
+  > sudo tee /etc/.protonvpn-manager.conf.tmp
+  > sudo chmod 644 /etc/.protonvpn-manager.conf.tmp
+  > sudo mv -T /etc/.protonvpn-manager.conf.tmp /etc/protonvpn-manager.conf
 files:
   drwxr-xr-x /etc
   drwxr-xr-x /etc/NetworkManager
@@ -638,6 +837,7 @@ files:
   -rwxr-xr-x /usr/local/bin/vpn-manager = src/vpn-manager
   -rwxr-xr-x /usr/local/bin/vpn-quarantine = src/vpn-quarantine
   -rwxr-xr-x /usr/local/bin/vpn-recovery = src/vpn-recovery
+  -rwxr-xr-x /usr/local/bin/vpn-setup = src/vpn-setup
   -rwxr-xr-x /usr/local/bin/vpn-speedtest = src/vpn-speedtest
   -rwxr-xr-x /usr/local/bin/vpn-state = src/vpn-state
   -rwxr-xr-x /usr/local/bin/vpn-throughput = src/vpn-throughput
@@ -672,6 +872,7 @@ exit code 0
   | [INFO] Installed: vpn-speedtest
   | [INFO] Installed: vpn-wireguard
   | [INFO] Installed: vpn-state
+  | [INFO] Installed: vpn-setup
   | [INFO] Installed: /usr/local/lib/protonvpn-manager/vpn-dns-update
   | [INFO] Installed: /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
   | [INFO] Installed: /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair
@@ -706,6 +907,7 @@ exit code 0
   > sudo install -o root -g root -m 755 src/vpn-speedtest /usr/local/bin/vpn-speedtest
   > sudo install -o root -g root -m 755 src/vpn-wireguard /usr/local/bin/vpn-wireguard
   > sudo install -o root -g root -m 755 src/vpn-state /usr/local/bin/vpn-state
+  > sudo install -o root -g root -m 755 src/vpn-setup /usr/local/bin/vpn-setup
   > sudo install -d -o root -g root -m 755 /usr/local/lib/protonvpn-manager
   > sudo install -o root -g root -m 755 src/vpn-dns-update /usr/local/lib/protonvpn-manager/vpn-dns-update
   > sudo install -o root -g root -m 755 src/vpn-tunnel-watch /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
@@ -719,7 +921,10 @@ exit code 0
   > sudo mv -T /etc/NetworkManager/conf.d/.protonvpn-manager-dns.conf.previous /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf
   > sudo install -T -o root -g root -m 755 etc/NetworkManager/dispatcher.d/41-vpn-server-route /etc/NetworkManager/dispatcher.d/.41-vpn-server-route.tmp
   > sudo mv -T /etc/NetworkManager/dispatcher.d/.41-vpn-server-route.tmp /etc/NetworkManager/dispatcher.d/41-vpn-server-route
-  > sudo install -o root -g root -m 644 /dev/stdin /etc/protonvpn-manager.conf
+  > sudo rm -f /etc/.protonvpn-manager.conf.tmp
+  > sudo tee /etc/.protonvpn-manager.conf.tmp
+  > sudo chmod 644 /etc/.protonvpn-manager.conf.tmp
+  > sudo mv -T /etc/.protonvpn-manager.conf.tmp /etc/protonvpn-manager.conf
 files:
   drwxr-xr-x /etc
   drwxr-xr-x /etc/NetworkManager
@@ -762,6 +967,7 @@ files:
   -rwxr-xr-x /usr/local/bin/vpn-manager = src/vpn-manager
   -rwxr-xr-x /usr/local/bin/vpn-quarantine = src/vpn-quarantine
   -rwxr-xr-x /usr/local/bin/vpn-recovery = src/vpn-recovery
+  -rwxr-xr-x /usr/local/bin/vpn-setup = src/vpn-setup
   -rwxr-xr-x /usr/local/bin/vpn-speedtest = src/vpn-speedtest
   -rwxr-xr-x /usr/local/bin/vpn-state = src/vpn-state
   -rwxr-xr-x /usr/local/bin/vpn-throughput = src/vpn-throughput
@@ -905,7 +1111,7 @@ exit code 0
   | [SUCCESS] Created backup directory: /home/vpn-backup-<time>
   | [INFO] No user data found to backup
   | [INFO] Removing installed components...
-  | [SUCCESS] Removed 20 installed file(s)
+  | [SUCCESS] Removed 21 installed file(s)
   | [INFO] Source directory kept: <source> (delete it manually if you no longer need it)
   | [SUCCESS] Removed /etc/NetworkManager/dispatcher.d/41-vpn-server-route
   | [INFO] Checking for package removal options...
@@ -964,6 +1170,7 @@ exit code 0
   > sudo rm -f /usr/local/bin/vpn-speedtest
   > sudo rm -f /usr/local/bin/vpn-wireguard
   > sudo rm -f /usr/local/bin/vpn-state
+  > sudo rm -f /usr/local/bin/vpn-setup
   > sudo /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop
   > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
   > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-dns-update
@@ -1033,7 +1240,7 @@ exit code 0
   | [SUCCESS] Created backup directory: /home/vpn-backup-<time>
   | [INFO] No user data found to backup
   | [INFO] Removing installed components...
-  | [SUCCESS] Removed 20 installed file(s)
+  | [SUCCESS] Removed 21 installed file(s)
   | [INFO] Source directory kept: <source> (delete it manually if you no longer need it)
   | [SUCCESS] Removed /etc/NetworkManager/dispatcher.d/41-vpn-server-route
   | [INFO] Checking for package removal options...
@@ -1092,6 +1299,7 @@ exit code 0
   > sudo rm -f /usr/local/bin/vpn-speedtest
   > sudo rm -f /usr/local/bin/vpn-wireguard
   > sudo rm -f /usr/local/bin/vpn-state
+  > sudo rm -f /usr/local/bin/vpn-setup
   > sudo /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop
   > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
   > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-dns-update
@@ -1163,7 +1371,7 @@ exit code 0
   | [SUCCESS] Backed up 1 OpenVPN configuration files
   | [SUCCESS] User data backed up to: /home/vpn-backup-<time>
   | [INFO] Removing installed components...
-  | [SUCCESS] Removed 20 installed file(s)
+  | [SUCCESS] Removed 21 installed file(s)
   | [INFO] Source directory kept: <source> (delete it manually if you no longer need it)
   | [SUCCESS] Removed /etc/NetworkManager/dispatcher.d/41-vpn-server-route
   | [INFO] Checking for package removal options...
@@ -1228,6 +1436,7 @@ exit code 0
   > sudo rm -f /usr/local/bin/vpn-speedtest
   > sudo rm -f /usr/local/bin/vpn-wireguard
   > sudo rm -f /usr/local/bin/vpn-state
+  > sudo rm -f /usr/local/bin/vpn-setup
   > sudo /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop
   > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
   > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-dns-update
@@ -1301,7 +1510,7 @@ exit code 0
   | [SUCCESS] Created backup directory: /home/vpn-backup-<time>
   | [INFO] No user data found to backup
   | [INFO] Removing installed components...
-  | [SUCCESS] Removed 20 installed file(s)
+  | [SUCCESS] Removed 21 installed file(s)
   | [INFO] Source directory kept: <source> (delete it manually if you no longer need it)
   | [SUCCESS] Removed /etc/NetworkManager/dispatcher.d/41-vpn-server-route
   | [INFO] Checking for package removal options...
@@ -1361,6 +1570,7 @@ exit code 0
   > sudo rm -f /usr/local/bin/vpn-speedtest
   > sudo rm -f /usr/local/bin/vpn-wireguard
   > sudo rm -f /usr/local/bin/vpn-state
+  > sudo rm -f /usr/local/bin/vpn-setup
   > sudo /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop
   > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
   > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-dns-update
@@ -1428,7 +1638,7 @@ exit code 1
   | [SUCCESS] Created backup directory: /home/vpn-backup-<time>
   | [INFO] No user data found to backup
   | [INFO] Removing installed components...
-  | [SUCCESS] Removed 19 installed file(s)
+  | [SUCCESS] Removed 20 installed file(s)
   | [INFO] Source directory kept: <source> (delete it manually if you no longer need it)
   | [SUCCESS] Removed /etc/NetworkManager/dispatcher.d/41-vpn-server-route
   | [INFO] Checking for package removal options...
@@ -1469,6 +1679,7 @@ exit code 1
   > sudo rm -f /usr/local/bin/vpn-speedtest
   > sudo rm -f /usr/local/bin/vpn-wireguard
   > sudo rm -f /usr/local/bin/vpn-state
+  > sudo rm -f /usr/local/bin/vpn-setup
   > sudo /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop
   > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
   > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-dns-update
@@ -1537,7 +1748,7 @@ exit code 1
   | [SUCCESS] Created backup directory: /home/vpn-backup-<time>
   | [INFO] No user data found to backup
   | [INFO] Removing installed components...
-  | [SUCCESS] Removed 19 installed file(s)
+  | [SUCCESS] Removed 20 installed file(s)
   | [INFO] Source directory kept: <source> (delete it manually if you no longer need it)
   | [SUCCESS] Removed /etc/NetworkManager/dispatcher.d/41-vpn-server-route
   | [INFO] Checking for package removal options...
@@ -1578,6 +1789,7 @@ exit code 1
   > sudo rm -f /usr/local/bin/vpn-speedtest
   > sudo rm -f /usr/local/bin/vpn-wireguard
   > sudo rm -f /usr/local/bin/vpn-state
+  > sudo rm -f /usr/local/bin/vpn-setup
   > sudo /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop
   > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
   > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-dns-update
@@ -1648,7 +1860,7 @@ exit code 1
   | [SUCCESS] Created backup directory: /home/vpn-backup-<time>
   | [INFO] No user data found to backup
   | [INFO] Removing installed components...
-  | [SUCCESS] Removed 20 installed file(s)
+  | [SUCCESS] Removed 21 installed file(s)
   | [INFO] Source directory kept: <source> (delete it manually if you no longer need it)
   | [WARNING] Could not remove /etc/NetworkManager/dispatcher.d/41-vpn-server-route
   | [INFO] Checking for package removal options...
@@ -1689,6 +1901,7 @@ exit code 1
   > sudo rm -f /usr/local/bin/vpn-speedtest
   > sudo rm -f /usr/local/bin/vpn-wireguard
   > sudo rm -f /usr/local/bin/vpn-state
+  > sudo rm -f /usr/local/bin/vpn-setup
   > sudo /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop
   > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
   > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-dns-update
@@ -1796,6 +2009,7 @@ files:
   -rwxr-xr-x /usr/local/bin/vpn-manager = src/vpn-manager
   -rwxr-xr-x /usr/local/bin/vpn-quarantine = src/vpn-quarantine
   -rwxr-xr-x /usr/local/bin/vpn-recovery = src/vpn-recovery
+  -rwxr-xr-x /usr/local/bin/vpn-setup = src/vpn-setup
   -rwxr-xr-x /usr/local/bin/vpn-speedtest = src/vpn-speedtest
   -rwxr-xr-x /usr/local/bin/vpn-state = src/vpn-state
   -rwxr-xr-x /usr/local/bin/vpn-throughput = src/vpn-throughput
@@ -1841,7 +2055,7 @@ exit code 0
   | [SUCCESS] Backed up 1 OpenVPN configuration files
   | [SUCCESS] User data backed up to: /home/vpn-backup-<time>
   | [INFO] Removing installed components...
-  | [SUCCESS] Removed 20 installed file(s)
+  | [SUCCESS] Removed 21 installed file(s)
   | [INFO] Source directory kept: <source> (delete it manually if you no longer need it)
   | [SUCCESS] Removed /etc/NetworkManager/dispatcher.d/41-vpn-server-route
   | [INFO] Checking for package removal options...
@@ -1906,6 +2120,7 @@ exit code 0
   > sudo rm -f /usr/local/bin/vpn-speedtest
   > sudo rm -f /usr/local/bin/vpn-wireguard
   > sudo rm -f /usr/local/bin/vpn-state
+  > sudo rm -f /usr/local/bin/vpn-setup
   > sudo /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop
   > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
   > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-dns-update
@@ -2009,7 +2224,7 @@ exit code 0
   | [WARNING] Not every profile could be backed up; they stay in <source>/locations
   | [INFO] No user data found to backup
   | [INFO] Removing installed components...
-  | [SUCCESS] Removed 20 installed file(s)
+  | [SUCCESS] Removed 21 installed file(s)
   | [INFO] Source directory kept: <source> (delete it manually if you no longer need it)
   | [SUCCESS] Removed /etc/NetworkManager/dispatcher.d/41-vpn-server-route
   | [INFO] Checking for package removal options...
@@ -2068,6 +2283,7 @@ exit code 0
   > sudo rm -f /usr/local/bin/vpn-speedtest
   > sudo rm -f /usr/local/bin/vpn-wireguard
   > sudo rm -f /usr/local/bin/vpn-state
+  > sudo rm -f /usr/local/bin/vpn-setup
   > sudo /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop
   > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
   > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-dns-update
@@ -2135,7 +2351,7 @@ exit code 0
   | [SUCCESS] Created backup directory: /home/vpn-backup-<time>
   | [INFO] No user data found to backup
   | [INFO] Removing installed components...
-  | [SUCCESS] Removed 20 installed file(s)
+  | [SUCCESS] Removed 21 installed file(s)
   | [INFO] Source directory kept: <source> (delete it manually if you no longer need it)
   | [SUCCESS] Removed /etc/NetworkManager/dispatcher.d/41-vpn-server-route
   | [INFO] Checking for package removal options...
@@ -2194,6 +2410,7 @@ exit code 0
   > sudo rm -f /usr/local/bin/vpn-speedtest
   > sudo rm -f /usr/local/bin/vpn-wireguard
   > sudo rm -f /usr/local/bin/vpn-state
+  > sudo rm -f /usr/local/bin/vpn-setup
   > sudo /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop
   > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
   > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-dns-update
@@ -2385,7 +2602,7 @@ exit code 0
   | [INFO] No user data found to backup
   | [INFO] Removing installed components...
   | [INFO] Kept: the protonvpn-manager package and its settings in /etc
-  | [SUCCESS] Removed 19 installed file(s)
+  | [SUCCESS] Removed 20 installed file(s)
   | [INFO] Source directory kept: <source> (delete it manually if you no longer need it)
   | [INFO] Kept: /etc/NetworkManager/dispatcher.d/41-vpn-server-route (a link of the package)
   | [WARNING] /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair is still there and does nothing now: the VPN's DNS is no longer repaired. Undo the old DNS setup: remove it and /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf, then restart NetworkManager
@@ -2443,6 +2660,7 @@ exit code 0
   > sudo rm -f /usr/local/bin/vpn-speedtest
   > sudo rm -f /usr/local/bin/vpn-wireguard
   > sudo rm -f /usr/local/bin/vpn-state
+  > sudo rm -f /usr/local/bin/vpn-setup
   > sudo /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop
   > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
   > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-dns-update
@@ -2484,7 +2702,7 @@ $ install.sh
 exit code 1
   | VPN Manager - Simple Installation
   | ==================================
-  | packaging/files, line 45: not a valid entry: file src/vpn 755 /usr/local/bin/vpn
+  | packaging/files, line 46: not a valid entry: file src/vpn 755 /usr/local/bin/vpn
 $ uninstall.sh
 exit code 1
   |
@@ -2494,7 +2712,7 @@ exit code 1
   | ╚═══════════════════════════════════════════════════════════╝
   |
   | [INFO] Starting VPN Management System uninstallation...
-  | <source>/packaging/files, line 45: not a valid entry: file src/vpn 755 /usr/local/bin/vpn
+  | <source>/packaging/files, line 46: not a valid entry: file src/vpn 755 /usr/local/bin/vpn
 files:
   drwxr-xr-x /etc
   drwxr-xr-x /etc/NetworkManager
@@ -2577,6 +2795,7 @@ files:
   -rwxr-xr-x /usr/local/bin/vpn-manager = src/vpn-manager
   -rwxr-xr-x /usr/local/bin/vpn-quarantine = src/vpn-quarantine
   -rwxr-xr-x /usr/local/bin/vpn-recovery = src/vpn-recovery
+  -rwxr-xr-x /usr/local/bin/vpn-setup = src/vpn-setup
   -rwxr-xr-x /usr/local/bin/vpn-speedtest = src/vpn-speedtest
   -rwxr-xr-x /usr/local/bin/vpn-state = src/vpn-state
   -rwxr-xr-x /usr/local/bin/vpn-throughput = src/vpn-throughput

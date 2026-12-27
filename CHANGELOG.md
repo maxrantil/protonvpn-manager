@@ -342,6 +342,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "server(s)": the latency check, the OpenVPN processes and WireGuard interface
   found when connecting, and the cleanup after a failed attempt. `vpn state
   clean` says "Run the command again." instead of "(run again)" (#420).
+- `vpn setup` is a real command. From the package it sets up NetworkManager's
+  DNS, the hooks' user and the config folder, can be run again, and is undone
+  with `--no-nm-dns`. `--status` shows what is set up and why not, and
+  `--enable` and `--disable` turn the `reconnect` and `sleep` hooks on and off.
+  With `install.sh`, which uses the same code, it does the user's part.
+  `vpn doctor` and connecting say when the setup has not been run; leaving the
+  DNS setup out on purpose is remembered (#167).
+- The kill switch and latency commands all have a `vpn` form:
+  `vpn kill-switch refresh`, `dns-guard` and `ipv6-guard`, and
+  `vpn latency test` and `clear` are new. The old commands still work with
+  `install.sh` (#167).
 - `uninstall.sh` removes everything also when temporary files of the tool, or
   profiles or credentials in the source directory, are there. Before, it
   disconnected the VPN and then stopped without a message. It now ends with

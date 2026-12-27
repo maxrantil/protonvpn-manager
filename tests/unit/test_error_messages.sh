@@ -1005,7 +1005,7 @@ check "src/vpn has no 'Check installation and file permissions'" "$bad" test -z 
 n=$(grep -cE '^component_missing\(\) \{' "$SRC/vpn")
 check "component_missing is defined once" "defined $n times" test "$n" -eq 1
 n=$(calls_of component_missing "$SRC/vpn" | wc -l)
-check "the 18 component checks use component_missing" "$n calls" test "$n" -eq 18
+check "the 20 component checks use component_missing" "$n calls" test "$n" -eq 20
 n=$(calls_of file_not_found_error "$SRC/vpn" | wc -l)
 check "src/vpn calls file_not_found_error only in component_missing and for the profiles directory" "$n calls" test "$n" -eq 2
 

@@ -27,6 +27,7 @@ file src/vpn-throughput                                 755  /usr/local/bin/vpn-
 file src/vpn-speedtest                                  755  /usr/local/bin/vpn-speedtest                               /usr/lib/protonvpn-manager/vpn-speedtest                                 always
 file src/vpn-wireguard                                  755  /usr/local/bin/vpn-wireguard                               /usr/lib/protonvpn-manager/vpn-wireguard                                 always
 file src/vpn-state                                      755  /usr/local/bin/vpn-state                                   /usr/lib/protonvpn-manager/vpn-state                                     always
+file src/vpn-setup                                      755  /usr/local/bin/vpn-setup                                   /usr/lib/protonvpn-manager/vpn-setup                                     always
 link /usr/lib/protonvpn-manager/vpn                     -    -                                                          /usr/bin/vpn                                                             always
 
 # Run as root by OpenVPN and through sudo

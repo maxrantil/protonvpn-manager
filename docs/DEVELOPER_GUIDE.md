@@ -129,6 +129,9 @@ reads the list and refuses a line it doesn't understand.
   `vpn-doctor` too.
 - **A new hook** also needs its own code in `install.sh`, which installs hooks
   only where NetworkManager runs. A test compares that with the list.
+- **System settings** (NetworkManager DNS, `/etc/protonvpn-manager.conf`, the
+  config folder) are functions in `src/vpn-setup`. `install.sh` loads them;
+  `vpn setup` runs them from the package.
 - **Paths:** write the ones of `install.sh` (`/usr/local/...`) in the code.
   `packaging/build-tree.sh` changes them for the package, and fails when
   anything still names `/usr/local`.

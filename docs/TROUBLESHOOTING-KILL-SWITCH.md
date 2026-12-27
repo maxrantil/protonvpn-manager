@@ -9,14 +9,14 @@ With the kill switch **off** and no internet after a resume from suspend, see
 
 ```bash
 # Restore internet immediately
-sudo vpn-kill-switch disable
+sudo vpn kill-switch off
 
 # Then reconnect VPN
 vpn cleanup
 vpn connect se
 
 # Re-enable kill switch after connected
-sudo vpn-kill-switch enable
+sudo vpn kill-switch on
 ```
 
 ---
@@ -26,7 +26,7 @@ sudo vpn-kill-switch enable
 ### Step 1: Check Kill Switch Status
 
 ```bash
-vpn-kill-switch status
+vpn kill-switch status
 ```
 
 - If **ENABLED** + VPN down = kill switch blocking traffic (expected behavior)
@@ -62,8 +62,8 @@ cat ~/.local/state/vpn/vpn_manager.log
 
 | Situation | Command |
 |-----------|---------|
-| **No internet, need it NOW** | `sudo vpn-kill-switch disable` |
-| **Nuclear option (force remove rules)** | `sudo vpn-kill-switch emergency` |
+| **No internet, need it NOW** | `sudo vpn kill-switch off` |
+| **Nuclear option (force remove rules)** | `sudo vpn kill-switch emergency` |
 | **VPN stuck/zombie processes** | `vpn cleanup` |
 | **No DNS after a crash (leftover DNS guard)** | `vpn cleanup` |
 | **Full network reset** | `vpn emergency-reset` |
@@ -76,10 +76,10 @@ cat ~/.local/state/vpn/vpn_manager.log
 
 ```bash
 # 1. Check what's blocking
-vpn-kill-switch status
+vpn kill-switch status
 
 # 2. If kill switch enabled, disable it temporarily
-sudo vpn-kill-switch disable
+sudo vpn kill-switch off
 
 # 3. Clean up any dead VPN state
 vpn cleanup
@@ -88,7 +88,7 @@ vpn cleanup
 vpn connect se
 
 # 5. Re-enable kill switch
-sudo vpn-kill-switch enable
+sudo vpn kill-switch on
 ```
 
 ### Scenario 1b: "could not determine which VPN server to allow. Not enabled."
@@ -109,7 +109,7 @@ vpn kill-switch enable --force        # block everything anyway (no reconnect)
 
 Check requirements:
 
-1. Kill switch must be enabled: `vpn-kill-switch status`
+1. Kill switch must be enabled: `vpn kill-switch status`
 2. Auto-reconnect must be on: `vpn config auto-reconnect status`
 3. Must have connected at least once (to save profile state)
 
@@ -121,7 +121,7 @@ cat ~/.local/state/vpn/reconnect.log
 
 Common issues in logs:
 
-- "kill switch not enabled" → run `sudo vpn-kill-switch enable`
+- "kill switch not enabled" → run `sudo vpn kill-switch on`
 - "Cooldown active" → wait 30 seconds between attempts
 - "Max attempts exceeded" → wait 5 minutes, rate limited for security
 
@@ -135,8 +135,8 @@ which iptables
 sudo iptables -L -n
 
 # Try emergency disable first, then re-enable
-sudo vpn-kill-switch emergency
-sudo vpn-kill-switch enable
+sudo vpn kill-switch emergency
+sudo vpn kill-switch on
 ```
 
 ### Scenario 4: DNS fails after a crash (leftover DNS guard)
@@ -151,10 +151,10 @@ blocks all DNS that doesn't go through Tailscale.
 ```bash
 vpn status                          # "A crashed VPN tunnel (tun0) still takes all traffic ..." or
                                     # "DNS is blocked by a leftover DNS guard. Fix: vpn cleanup"
-vpn-kill-switch dns-guard status    # on
+vpn kill-switch dns-guard status    # on
 
 vpn cleanup                         # removes the DNS entry, both guards and the kill switch
-vpn-kill-switch dns-guard status    # off
+vpn kill-switch dns-guard status    # off
 getent hosts example.com
 ```
 
@@ -178,7 +178,7 @@ sudo iptables -F VPN_DNS_GUARD
 sudo iptables -X VPN_DNS_GUARD
 ```
 
-`sudo vpn-kill-switch emergency` removes it as well, together with the kill
+`sudo vpn kill-switch emergency` removes it as well, together with the kill
 switch and the IPv6 guard. `vpn kill-switch off` does **not**: the guard
 belongs to the connection, not to the kill switch.
 
@@ -259,7 +259,7 @@ NetworkManager runs, also with `--no-nm-dns`.
 
 ```bash
 # Kill switch status
-vpn-kill-switch status
+vpn kill-switch status
 
 # VPN connection status
 vpn status
@@ -272,7 +272,7 @@ sudo iptables -L VPN_KILL_SWITCH -n 2>/dev/null || echo "No kill switch rules"
 sudo ip6tables -L VPN_KILL_SWITCH_V6 -n 2>/dev/null || echo "No IPv6 rules"
 
 # DNS guard and DNS
-vpn-kill-switch dns-guard status
+vpn kill-switch dns-guard status
 sudo iptables -S OUTPUT; sudo ip6tables -S OUTPUT   # VPN_DNS_GUARD first while connected
 cat /etc/resolv.conf
 resolvconf -l tun0.protonvpn

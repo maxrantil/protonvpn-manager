@@ -22,6 +22,45 @@ reinstall_advice() {
     fi
 }
 
+# The command that does the system's part of the setup, for this layout
+setup_command() {
+    if [[ $(dirname "$(realpath "${BASH_SOURCE[0]}")") == */usr/lib/protonvpn-manager ]]; then
+        echo "vpn setup"
+    else
+        echo "./install.sh in the source directory"
+    fi
+}
+
+# Print the state of the system's part of the setup: on (NetworkManager's DNS
+# is set up), off (left out by choice), none (it did not apply), or not-run.
+# Only file tests, no program is asked.
+vpn_setup_state() {
+    local conf="${VPN_SYSTEM_CONF:-/etc/protonvpn-manager.conf}" text=""
+    if [[ -e /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf ]]; then
+        echo on
+        return 0
+    fi
+    [[ ! -f $conf || ! -r $conf ]] || text=$'\n'$(< "$conf")$'\n'
+    if [[ $text == *$'\nNM_DNS=off\n'* ]]; then
+        echo off
+    elif [[ $text == *$'\nNM_DNS=skipped\n'* ]]; then
+        echo none
+    elif [[ -f $conf && ! -d /run/NetworkManager ]]; then
+        echo none
+    else
+        echo not-run
+    fi
+}
+
+# One line on stderr when connecting without the setup, while NetworkManager
+# runs: it can then take the DNS away from the VPN
+warn_setup_not_run() {
+    if [[ -d /run/NetworkManager && $(vpn_setup_state) == not-run ]]; then
+        echo -e "${BOLD_YELLOW:-}Warning: the setup has not been run, so NetworkManager can replace the VPN's DNS. Run: $(setup_command)${NC:-}" >&2
+    fi
+    return 0
+}
+
 # Log message function with timestamp
 # Usage: log_message "message" "log_file_path"
 # Format: [YYYY-MM-DD HH:MM:SS] message
@@ -554,11 +593,11 @@ vpn_dns_state() {
     fi
     if [[ $VPN_DNS_GUARD == off ]]; then
         if [[ "$(vpn_config_value BLOCK_DNS_LEAKS true)" != "false" ]]; then
-            VPN_DNS_WARNINGS+=("DNS guard is off while connected: DNS can leak outside the tunnel. Fix: vpn-kill-switch dns-guard on")
+            VPN_DNS_WARNINGS+=("DNS guard is off while connected: DNS can leak outside the tunnel. Fix: vpn kill-switch dns-guard on")
         fi
     elif [[ $VPN_DNS_GUARD == "on ("*")" ]]; then
         local detail=${VPN_DNS_GUARD#on (}
-        VPN_DNS_WARNINGS+=("DNS guard is incomplete (${detail%)}): DNS can leak outside the tunnel. Fix: vpn-kill-switch dns-guard on")
+        VPN_DNS_WARNINGS+=("DNS guard is incomplete (${detail%)}): DNS can leak outside the tunnel. Fix: vpn kill-switch dns-guard on")
     fi
     return 0
 }
