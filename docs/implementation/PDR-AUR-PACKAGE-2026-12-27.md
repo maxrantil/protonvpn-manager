@@ -3,8 +3,8 @@
 **Document Version**: 0.3 (redesigned after agent review, revised after the re-review)
 **Date**: 2026-12-27
 **Author**: Doctor Hubert (with Claude Code assistance)
-**Status**: Awaiting Doctor Hubert's approval, with two deviations from the PRD (X1 and X2, §11)
-**PRD**: `docs/implementation/PRD-AUR-PACKAGE-2026-12-27.md` (v0.2, approved 2026-12-27)
+**Status**: Approved by Doctor Hubert on 2026-12-27, X1 and X2 included (§11)
+**PRD**: `docs/implementation/PRD-AUR-PACKAGE-2026-12-27.md` (v0.3, approved 2026-12-27)
 **Issue**: #167
 
 ---
@@ -306,7 +306,10 @@ bug that exists today and has to be in before any tag. #422 comes before PR 4:
 the refusal sends people to `vpn disconnect`, which must then work without a
 session record.
 
-## 11. Decisions for Doctor Hubert
+## 11. Decisions
+
+Doctor Hubert approved the PDR on 2026-12-27, with yes to X1 and X2; D-a to
+D-e take the recommended answer.
 
 | # | Question | Recommended | Why |
 |---|---|---|---|
@@ -318,10 +321,7 @@ session record.
 | D-d | Leave a running watcher alone during an update (D5)? | **Yes** | Nothing touches a live connection; the new one starts at the next connect |
 | D-e | A new virtual machine for criteria 7 and 8? | **Yes** | Your existing machines are not touched |
 
-When X1 is approved, the PRD is amended: R5 and Q4, and criterion 7 becomes
-"removal is refused while the VPN or the kill switch is on; after
-`vpn disconnect` it succeeds, and the network and DNS are the system's own".
-The same goes for R3 and X2.
+The PRD is amended to match (v0.3): R5, Q4 and criterion 7 for X1, R3 for X2.
 
 ## 12. Reviews
 

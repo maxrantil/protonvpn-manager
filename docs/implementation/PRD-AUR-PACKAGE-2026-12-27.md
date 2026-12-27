@@ -1,6 +1,7 @@
 # PRD: A pacman package for the AUR
 
-**Document Version**: 0.2 (revised after agent review)
+**Document Version**: 0.3 (R3, R5, Q4 and criterion 7 amended with the PDR's X1 and X2,
+approved by Doctor Hubert on 2026-12-27)
 **Date**: 2026-12-27
 **Author**: Doctor Hubert (with Claude Code assistance)
 **Status**: Approved in advance by Doctor Hubert on 2026-12-27, with the
@@ -118,7 +119,8 @@ people to run `sudo vpn-kill-switch disable`, and the README
 - Says for each step: done, already done, or skipped and why.
 - Safe to run again. It never overwrites credentials, profiles or settings.
 - Until it has run, `vpn doctor` says so, and so does a connect that would
-  leak DNS because of it.
+  leak DNS because of it. When the user left the DNS part out on purpose, only
+  `vpn doctor` says it (X2).
 
 ### R4. Moving from `install.sh`
 
@@ -143,8 +145,9 @@ people to run `sudo vpn-kill-switch disable`, and the README
 
 - Removing the package while the VPN is up must not leave the network blocked
   by a kill switch, or `resolv.conf` on the VPN's DNS, with no tool left to
-  undo it. The removal stops the watcher and the VPN, and releases the kill
-  switch, the guards and the VPN's DNS, as root and without reading user data.
+  undo it. The removal is refused while the VPN or the kill switch is on, with
+  the command to run first (`vpn disconnect`) (X1). The removal itself runs as
+  root and reads no user data.
 - Removing it removes the tool's files in `/etc`, whichever way they got there
   (`vpn setup`, `install.sh` or by hand). A hook the user changed is named,
   not removed. User data in the home directory stays, and the user is told
@@ -209,8 +212,9 @@ people to run `sudo vpn-kill-switch disable`, and the README
    byte, and a changed hook is still there.
 6. `vpn setup` twice: the second run changes nothing. Its undo puts
    `/etc/NetworkManager` back as it was.
-7. In a virtual machine: remove the package with a VPN and the kill switch on.
-   The network works afterwards, and DNS is the system's own.
+7. In a virtual machine: removal is refused while the VPN or the kill switch
+   is on. After `vpn disconnect` it succeeds, and the network and DNS are the
+   system's own (X1).
 8. In a virtual machine: update from one package version to the next while
    connected. The connection and the kill switch stay, and the watcher still
    recovers from a dead peer. (7 and 8 are run by hand; the PDR says whether
@@ -228,7 +232,7 @@ the recommended answer unless they say otherwise.
 | Q1 | Set up the network in the package's install script, or with `vpn setup`? | **`vpn setup`** | The steps need to know the user and the machine. A package that changes DNS by itself surprises people |
 | Q2 | Require `openresolv`, or make it optional? | **Require `resolvconf`, from any package that provides it** | Without one the VPN's DNS isn't applied and DNS can leak. `openresolv` is the tested one; naming it alone would push out `systemd-resolvconf`, which some Arch users need |
 | Q3 | Which commands go in `/usr/bin`? | **Only `vpn`** | The others are parts of it, with names that could clash. `vpn` forms are added where one is missing (R1) |
-| Q4 | Removing the package while connected? | **Disconnect, turn the kill switch off, say so** | A blocked network with no tool to fix it is worse |
+| Q4 | Removing the package while connected? | **Refuse, and name the command to run first** (X1; before: disconnect for the user) | `vpn disconnect` restores DNS, Tailscale and the kill switch properly, as the user; a root script during removal can't do that safely |
 | Q5 | Version of the first packaged release? | **1.1.0** | Much is new, and `install.sh` users keep everything. Doctor Hubert makes the tag |
 | Q6 | A `-git` package too? | **No, later if someone asks** | Twice the upkeep |
 | Q7 | Keep the `PKGBUILD` in this repository? | **Yes, in `packaging/aur/`** | CI can test it; the AUR gets a copy |

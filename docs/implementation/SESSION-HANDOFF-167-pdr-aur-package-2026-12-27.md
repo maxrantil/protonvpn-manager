@@ -9,8 +9,8 @@
 - `PDR-AUR-PACKAGE-2026-12-27.md` v0.3: five PRs, two layouts from one file
   list, `vpn setup`, a removal that pacman refuses while the VPN or the kill
   switch is on, and a clean way over from `install.sh`.
-- **Waits for Doctor Hubert**: X1 and X2 (deviations from the PRD) and D-a to
-  D-e in section 11.
+- **Approved by Doctor Hubert** on 2026-12-27, with X1 and X2 (deviations from
+  the PRD); D-a to D-e take the recommended answer. The PRD is amended (v0.3).
 
 ## 🎯 Current Project State
 
@@ -29,22 +29,22 @@
 
 ## 🚀 Next Session Priorities
 
-1. #422, then #420 (merges authorised once all checks pass).
-2. After Doctor Hubert's answers on section 11: amend the PRD for X1 and X2,
-   then PR 1 of #167 (the release archive misses `etc/` today).
+1. #420 (PR #428), then PR 1 of #167: one script builds the release archive,
+   which misses `etc/` today.
+2. PRs 2 to 5 of #167. No tag and no AUR upload without asking.
 
 ## 📝 Startup Prompt for Next Session
 
-Read CLAUDE.md to understand our workflow, then fix #422 (`vpn disconnect`
-with a `wgproton0` that has no session record).
+Read CLAUDE.md to understand our workflow, then start on
+PR 1 of #167 (the release archive).
 
-**Immediate priority**: #422, failing tests first
-**Context**: #167's PRD is approved; its PDR waits for Doctor Hubert
-**Reference docs**: #422, `src/vpn-manager`, `src/vpn-wireguard`
+**Immediate priority**: PR 1 of #167, failing tests first
+**Context**: #167's PRD and PDR are approved
+**Reference docs**: the PDR, `.github/workflows/release.yml`, `install.sh`
 **Ready state**: VPN up (WireGuard) and kill switch on: no live connects or
 disconnects without asking
 
-**Expected scope**: #422 merged, then #420
+**Expected scope**: PR 1 merged, then PR 2
 
 ## 📚 Key Reference Documents
 
