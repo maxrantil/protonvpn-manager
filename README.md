@@ -336,8 +336,11 @@ runs by itself.
   drops between them. The transfer is pinned to the tunnel, and nothing is
   measured outside it.
 - **Afterwards**: your original connection, or disconnected state, is restored,
-  as is the profile auto-reconnect would reuse, also after Ctrl-C.
-  Auto-reconnect pauses while it runs.
+  as is the profile auto-reconnect would reuse, also after Ctrl-C. That
+  includes a WireGuard connection. Auto-reconnect pauses while it runs.
+- **Kill switch**: the run turns it off, like `vpn disconnect`, and says so at
+  the end. Turn it on again with `vpn kill-switch on`. Between two profiles
+  your traffic goes outside the VPN.
 - **History**: results go to `~/.local/state/vpn/throughput.tsv`.
 - **Proposals**: `vpn speedtest --report` names the profiles that measured far
   slower than the rest (below 30% of the median, on at least 2 days), with the

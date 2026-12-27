@@ -69,14 +69,22 @@ printf '%s\n' "$2" > "$XDG_STATE_HOME/vpn/last_profile"
 sha256sum "$2" | cut -d' ' -f1 > "$XDG_STATE_HOME/vpn/last_profile.sha256"
 exit 0
 EOF
-    # vpn-manager stop: "disconnects", unless $STATE/stop_fails exists
+    # vpn-manager stop: "disconnects" and turns the kill switch off, unless
+    # $STATE/stop_fails exists. With $STATE/stop_untracked it says it stopped,
+    # and turns the kill switch off, but the connection stays (a wgproton0
+    # without a session record)
     cat > "$BIN/vpn-manager" << 'EOF'
 #!/bin/bash
 echo "manager $*" >> "$CALLS"
 [[ -e $STATE/stop_fails ]] && exit 1
+[[ -e $STATE/stop_slow ]] && sleep 1
+echo off > "$STATE/kill_switch"
+[[ -e $STATE/stop_untracked ]] && exit 0
 [[ $1 == stop ]] && rm -f "$STATE/connected"
 exit 0
 EOF
+    # vpn-kill-switch is-enabled: whether $STATE/kill_switch says "on"
+    printf '#!/bin/bash\n[[ $1 == is-enabled ]] && grep -qx on "$STATE/kill_switch" 2> /dev/null\n' > "$BIN/vpn-kill-switch"
     # pgrep -x openvpn: running while connected with an OpenVPN profile
     cat > "$FAKES/pgrep" << 'EOF'
 #!/bin/bash
@@ -187,10 +195,35 @@ check "it says WireGuard is back, by its profile's name" "$out" \
     bash -c '[[ $0 == *"Reconnecting to wg-1..."*"Back on wg-1."* ]]' "$out"
 check "last_profile and its hash are restored byte for byte (WireGuard)" "" \
     bash -c '[[ $(cat "$0/last_profile") == "$1/wg-1.conf" && $(cat "$0/last_profile.sha256") == ORIGINAL-HASH ]]' "$VSTATE" "$LOC"
+# WireGuard is not taken down when there is no way back to it
+printf '[Interface]\n' > "$WORK/outside.conf"
+for last in "$WORK/elsewhere/gone.conf" "$WORK/outside.conf" wg-1.conf; do
+    connected_to wg-1.conf
+    printf '%s\n' "$last" > "$VSTATE/last_profile"
+    out=$(speedtest se-1)
+    check "WireGuard up, last_profile is ${last##*/tmp.*/}: refused, still connected" "$out $(cat "$CALLS")" \
+        bash -c '[[ $0 == *"profile is unknown"*"vpn disconnect"*"rc=1"* && -e $2 ]] && ! grep -qE "^(connect|manager)" "$1"' "$out" "$CALLS" "$STATE/connected"
+done
+
+echo -e "${T_BLUE}The kill switch: the run turns it off, and says so${T_NC}"
+NOTE="Turn it on again with: vpn kill-switch on"
+for profile in dk-1.ovpn wg-1.conf; do
+    connected_to "$profile"
+    echo on > "$STATE/kill_switch"
+    out=$(speedtest se-1)
+    check "it was on, started from $profile: said once, after the reconnect" "$out" \
+        bash -c '[[ $0 == *"Back on"*"$1"* && $(grep -cF "$1" <<< "$0") -eq 1 ]]' "$out" "$NOTE"
+done
 connected_to wg-1.conf
-printf '%s\n' "$WORK/elsewhere/gone.conf" > "$VSTATE/last_profile"
 out=$(speedtest se-1)
-check "WireGuard up but its profile is unknown: it says so" "$out" grep -q "original profile" <<< "$out"
+check "it was off: nothing about it" "$out" bash -c '[[ $0 != *"kill switch"* ]]' "$out"
+connected_to wg-1.conf
+echo on > "$STATE/kill_switch"
+touch "$STATE/stop_untracked"
+out=$(speedtest se-1)
+check "a disconnect that says it worked while WireGuard stays up: rc 1, nothing connects" "$out $(cat "$CALLS")" \
+    bash -c '[[ $0 == *"could not be stopped"*"rc=1"* && $0 != *Reconnecting* ]] && ! grep -q "^connect" "$1"' "$out" "$CALLS"
+check "and it says that the kill switch went off" "$out" grep -qF "$NOTE" <<< "$out"
 
 # A connection that can't be stopped: nothing is tested, nothing reconnected
 for proto in OpenVPN:dk-1.ovpn WireGuard:wg-1.conf; do
@@ -345,6 +378,21 @@ done
 out=$(cat "$WORK/term.out")
 check "TERM, started from WireGuard: it is reconnected, last_profile restored" "$out $(cat "$CALLS")" \
     bash -c '[[ $0 == *"Back on wg-1."*"rc=143"* && $(grep "^connect" "$1" | tail -1) == "connect custom $2/wg-1.conf" && $(cat "$3/last_profile.sha256") == ORIGINAL-HASH ]]' "$out" "$CALLS" "$LOC" "$VSTATE"
+
+# The signal comes while the original connection is being stopped
+connected_to wg-1.conf
+touch "$STATE/stop_slow"
+(speedtest se-1 > "$WORK/term.out") &
+runner=$!
+for _ in $(seq 50); do
+    grep -q '^manager stop' "$CALLS" 2> /dev/null && break
+    sleep 0.1
+done
+pkill -TERM -f "$BIN/vpn-speedtest" 2> /dev/null
+wait "$runner"
+out=$(cat "$WORK/term.out")
+check "TERM while WireGuard is being stopped: it is reconnected, nothing tested" "$out $(cat "$CALLS")" \
+    bash -c '[[ $0 == *"Back on wg-1."*"rc=143"* && $(grep "^connect" "$1") == "connect custom $2/wg-1.conf" ]]' "$out" "$CALLS" "$LOC"
 
 echo -e "${T_BLUE}--report (history only, nothing connects)${T_NC}"
 setup
