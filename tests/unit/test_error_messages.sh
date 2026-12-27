@@ -1025,7 +1025,7 @@ check "every ERROR_TEMPLATES and ERROR_ACTIONS key is read in src/" "unread:$bad
 bad=$(grep -n 'pacman -S \${missing\[\*\]}' "$SRC/vpn-doctor")
 check "vpn-doctor's Install with: maps programs to packages" "$bad" test -z "$bad"
 check "vpn-doctor's component lines say how to reinstall" "" \
-    grep -qF 'Fix: reinstall (./install.sh from the source directory)' "$SRC/vpn-doctor"
+    test "$(grep -cF 'Fix: $(reinstall_advice)' "$SRC/vpn-doctor")" -eq 2
 check "the connector's OpenVPN-path step uses package_for_program" "" \
     grep -qF 'package_for_program openvpn' "$SRC/vpn-connector"
 

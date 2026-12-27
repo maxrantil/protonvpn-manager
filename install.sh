@@ -6,33 +6,11 @@ set -e # Exit on any error
 # Core configuration
 INSTALL_DIR="/usr/local/bin"
 CONFIG_DIR="$HOME/.config/vpn"
-COMPONENTS=(
-	"vpn"
-	"vpn-manager"
-	"vpn-connector"
-	"vpn-error-handler"
-	"vpn-utils"
-	"vpn-recovery"
-	"vpn-colors"
-	"vpn-validators"
-	"best-vpn-profile"
-	"vpn-doctor"
-	"vpn-kill-switch"
-	"temp-file-manager"
-	"vpn-quarantine"
-	"vpn-throughput"
-	"vpn-speedtest"
-	"vpn-wireguard"
-	"vpn-state"
-)
 
-# Root-owned helper OpenVPN runs as root to apply the VPN's DNS (resolvconf).
-# It must stay root-owned: the connector refuses to use it otherwise.
+# The commands' root helpers: the DNS helper OpenVPN runs, and the watcher
+# for dead-peer recovery (#379), run through sudo -n. They must stay
+# root-owned: the connector refuses to use them otherwise.
 HELPER_DIR="/usr/local/lib/protonvpn-manager"
-DNS_HELPER="vpn-dns-update"
-# Root watcher for dead-peer recovery (#379), run by root through sudo -n:
-# root-owned, next to the DNS helper
-TUNNEL_WATCH="vpn-tunnel-watch"
 
 # Root-owned system config: tells root-run hooks which user's VPN to manage
 # (they refuse to guess when several users are logged in)
@@ -88,30 +66,53 @@ check_dependencies() {
 	fi
 }
 
-# Install core components
-install_components() {
-	log_info "Installing VPN Manager components to $INSTALL_DIR"
+# What to install, and where: packaging/files
+load_file_list() {
+	# shellcheck source=packaging/file-list.sh
+	source packaging/file-list.sh && read_file_list packaging/files
+}
 
-	for component in "${COMPONENTS[@]}"; do
-		if [[ ! -f "src/$component" ]]; then
-			log_error "Component not found: src/$component"
+# The package brings the same files. Copies from this script would come
+# before them in PATH, and be left behind by its updates.
+refuse_beside_package() {
+	if command -v pacman &>/dev/null && pacman -Q protonvpn-manager &>/dev/null; then
+		log_error "The protonvpn-manager package is installed. Remove the package first: sudo pacman -R protonvpn-manager"
+		exit 1
+	fi
+}
+
+# Install the listed files that belong in one directory. Root-owned, not
+# writable by the user: these scripts run sudo and are executed by root
+# hooks, so a user-writable copy would be a root backdoor.
+# Args: $1 = directory, $2 = report the "name" or the "path"
+install_listed() {
+	local i src target
+	for i in "${!FILE_SOURCE[@]}"; do
+		src=${FILE_SOURCE[i]} target=${FILE_LOCAL[i]}
+		[[ ${FILE_WHO[i]} == always && ${target%/*} == "$1" ]] || continue
+		if [[ ! -f $src ]]; then
+			log_error "Component not found: $src"
 			exit 1
 		fi
-
-		# Root-owned, not writable by the user: these scripts run sudo and are
-		# executed by root hooks, so a user-writable copy would be a root backdoor
-		sudo install -o root -g root -m 755 "src/$component" "$INSTALL_DIR/$component"
-		log_info "Installed: $component"
+		sudo install -o root -g root -m "${FILE_MODE[i]}" "$src" "$target"
+		if [[ $2 == path ]]; then
+			log_info "Installed: $target"
+		else
+			log_info "Installed: ${target##*/}"
+		fi
 	done
 }
 
-# Install the DNS helper outside the user's reach
+# Install core components
+install_components() {
+	log_info "Installing VPN Manager components to $INSTALL_DIR"
+	install_listed "$INSTALL_DIR" name
+}
+
+# Install the root helpers outside the user's reach
 install_dns_helper() {
 	sudo install -d -o root -g root -m 755 "$HELPER_DIR"
-	sudo install -o root -g root -m 755 "src/$DNS_HELPER" "$HELPER_DIR/$DNS_HELPER"
-	log_info "Installed: $HELPER_DIR/$DNS_HELPER"
-	sudo install -o root -g root -m 755 "src/$TUNNEL_WATCH" "$HELPER_DIR/$TUNNEL_WATCH"
-	log_info "Installed: $HELPER_DIR/$TUNNEL_WATCH"
+	install_listed "$HELPER_DIR" path
 	if ! command -v resolvconf &>/dev/null; then
 		log_warning "resolvconf not found: VPN DNS cannot be applied (DNS may leak)."
 		log_warning "Install it with: sudo pacman -S openresolv"
@@ -383,6 +384,7 @@ main() {
 	"") ;;
 	--no-nm-dns) nm_dns=undo ;;
 	--uninstall-nm-dns)
+		refuse_beside_package
 		uninstall_nm_dns
 		log_info "NetworkManager DNS setup undone (see any warnings above)"
 		return 0
@@ -407,6 +409,8 @@ main() {
 		exit 1
 	fi
 
+	refuse_beside_package
+	load_file_list
 	check_dependencies
 	install_components
 	install_dns_helper

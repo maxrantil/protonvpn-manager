@@ -1994,9 +1994,9 @@ check "50-vpn-reconnect keeps its own 90 s grace" "" \
 
 echo -e "${T_BLUE}Install${T_NC}"
 check "install.sh installs the watcher root-owned (755) into the helper directory" "" \
-    bash -c 'grep -q "^TUNNEL_WATCH=\"vpn-tunnel-watch\"" "$0" && grep -q "sudo install -o root -g root -m 755 \"src/\$TUNNEL_WATCH\" \"\$HELPER_DIR/\$TUNNEL_WATCH\"" "$0"' "$PROJECT_ROOT/install.sh"
+    bash -c 'l=/usr/local/lib/protonvpn-manager; grep -qE "^file +src/vpn-tunnel-watch +755 +$l/vpn-tunnel-watch " "$0/packaging/files" && grep -qxF "  > sudo install -o root -g root -m 755 src/vpn-tunnel-watch $l/vpn-tunnel-watch" "$0/tests/fixtures/install-record.txt"' "$PROJECT_ROOT"
 check "uninstall.sh stops the watcher, then removes it" "" \
-    bash -c 's=$(grep -n "vpn-tunnel-watch stop" "$0" | cut -d: -f1); r=$(grep -n "rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch" "$0" | cut -d: -f1); [[ -n $s && -n $r && $s -lt $r ]]' "$PROJECT_ROOT/uninstall.sh"
+    bash -c 'l=/usr/local/lib/protonvpn-manager/vpn-tunnel-watch; grep -xF -A1 "  > sudo $l stop" "$0" | grep -qxF "  > sudo rm -f $l"' "$PROJECT_ROOT/tests/fixtures/install-record.txt"
 check "the watcher has two ABOUTME lines" "" test "$(grep -c '^# ABOUTME:' "$WATCH")" -eq 2
 
 check "isolation: no test reached the real wg or ip (the machine may be on WireGuard)" \

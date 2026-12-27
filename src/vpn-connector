@@ -1349,7 +1349,7 @@ warn_dns_not_managed() {
         echo "  Install openresolv, or set DNS_MODE=none in ~/.config/vpn/config to silence this." >&2
     else
         echo -e "${BOLD_YELLOW}Warning: DNS helper not installed root-owned at $DNS_HELPER - DNS will not use the VPN.${NC}" >&2
-        echo "  Run ./install.sh to install it." >&2
+        echo "  $(reinstall_advice)" >&2
     fi
 }
 
@@ -1793,7 +1793,7 @@ connect_wireguard_profile() {
 
     if ! declare -F wg_setup wg_profile_parse session_record_text > /dev/null; then
         file_not_found_error "$COMP_VPN_CONNECTOR" "A component of vpn" "$VPN_DIR/vpn-wireguard" \
-            "The installation is incomplete. Reinstall: from the source directory, ./install.sh; from a package, reinstall the package. Then: vpn doctor"
+            "The installation is incomplete. $(reinstall_advice) Then: vpn doctor"
         return 1
     fi
     if ! command -v wg > /dev/null 2>&1; then

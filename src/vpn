@@ -71,7 +71,7 @@ source "$VPN_DIR/vpn-error-handler"
 # incomplete. Args: $1 = path. Exits 1.
 component_missing() {
     file_not_found_error "$COMP_VPN_MAIN" "A component of vpn" "$1" \
-        "The installation is incomplete. Reinstall: from the source directory, ./install.sh; from a package, reinstall the package. Then: vpn doctor"
+        "The installation is incomplete. $(reinstall_advice) Then: vpn doctor"
     exit 1
 }
 

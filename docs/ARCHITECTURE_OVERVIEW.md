@@ -276,7 +276,28 @@ etc/NetworkManager/dispatcher.d/
 ├── 40-vpn-dns-repair
 ├── 41-vpn-server-route
 └── 50-vpn-reconnect     # opt-in, installed by hand
+
+packaging/
+├── files                # Every installed file: source, mode, both targets
+├── file-list.sh         # Reads the list; refuses what it doesn't know
+├── build-tree.sh        # The package's files, with their paths changed
+└── aur/PKGBUILD         # Test build in CI; not published yet
 ```
+
+### Layouts
+
+| | `install.sh` | Package |
+|---|---|---|
+| Scripts | `/usr/local/bin` | `/usr/lib/protonvpn-manager` |
+| Root helpers | `/usr/local/lib/protonvpn-manager` | `/usr/lib/protonvpn-manager` |
+| Command | `/usr/local/bin/vpn` | `/usr/bin/vpn`, a link to the script |
+| `41-vpn-server-route` | `/etc/NetworkManager/dispatcher.d` | `/usr/lib/NetworkManager/dispatcher.d` |
+| DNS setup, `40-vpn-dns-repair` | `/etc/NetworkManager` | `/usr/share/protonvpn-manager/etc`, not active |
+| `50-vpn-reconnect`, `50-vpn-sleep` | by hand | the same, not active |
+
+The root hooks and the watcher have fixed paths and never look in two places:
+the package's build changes the paths in its copies. `install.sh` refuses to
+run beside the package.
 
 ### Runtime Files
 

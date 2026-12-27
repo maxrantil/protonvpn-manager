@@ -342,6 +342,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "server(s)": the latency check, the OpenVPN processes and WireGuard interface
   found when connecting, and the cleanup after a failed attempt. `vpn state
   clean` says "Run the command again." instead of "(run again)" (#420).
+- One list, `packaging/files`, says what is installed and where. `install.sh`
+  and `uninstall.sh` read it and do what they did before, and a pacman package
+  can be built from it (not published yet). `install.sh` stops when that
+  package is installed. Advice to reinstall fits the way the tool was
+  installed (#167).
 - The release archive holds `etc/` too: without it, `./install.sh` from a
   release could not install the NetworkManager hooks and the DNS setup. Two
   builds of one commit give the same archive (`scripts/build-archive.sh`). The

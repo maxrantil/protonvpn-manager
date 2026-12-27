@@ -701,7 +701,7 @@ post_install_check() {
     for component in "${required_components[@]}"; do
         if [[ ! -f "$install_dir/$component" ]]; then
             echo "ERROR: Component missing: $component" >&2
-            echo "  Fix: reinstall (./install.sh from the source directory)" >&2
+            echo "  Fix: $(reinstall_advice)" >&2
             failed=$((failed + 1))
         fi
     done
@@ -711,7 +711,7 @@ post_install_check() {
         if [[ -f "$install_dir/$component" ]]; then
             if [[ ! -x "$install_dir/$component" ]]; then
                 echo "ERROR: Component not executable: $component" >&2
-                echo "  Fix: reinstall (./install.sh from the source directory)" >&2
+                echo "  Fix: $(reinstall_advice)" >&2
                 failed=$((failed + 1))
             fi
 
