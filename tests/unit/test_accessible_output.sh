@@ -860,6 +860,30 @@ job connector-exit accessible 'source "$BIN/vpn-connector" > /dev/null 2>&1
     vpn_progress_start "Still a"; echo "$_VPN_PROGRESS_PID" > "$T/pid"; exit 3' _VPN_PROGRESS_INTERVAL=5
 EXIT_PID="$T/pid"
 
+# Counts and hints without brackets (#420), the same in both modes: how many
+# openvpn processes, wgproton0 links and profiles there are is given as N
+COUNTS='source "$BIN/vpn-connector" > /dev/null 2>&1; set +e
+    pids() { seq 100 "$((99 + $1))" | head -n "$1"; }
+    pgrep() { pids "$N"; }; ip() { return 1; }
+    check_vpn_processes; echo "rc=$?"
+    pgrep() { :; }; ip() { return 0; }
+    check_vpn_processes; echo "rc=$?"
+    find_openvpn_pids() { pids "$N"; }; drop_session_record() { :; }
+    signal_openvpn_process() { :; }; wait_for_pids_exit() { return 0; }
+    cleanup_failed_connection_processes
+    find_profiles_by_country() { pids "$N"; }; get_available_profiles() { pids "$N"; }
+    connector_config_value() { echo "$2"; }; vpn_progress_start() { :; }
+    select_fastest_profile() { cat > /dev/null; return 1; }
+    best_server_connect full'
+SKIPPED='source "$BIN/vpn-colors"; source "$BIN/vpn-state"; set +e
+    declare -A STATE_PLACE_STATE; state_scan() { STATE_PLACE_STATE=([S]=changing [C]=ok [R]=ok); }
+    state_clean'
+for mode in normal accessible; do
+    job "counts-1-$mode" "$mode" "$COUNTS" N=1
+    job "counts-3-$mode" "$mode" "$COUNTS" N=3
+    job "skipped-$mode" "$mode" "$SKIPPED"
+done
+
 # The speedtest, its connector slow; for the restore, connected before
 job speedtest accessible 'one() { printf "client\nremote 192.0.2.10 1194\n" > "$LOCATIONS_DIR/$1.ovpn"; }; one se-45
     "$BASH" "$BIN2/vpn-speedtest" --yes se-45' _VPN_PROGRESS_INTERVAL=1 STUB_SLOW=1.5 BIN2="$BIN2"
@@ -940,6 +964,19 @@ for call in connect_by_country best_server_connect secure_core_connect; do
         check "$j: one line during the check, no ticker afterwards" "$(said "$j")" \
             bash -c '[[ $(grep -c "^\[PROGRESS\] Still checking latency: [12] seconds so far$" <<< "$0") -eq 1 && $0 == *"ticker: []"* && $0 != *"ticker: ["[0-9]* ]]' "$(said "$j")"
     done
+done
+for mode in normal accessible; do
+    for n in 1 3; do
+        j="counts-$n-$mode"
+        if [[ $n == 1 ]]; then es="" s="" was=1; else es="es" s="s" was=3; fi
+        check "$j: a running OpenVPN" "$(said "$j")" has "$(said "$j")" "BLOCKED: $was OpenVPN process$es already running!"
+        check "$j: an active WireGuard" "$(said "$j")" has "$(said "$j")" "BLOCKED: 1 WireGuard interface already active!"
+        check "$j: unfinished processes" "$(said "$j")" has "$(said "$j")" "Stopping $was unfinished OpenVPN process$es"
+        check "$j: the latency check" "$(said "$j")" has "$(said "$j")" "Checking latency to $was server$s..."
+        check "$j: no plural in brackets" "$(said "$j")" bash -c '[[ $0 != *"s)"* ]]' "$(said "$j")"
+    done
+    check "skipped-$mode: vpn state clean, a directory that changed: the hint is a sentence" "$(said "skipped-$mode")" \
+        bash -c '[[ $0 == *"directory: it changed while being read. Run the command again."* && $0 != *"(run again)"* ]]' "$(said "skipped-$mode")"
 done
 check "the connector's exit stops the ticker" "" bash -c '[[ -s $0 ]] && ! kill -0 "$(cat "$0")" 2> /dev/null' "$EXIT_PID"
 check "the speedtest: a line while a profile is tested" "$(said speedtest)" has "$(first_tick speedtest)" "Testing se-45
