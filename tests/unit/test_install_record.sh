@@ -50,6 +50,12 @@ exit 0
 EOF
 printf '#!/bin/bash\n[[ $1 == --version ]] && echo "openresolv 3.17.4"\nexit 0\n' > "$FAKES/resolvconf"
 printf '#!/bin/bash\n[[ $1 == -un ]] && echo tester\n' > "$FAKES/id"
+# The settings file in /etc is root's
+cat > "$FAKES/stat" << 'EOF'
+#!/bin/bash
+[[ $* == "-c %u "*/etc/protonvpn-manager.conf ]] && { echo 0; exit; }
+exec /usr/bin/stat "$@"
+EOF
 printf '#!/bin/bash\nexit "${OPENVPN_RUNS:-1}"\n' > "$FAKES/pgrep"
 # Refuses everything: nothing here may end a process
 printf '#!/bin/bash\necho "KILL: $*" >> "$SANDBOX/../outside"\nexit 99\n' > "$FAKES/kill"
@@ -71,7 +77,7 @@ begin() {
     if [[ -d $PROJECT_ROOT/packaging ]]; then cp -R "$PROJECT_ROOT/packaging" "$COPY/"; fi
     # Only the paths are changed
     local file
-    for file in "$COPY/install.sh" "$COPY/uninstall.sh" "$COPY"/packaging/*; do
+    for file in "$COPY/install.sh" "$COPY/uninstall.sh" "$COPY/src/vpn-setup" "$COPY"/packaging/*; do
         [[ -f $file ]] || continue
         sed -i -E "s#(^|[\"(= [:space:]])/(usr/local|usr/lib|usr/bin|usr/share|etc|run|var/run|tmp)/#\1$SANDBOX/\2/#g" "$file"
     done
@@ -110,12 +116,13 @@ state() {
         if [[ -L $path ]]; then
             src=" -> $(readlink "$path")"
         elif [[ -f $path ]]; then
-            for src in "$PROJECT_ROOT"/src/"${path##*/}" "$PROJECT_ROOT"/etc/*/*/"${path##*/}"; do
+            for src in "$PROJECT_ROOT"/src/"${path##*/}" "$PROJECT_ROOT"/etc/*/*/"${path##*/}" "$COPY"/src/"${path##*/}"; do
                 cmp -s "$src" "$path" && break
                 src=""
             done
             if [[ -n $src ]]; then
-                src=" = ${src#"$PROJECT_ROOT"/}"
+                src=${src#"$PROJECT_ROOT"/}
+                src=" = ${src#"$COPY"/}"
             else
                 src=$'\n'$(sed 's/^/      /' "$path")
             fi
@@ -174,6 +181,22 @@ record() {
     begin undo-the-dns-setup
     run install.sh > /dev/null
     run install.sh --uninstall-nm-dns
+    state
+
+    begin undo-the-dns-setup-from-another-directory
+    run install.sh > /dev/null
+    (cd / && env -i PATH="$FAKES:/usr/bin:/bin" HOME="$SANDBOX/home" SANDBOX="$SANDBOX" bash "$COPY/install.sh" --uninstall-nm-dns) > "$CASE/out" 2>&1
+    echo "exit code $?"
+    plain < "$CASE/out"
+
+    begin undo-the-dns-setup-with-another-user
+    echo "VPN_USER=other" > "$SANDBOX/etc/protonvpn-manager.conf"
+    run install.sh --uninstall-nm-dns
+    state
+
+    begin another-user-in-the-settings-file
+    echo "VPN_USER=other" > "$SANDBOX/etc/protonvpn-manager.conf"
+    run install.sh
     state
 
     begin networkmanager-not-running

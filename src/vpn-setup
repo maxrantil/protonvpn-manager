@@ -1,0 +1,603 @@
+#!/bin/bash
+# ABOUTME: vpn setup: the system settings the tool needs (NetworkManager's DNS, the hooks' user), the config folder and the opt-in hooks
+# ABOUTME: install.sh loads its functions too. From the package, active files in /etc are links into the package, so updates reach them
+
+SETUP_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+# How the hooks and settings get into /etc: linked from the package, or
+# copied by install.sh from the checkout it runs in
+SETUP_LAYOUT=local
+SETUP_SOURCE=etc
+SETUP_UNDO="./install.sh --uninstall-nm-dns"
+if [[ $SETUP_DIR == */usr/lib/protonvpn-manager ]]; then
+    SETUP_LAYOUT=package
+    SETUP_SOURCE="${SETUP_DIR%/lib/protonvpn-manager}/share/protonvpn-manager/etc"
+    SETUP_UNDO="vpn setup --no-nm-dns"
+fi
+CONFIG_DIR="${VPN_CONFIG_DIR:-$HOME/.config/vpn}"
+
+# Root-owned system config: tells root-run hooks which user's VPN to manage
+# (they refuse to guess when several users are logged in), and keeps the
+# choice to do without the NetworkManager DNS setup (NM_DNS=off), or that it
+# can't apply here (NM_DNS=skipped)
+SYSTEM_CONF="/etc/protonvpn-manager.conf"
+
+# NetworkManager DNS (#295): a drop-in that makes NetworkManager hand its DNS
+# to openresolv (where the VPN's entry is exclusive) instead of overwriting
+# resolv.conf, and the dispatcher hook that repairs resolv.conf on dns-change
+NM_CONF_DIR="/etc/NetworkManager/conf.d"
+NM_MAIN_CONF="/etc/NetworkManager/NetworkManager.conf"
+# NetworkManager reads these too (distribution and runtime defaults)
+NM_OTHER_CONF_DIRS=(/usr/lib/NetworkManager/conf.d /run/NetworkManager/conf.d)
+NM_DISPATCHER_DIR="/etc/NetworkManager/dispatcher.d"
+NM_DNS_DROPIN="protonvpn-manager-dns.conf"
+DNS_REPAIR_HOOK="40-vpn-dns-repair"
+# Restores the VPN server's route when a link comes back after a resume
+# (#294). Not part of the DNS setup: installed whatever --no-nm-dns says.
+SERVER_ROUTE_HOOK="41-vpn-server-route"
+RESOLV_CONF="/etc/resolv.conf"
+# The VPN's resolvconf entry (<tunnel>.protonvpn, from vpn-dns-update)
+VPN_DNS_ENTRY="tun0.protonvpn"
+
+# The opt-in hooks (vpn setup --enable)
+RECONNECT_HOOK="50-vpn-reconnect"
+SLEEP_HOOK="50-vpn-sleep"
+ELOGIND_DIR="/etc/elogind"
+
+# What the DNS steps leave for setup_system_config to note, and whether a step
+# of the system's part failed (install.sh goes on, vpn setup exits with 1)
+NM_DNS_NOTE=""
+SETUP_FAILED=0
+
+if ! declare -F log_info > /dev/null; then
+    log_info() { echo -e "${GREEN:-}[INFO]${NC:-} $1"; }
+    log_error() { echo -e "${RED:-}[ERROR]${NC:-} $1" >&2; }
+    log_warning() { echo -e "${YELLOW:-}[WARNING]${NC:-} $1" >&2; }
+fi
+
+# Whether NetworkManager is installed and running
+nm_running() {
+    command -v nmcli &> /dev/null && nmcli -t general status &> /dev/null
+}
+
+# Why the NetworkManager DNS setup must not run here. Prints the reason and
+# returns 0 when it must be skipped; returns 1 when every condition holds.
+nm_dns_skip_reason() {
+    local file
+    if ! nm_running; then
+        echo "NetworkManager is not running"
+        return 0
+    fi
+    if ! grep -qi openresolv <<< "$(resolvconf --version 2> /dev/null)"; then
+        echo "resolvconf is not openresolv"
+        return 0
+    fi
+    # Process names are cut to 15 characters: this matches systemd-resolved
+    if pgrep -x systemd-resolve &> /dev/null; then
+        echo "systemd-resolved is running (it manages DNS here)"
+        return 0
+    fi
+    if [[ -L $RESOLV_CONF ]]; then
+        echo "$RESOLV_CONF is a symlink (another tool manages it)"
+        return 0
+    fi
+    if [[ -L $NM_CONF_DIR ]]; then
+        echo "$NM_CONF_DIR is a symlink"
+        return 0
+    fi
+    if [[ -L $NM_DISPATCHER_DIR ]]; then
+        echo "$NM_DISPATCHER_DIR is a symlink"
+        return 0
+    fi
+    # Never override an rc-manager set elsewhere, nor a dns=none; this tool's
+    # own drop-in is not a foreign one
+    local -a files=("$NM_MAIN_CONF" "$NM_CONF_DIR"/*.conf)
+    local dir
+    for dir in "${NM_OTHER_CONF_DIRS[@]}"; do
+        files+=("$dir"/*.conf)
+    done
+    for file in "${files[@]}"; do
+        [[ -f $file && $file != "$NM_CONF_DIR/$NM_DNS_DROPIN" ]] || continue
+        if [[ ! -r $file ]]; then
+            echo "cannot read $file (it may set rc-manager)"
+            return 0
+        fi
+        if grep -qE '^[[:space:]]*rc-manager[[:space:]]*=' "$file"; then
+            echo "rc-manager is already set in $file"
+            return 0
+        fi
+        # The user manages resolv.conf; NetworkManager has no DNS to hand on
+        if grep -qE '^[[:space:]]*dns[[:space:]]*=[[:space:]]*none[[:space:]]*$' "$file"; then
+            echo "dns=none is set in $file (resolv.conf is managed by hand)"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Create a root-owned directory unless it exists (an existing one keeps its
+# owner and mode). Args: $1 = directory
+ensure_root_dir() {
+    [[ -d $1 ]] || sudo install -d -o root -g root -m 755 "$1"
+}
+
+# Write a root-owned file atomically: a dot-named temp file in the same
+# directory (NetworkManager skips dot files in conf.d and dispatcher.d), then
+# a rename over the target. Args: $1 = mode, $2 = source, $3 = target.
+# Returns 1, with the temp file removed, when either step fails.
+install_root_file() {
+    local mode=$1 src=$2 dest=$3 tmp
+    tmp="$(dirname "$dest")/.$(basename "$dest").tmp"
+    if sudo install -T -o root -g root -m "$mode" "$src" "$tmp" && sudo mv -T "$tmp" "$dest"; then
+        return 0
+    fi
+    sudo rm -f "$tmp" || true
+    return 1
+}
+
+# Put one of the tool's files into place in /etc: a copy, or in the package a
+# link to the package's own file. Only a file root alone can change is ever
+# linked. Args: $1 = mode, $2 = path under SETUP_SOURCE, $3 = target
+install_setup_file() {
+    local src="$SETUP_SOURCE/$2" tmp
+    if [[ $SETUP_LAYOUT != package ]]; then
+        install_root_file "$1" "$src" "$3"
+        return
+    fi
+    if ! is_root_private "$src"; then
+        log_warning "$src is missing, or others than root can change it"
+        return 1
+    fi
+    if [[ -f $3 && ! -L $3 ]] && ! cmp -s "$src" "$3"; then
+        log_warning "$3 differs from the package's file and is replaced"
+    fi
+    tmp="$(dirname "$3")/.$(basename "$3").tmp"
+    if sudo ln -sfT "$src" "$tmp" && sudo mv -T "$tmp" "$3"; then
+        return 0
+    fi
+    sudo rm -f "$tmp" || true
+    return 1
+}
+
+# Whether a target is what install_setup_file would put there.
+# Args: $1 = path under SETUP_SOURCE, $2 = target
+setup_file_current() {
+    if [[ $SETUP_LAYOUT == package ]]; then
+        [[ -L $2 && $(readlink "$2") == "$SETUP_SOURCE/$1" ]]
+    else
+        cmp -s "$SETUP_SOURCE/$1" "$2"
+    fi
+}
+
+# Whether the VPN's resolvconf entry is registered (read as root)
+vpn_dns_registered() {
+    [[ -n $(sudo resolvconf -l "$VPN_DNS_ENTRY" 2> /dev/null) ]]
+}
+
+# Install the NetworkManager DNS drop-in and the 40-vpn-dns-repair hook.
+# Skips with a message where it can't apply. Never fails the installer: a
+# step that fails warns and leaves NetworkManager's config as it was.
+install_nm_dns() {
+    local reason src_dropin="NetworkManager/conf.d/$NM_DNS_DROPIN" src_hook="NetworkManager/dispatcher.d/$DNS_REPAIR_HOOK"
+    local dropin="$NM_CONF_DIR/$NM_DNS_DROPIN" backup="$NM_CONF_DIR/.$NM_DNS_DROPIN.previous"
+    local undo_hint="Undo with: $SETUP_UNDO"
+    if reason=$(nm_dns_skip_reason); then
+        log_warning "Skipping NetworkManager DNS setup: $reason"
+        log_warning "NetworkManager may overwrite the VPN's DNS while connected; 'vpn status' warns when it does"
+        # Once NetworkManager runs, the setup can apply: nothing to note
+        [[ $reason == "NetworkManager is not running" ]] || NM_DNS_NOTE=skipped
+        return 0
+    fi
+
+    # The hook first (on its own it only repairs resolv.conf while this
+    # tool's VPN is up): no drop-in without its hook
+    if [[ $SETUP_LAYOUT == package ]] && setup_file_current "$src_hook" "$NM_DISPATCHER_DIR/$DNS_REPAIR_HOOK"; then
+        log_info "Unchanged: $NM_DISPATCHER_DIR/$DNS_REPAIR_HOOK"
+    elif ensure_root_dir "$NM_DISPATCHER_DIR" &&
+        install_setup_file 755 "$src_hook" "$NM_DISPATCHER_DIR/$DNS_REPAIR_HOOK"; then
+        log_info "Installed: $NM_DISPATCHER_DIR/$DNS_REPAIR_HOOK"
+    else
+        SETUP_FAILED=1
+        log_warning "Could not install $NM_DISPATCHER_DIR/$DNS_REPAIR_HOOK; NetworkManager DNS left unchanged"
+        return 0
+    fi
+
+    if setup_file_current "$src_dropin" "$dropin"; then
+        log_info "Unchanged: $dropin"
+        log_info "$undo_hint"
+        return 0
+    fi
+    if ! ensure_root_dir "$NM_CONF_DIR"; then
+        SETUP_FAILED=1
+        log_warning "Could not create $NM_CONF_DIR; NetworkManager DNS left unchanged"
+        return 0
+    fi
+    # An older drop-in of ours is kept until the reload succeeds
+    sudo rm -f "$backup" || true
+    if [[ -f $dropin ]] && ! sudo cp -p "$dropin" "$backup"; then
+        SETUP_FAILED=1
+        log_warning "Could not back up $dropin; NetworkManager DNS left unchanged"
+        return 0
+    fi
+    if ! install_setup_file 644 "$src_dropin" "$dropin"; then
+        sudo rm -f "$backup" || true
+        SETUP_FAILED=1
+        log_warning "Could not write $dropin; NetworkManager DNS left unchanged"
+        return 0
+    fi
+    if ! sudo nmcli general reload conf; then
+        if [[ -f $backup ]]; then
+            sudo mv -T "$backup" "$dropin" || true
+        else
+            sudo rm -f "$dropin" || true
+        fi
+        SETUP_FAILED=1
+        log_warning "NetworkManager did not reload its config; $dropin put back as it was"
+        return 0
+    fi
+    sudo rm -f "$backup" || true
+    log_info "Installed: $dropin (NetworkManager hands its DNS to resolvconf)"
+    # Installed while connected: put the VPN's exclusive entry back in force
+    if vpn_dns_registered; then
+        sudo resolvconf -u || log_warning "resolvconf -u failed; run: sudo resolvconf -u"
+    fi
+    log_info "$undo_hint"
+}
+
+# Undo install_nm_dns: remove the drop-in and the hook, and give resolv.conf
+# back to NetworkManager. Does nothing when neither is installed (an
+# rc-manager=resolvconf the user set stays theirs); never fails the installer.
+uninstall_nm_dns() {
+    local dropin="$NM_CONF_DIR/$NM_DNS_DROPIN" hook="$NM_DISPATCHER_DIR/$DNS_REPAIR_HOOK"
+    local tunnel="${VPN_DNS_ENTRY%%.*}"
+    NM_DNS_NOTE=off
+    if [[ -e $NM_DISPATCHER_DIR/$SERVER_ROUTE_HOOK ]]; then
+        log_info "Kept: $NM_DISPATCHER_DIR/$SERVER_ROUTE_HOOK (not part of the DNS setup; uninstall.sh removes it)"
+    fi
+    if [[ ! -e $dropin && ! -L $dropin && ! -e $hook && ! -L $hook ]]; then
+        log_info "NetworkManager DNS setup not installed; nothing to undo"
+        return 0
+    fi
+    if [[ $SETUP_LAYOUT == package ]]; then
+        local file
+        for file in "$dropin" "$hook"; do
+            if [[ -f $file && ! -L $file ]] && ! cmp -s "$SETUP_SOURCE/${file#/etc/}" "$file"; then
+                log_warning "$file differs from the package's file and is removed"
+            fi
+        done
+    fi
+    if ! sudo rm -f "$dropin" "$hook"; then
+        SETUP_FAILED=1
+        NM_DNS_NOTE=""
+        log_warning "Could not remove $dropin and $hook"
+        return 0
+    fi
+    log_info "Removed: $dropin and $hook"
+    # resolv.conf is only touched once NetworkManager runs its own DNS again
+    if ! command -v nmcli &> /dev/null || ! sudo nmcli general reload conf; then
+        if nm_running; then
+            SETUP_FAILED=1
+        fi
+        log_warning "NetworkManager did not reload its config (is it running?). Once it runs: sudo nmcli general reload conf && sudo resolvconf -f -d NetworkManager"
+        return 0
+    fi
+    command -v resolvconf &> /dev/null || return 0
+    if vpn_dns_registered; then
+        # Connected: drop NetworkManager's leftover entry (it leaves one behind
+        # when it leaves resolvconf mode); the VPN's exclusive entry stays
+        sudo resolvconf -f -d NetworkManager || true
+        sudo resolvconf -u || log_warning "resolvconf -u failed; run: sudo resolvconf -u"
+    elif [[ -n $(ip -o link show dev "$tunnel" up 2> /dev/null) ]]; then
+        # A tunnel without a readable entry: neither rebuild from openresolv
+        # (it may have no entry left) nor let NetworkManager's DNS in
+        log_warning "$tunnel is up but its resolvconf entry could not be read; NetworkManager's entry is kept. After 'vpn disconnect': sudo resolvconf -f -d NetworkManager"
+    else
+        # Not connected: once NetworkManager's entry goes openresolv has none
+        # left, so -u would write a resolv.conf with no nameserver.
+        # NetworkManager writes its own back instead.
+        sudo resolvconf -f -d NetworkManager || true
+        sudo nmcli general reload dns-full ||
+            log_warning "NetworkManager did not rewrite $RESOLV_CONF; run: sudo nmcli general reload dns-full"
+    fi
+}
+
+# The settings file with the managing user, for the root-run hooks, and the
+# note about the DNS setup. Only the tool's own lines change: a VPN_USER
+# that names somebody else stays, unless install.sh takes it over.
+# Args: $1 = off, skipped or empty (NM_DNS), $2 = "take" (optional).
+# Returns 1 when the file is not as it should be.
+setup_system_config() {
+    local user named="" old="" new="" line tmp trusted=1
+    user=$(id -un)
+    if [[ -f $SYSTEM_CONF && ! -L $SYSTEM_CONF ]]; then
+        if [[ -r $SYSTEM_CONF ]]; then
+            old=$(< "$SYSTEM_CONF")
+        elif ! old=$(sudo cat "$SYSTEM_CONF" 2> /dev/null); then
+            SETUP_FAILED=1
+            log_warning "Cannot read $SYSTEM_CONF; left as it is"
+            return 1
+        fi
+    fi
+    # The hooks only trust a file of root's: another's says nothing about
+    # whose VPN they may manage
+    if [[ -n $old && $(stat -c %u "$SYSTEM_CONF" 2> /dev/null) != 0 ]]; then
+        trusted=0
+    fi
+    if [[ ! "$user" =~ ^[a-z_][a-z0-9_-]*$ ]]; then
+        log_warning "Unusual username '$user': not written to $SYSTEM_CONF"
+        user=""
+    fi
+    while IFS= read -r line; do
+        case "$line" in
+            NM_DNS=*) continue ;;
+            VPN_USER=*)
+                [[ -z $named ]] || continue
+                ((trusted)) || continue
+                named=${line#VPN_USER=}
+                if [[ -n $user && (-z $named || ${2:-} == take) ]]; then
+                    named=$user
+                    line="VPN_USER=$user"
+                fi
+                ;;
+        esac
+        new+="$line"$'\n'
+    done <<< "${old:-# ProtonVPN Manager - user whose VPN the system hooks manage}"
+    if [[ -z $named && -n $user ]]; then
+        named=$user
+        new+="VPN_USER=$user"$'\n'
+    fi
+    if [[ -n ${1:-} ]]; then
+        new+="NM_DNS=$1"$'\n'
+    fi
+    if [[ -n $user && ${named//[\"\']/} != "$user" ]]; then
+        log_warning "$SYSTEM_CONF names another user: the hooks manage the VPN of $named, not of $user. To change it, edit the line VPN_USER= as root"
+    fi
+    if [[ $new == "$old"$'\n' ]] && ((trusted)); then
+        log_info "Unchanged: $SYSTEM_CONF (VPN_USER=$named)"
+        return 0
+    fi
+    # Written next to it and renamed: a hook never reads half a file
+    tmp="$(dirname "$SYSTEM_CONF")/.$(basename "$SYSTEM_CONF").tmp"
+    if sudo rm -f "$tmp" && printf '%s' "$new" | sudo tee "$tmp" > /dev/null &&
+        sudo chmod 644 "$tmp" && sudo mv -T "$tmp" "$SYSTEM_CONF"; then
+        log_info "Wrote $SYSTEM_CONF (VPN_USER=$named)"
+    else
+        sudo rm -f "$tmp" || true
+        SETUP_FAILED=1
+        log_warning "Could not write $SYSTEM_CONF"
+        return 1
+    fi
+}
+
+# Create config directory
+setup_config() {
+    log_info "Creating config directory: $CONFIG_DIR"
+    # Private: holds credentials and profiles
+    (umask 077 && mkdir -p "$CONFIG_DIR/locations")
+    chmod 700 "$CONFIG_DIR" "$CONFIG_DIR/locations"
+
+    # Create credentials template if it doesn't exist
+    if [[ ! -f "$CONFIG_DIR/vpn-credentials.txt" ]]; then
+        (umask 077 && cat > "$CONFIG_DIR/vpn-credentials.txt") << 'EOF'
+# ProtonVPN OpenVPN Credentials
+# Line 1: Username
+# Line 2: Password
+your-username-here
+your-password-here
+EOF
+        chmod 600 "$CONFIG_DIR/vpn-credentials.txt"
+        log_warning "Created credentials template: $CONFIG_DIR/vpn-credentials.txt"
+        log_warning "Edit this file with your actual ProtonVPN credentials"
+    fi
+}
+
+setup_usage() {
+    cat << 'EOF'
+Usage: vpn setup [--no-nm-dns | --status | --enable HOOK | --disable HOOK]
+  (no option)       set up what the tool needs; asks nothing, and can be run again
+  --no-nm-dns       the same without the NetworkManager DNS setup (and undo it)
+  --status          show what is set up, what is not, and why
+  --enable HOOK     turn an opt-in hook on: reconnect or sleep
+  --disable HOOK    turn it off again
+  reconnect: NetworkManager events bring a lost VPN back
+  sleep:     the VPN is disconnected before a suspend (elogind)
+EOF
+}
+
+# Set HOOK_SOURCE (path under SETUP_SOURCE) and HOOK_TARGET: in /etc, or the
+# one in /usr/lib when only that is there (installed by hand).
+# Args: $1 = reconnect or sleep
+opt_in_hook() {
+    case "$1" in
+        reconnect)
+            HOOK_SOURCE="NetworkManager/dispatcher.d/$RECONNECT_HOOK"
+            HOOK_TARGET="$NM_DISPATCHER_DIR/$RECONNECT_HOOK"
+            ;;
+        sleep)
+            HOOK_SOURCE="elogind/system-sleep/$SLEEP_HOOK"
+            HOOK_TARGET="$ELOGIND_DIR/system-sleep/$SLEEP_HOOK"
+            ;;
+        *) return 1 ;;
+    esac
+    local elsewhere="/usr/lib/${HOOK_SOURCE}"
+    if [[ ! -e $HOOK_TARGET && ! -L $HOOK_TARGET && -e $elsewhere ]]; then
+        HOOK_TARGET=$elsewhere
+    fi
+}
+
+enable_hook() {
+    opt_in_hook "$1"
+    if [[ $SETUP_LAYOUT != package ]]; then
+        log_error "Only the package can do this. From the source directory, run:"
+        echo "  sudo install -D -o root -g root -m 755 etc/$HOOK_SOURCE $HOOK_TARGET"
+        return 1
+    fi
+    if [[ $1 == sleep && ! -d $ELOGIND_DIR ]]; then
+        log_error "elogind is not installed ($ELOGIND_DIR is missing): nothing would run this hook"
+        return 1
+    fi
+    if setup_file_current "$HOOK_SOURCE" "$HOOK_TARGET"; then
+        log_info "Unchanged: $HOOK_TARGET"
+    elif [[ -e $HOOK_TARGET || -L $HOOK_TARGET ]]; then
+        log_error "$HOOK_TARGET is there already and is not the package's. Remove it as root first, if it is not needed"
+        return 1
+    elif ensure_root_dir "${HOOK_TARGET%/*}" && install_setup_file 755 "$HOOK_SOURCE" "$HOOK_TARGET"; then
+        log_info "Installed: $HOOK_TARGET"
+    else
+        log_error "Could not install $HOOK_TARGET"
+        return 1
+    fi
+    log_info "The VPN is only brought back with: vpn config auto-reconnect on"
+}
+
+disable_hook() {
+    opt_in_hook "$1"
+    if [[ ! -e $HOOK_TARGET && ! -L $HOOK_TARGET ]]; then
+        log_info "Not installed: $HOOK_TARGET"
+        return 0
+    fi
+    if [[ $SETUP_LAYOUT != package ]] || ! setup_file_current "$HOOK_SOURCE" "$HOOK_TARGET"; then
+        log_error "$HOOK_TARGET was installed by hand. Remove it with: sudo rm $HOOK_TARGET"
+        return 1
+    fi
+    sudo rm -f "$HOOK_TARGET" || {
+        log_error "Could not remove $HOOK_TARGET"
+        return 1
+    }
+    log_info "Removed: $HOOK_TARGET"
+    opt_in_hook "$1"
+    if [[ -e $HOOK_TARGET ]]; then
+        log_warning "Another copy, installed by hand, still runs. Remove it with: sudo rm $HOOK_TARGET"
+    fi
+}
+
+# Profiles in the config folder (OpenVPN and WireGuard)
+setup_profile_count() {
+    find "$CONFIG_DIR/locations" -maxdepth 3 -xtype f \( -name '*.ovpn' -o -name '*.conf' \) 2> /dev/null | wc -l
+}
+
+# What only the user can do
+setup_left_for_user() {
+    local step=0
+    echo ""
+    if ((SETUP_FAILED)); then
+        log_error "The setup is not complete: see the warnings above, then run vpn setup again."
+    fi
+    if [[ $(setup_profile_count) -eq 0 ]]; then
+        step=1
+        echo "Left for you:"
+        echo "1. Copy profiles (.ovpn, or WireGuard .conf) to: $CONFIG_DIR/locations/"
+    fi
+    if grep -qx 'your-username-here' "$CONFIG_DIR/vpn-credentials.txt" 2> /dev/null; then
+        ((step > 0)) || echo "Left for you:"
+        step=$((step + 1))
+        echo "$step. For OpenVPN profiles, put your credentials in: $CONFIG_DIR/vpn-credentials.txt"
+    fi
+    if ((SETUP_FAILED)); then
+        return 0
+    fi
+    if [[ $(vpn_setup_state) == not-run ]]; then
+        if [[ $SETUP_LAYOUT == package ]]; then
+            echo "The DNS setup has to wait: run vpn setup again once NetworkManager runs."
+        fi
+    elif ((step == 0)); then
+        echo "Nothing is left to do. Connect with: vpn connect"
+    fi
+}
+
+setup_status() {
+    local state hook word n
+    state=$(vpn_setup_state)
+    case "$state" in
+        on) echo "NetworkManager DNS setup: on" ;;
+        off) echo "NetworkManager DNS setup: off by choice (turn it on with: $(setup_command))" ;;
+        not-run) echo "Setup has not been run. Run: $(setup_command)" ;;
+        *)
+            n=$(nm_dns_skip_reason) || n="turn it on with: $(setup_command)"
+            echo "NetworkManager DNS setup: off ($n)"
+            ;;
+    esac
+    n=$(sed -n 's/^VPN_USER=//p' "$SYSTEM_CONF" 2> /dev/null | head -1) || n=""
+    if [[ -e $SYSTEM_CONF && ! -r $SYSTEM_CONF ]]; then
+        n="unknown, $SYSTEM_CONF can only be read by root"
+    fi
+    echo "User the hooks work for: ${n:-not set}"
+    for hook in reconnect sleep; do
+        opt_in_hook "$hook"
+        word=off
+        [[ ! -e $HOOK_TARGET ]] || word=on
+        echo "Opt-in hook $hook: $word"
+    done
+    if [[ -d $CONFIG_DIR/locations ]]; then
+        echo "Config folder: $CONFIG_DIR (profiles: $(setup_profile_count))"
+    else
+        echo "Config folder: not there yet"
+    fi
+}
+
+setup_main() {
+    local action=setup nm_dns=on hook=""
+    case "$#:${1:-}" in
+        0:) ;;
+        1:--no-nm-dns) nm_dns=off ;;
+        1:--status) action=status ;;
+        1:-h | 1:--help | 1:help)
+            setup_usage
+            return 0
+            ;;
+        2:--enable | 2:--disable)
+            action=${1#--}
+            hook=$2
+            ;;
+        *) action="" ;;
+    esac
+    if [[ -z $action ]] || { [[ $action == *able ]] && ! opt_in_hook "$hook"; }; then
+        log_error "Unknown option: $*"
+        setup_usage >&2
+        return 1
+    fi
+    if [[ $EUID -eq 0 ]]; then
+        log_error "Don't run this as root: it sets the VPN up for your own user, and uses sudo where needed."
+        return 1
+    fi
+    case "$action" in
+        status) setup_status ;;
+        enable | disable) "${action}_hook" "$hook" ;;
+        setup)
+            if [[ $SETUP_LAYOUT != package ]]; then
+                if [[ $nm_dns == off ]]; then
+                    log_info "The system's part belongs to the installer. From the source directory, run: ./install.sh --no-nm-dns"
+                else
+                    case "$(vpn_setup_state)" in
+                        on) log_info "The system's part is set up" ;;
+                        off) log_info "The system's part is set up, without the NetworkManager DNS setup (off by choice)" ;;
+                        none) log_info "The system's part is set up, but the NetworkManager DNS setup did not apply. For the reason: vpn setup --status" ;;
+                        *) log_info "The system's part belongs to the installer. From the source directory, run: ./install.sh" ;;
+                    esac
+                fi
+            elif [[ $nm_dns == off ]]; then
+                uninstall_nm_dns
+                setup_system_config "$NM_DNS_NOTE" || true
+            else
+                install_nm_dns
+                setup_system_config "$NM_DNS_NOTE" || true
+            fi
+            if [[ -d $CONFIG_DIR/locations && -f $CONFIG_DIR/vpn-credentials.txt ]]; then
+                log_info "Unchanged: $CONFIG_DIR"
+            else
+                setup_config
+            fi
+            setup_left_for_user
+            return "$SETUP_FAILED"
+            ;;
+    esac
+}
+
+# Run as vpn-setup, not loaded by install.sh
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    set -euo pipefail
+    # shellcheck source=src/vpn-utils
+    source "$SETUP_DIR/vpn-utils"
+    # shellcheck source=src/vpn-colors
+    source "$SETUP_DIR/vpn-colors"
+    setup_main "$@"
+fi

@@ -842,7 +842,7 @@ dns_guard_off() {
     if command -v ip6tables &> /dev/null; then
         guard_chain_off v6 "$DNS_GUARD_CHAIN" || rc=1
     fi
-    [[ $rc -eq 0 ]] || echo -e "${YELLOW}Warning: could not remove the DNS guard completely; run: vpn-kill-switch dns-guard off${NC}" >&2
+    [[ $rc -eq 0 ]] || echo -e "${YELLOW}Warning: could not remove the DNS guard completely; run: vpn kill-switch dns-guard off${NC}" >&2
     return $rc
 }
 
@@ -1081,7 +1081,7 @@ case "${1:-}" in
             off) ipv6_guard_off ;;
             status) ipv6_guard_is_on ;;
             *)
-                echo "Usage: vpn-kill-switch ipv6-guard {on|off|status}" >&2
+                echo "Usage: vpn kill-switch ipv6-guard {on|off|status}" >&2
                 exit 1
                 ;;
         esac
@@ -1093,7 +1093,7 @@ case "${1:-}" in
             off) dns_guard_off ;;
             status) dns_guard_status ;;
             *)
-                echo "Usage: vpn-kill-switch dns-guard {on|off|status}" >&2
+                echo "Usage: vpn kill-switch dns-guard {on|off|status}" >&2
                 exit 1
                 ;;
         esac

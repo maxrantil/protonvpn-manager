@@ -170,6 +170,7 @@ run_installer() {
         cd "$PROJECT_ROOT" || exit 1
         env -i PATH="$SANDBOX_PATH" STATE="$STATE" WORK="$WORK" HOME="$WORK/home" \
             INSTALLER="$INSTALLER" CODE="$1" "$BASH" -c '
+            source src/vpn-setup
             # shellcheck disable=SC1090
             source <(sed -n "/^[a-z_]*() {\$/,/^}\$/p" "$INSTALLER")
             # shellcheck disable=SC1090
@@ -181,6 +182,7 @@ run_installer() {
             NM_OTHER_CONF_DIRS=("$WORK/lib/conf.d" "$WORK/run/conf.d")
             NM_DISPATCHER_DIR=$WORK/etc/NetworkManager/dispatcher.d
             RESOLV_CONF=$WORK/resolv.conf
+            SYSTEM_CONF=$WORK/etc/protonvpn-manager.conf
             trap "echo rc=\$?" EXIT
             set -e
             eval "$CODE"
@@ -671,8 +673,14 @@ test_main_options() {
         test "$(steps)" = "check_dependencies install_components install_dns_helper uninstall_nm_dns install_server_route_hook setup_system_config setup_config "
 
     reset_state
+    echo "VPN_USER=tester" > "$WORK/etc/protonvpn-manager.conf"
     out=$(run_installer "$STUBS main --uninstall-nm-dns")
-    check "--uninstall-nm-dns: only the undo runs" "$(steps)" \
+    check "--uninstall-nm-dns: only the undo runs, and the choice is kept" "$(steps)" \
+        test "$(steps)" = "uninstall_nm_dns setup_system_config "
+    rm "$WORK/etc/protonvpn-manager.conf"
+    reset_state
+    out=$(run_installer "$STUBS main --uninstall-nm-dns")
+    check "--uninstall-nm-dns: without a settings file none is made" "$(steps)" \
         test "$(steps)" = "uninstall_nm_dns "
     check "--uninstall-nm-dns: rc 0 and a closing line" "$out" \
         bash -c 'grep -qx rc=0 <<< "$1" && grep -qi "undone" <<< "$1"' _ "$out"

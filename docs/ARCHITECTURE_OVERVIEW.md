@@ -269,6 +269,7 @@ src/
 ├── vpn-quarantine       # Profile quarantine
 ├── vpn-speedtest        # Throughput measurement
 ├── vpn-throughput       # Throughput history and proposals
+├── vpn-setup            # vpn setup; install.sh loads it for the same steps
 ├── temp-file-manager    # Temporary file registry
 └── vpn-colors           # Colours and titles
 

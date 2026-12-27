@@ -188,6 +188,19 @@ NetworkManager alone:
 ./install.sh --uninstall-nm-dns  # only undo the NetworkManager DNS setup
 ```
 
+`vpn setup --status` shows what is set up, and why something is not. `vpn setup`
+makes the config folder and the credentials template if they are missing, and
+names what is left for you. For the system's part (NetworkManager, the hooks)
+it prints the command to run in the source directory; only a copy installed as
+a package does that part itself, with these options:
+
+```bash
+vpn setup                      # set everything up; can be run again
+vpn setup --no-nm-dns          # the same without the NetworkManager DNS setup (and undo it)
+vpn setup --enable reconnect   # turn an opt-in hook on: reconnect or sleep
+vpn setup --disable reconnect  # and off again
+```
+
 ### Directory Structure After Installation
 
 ```text
@@ -318,7 +331,7 @@ vpn custom ~/.config/vpn/locations/wg-SE-67.conf
 ./src/vpn speedtest se-66.protonvpn.udp dk-1        # measure throughput (or --all, --upload)
 ./src/vpn speedtest --report                        # medians, and profiles proposed for quarantine
 ./src/vpn test               # Test current connection performance
-best-vpn-profile test [country]  # Show measured latency per server
+vpn latency test [country]   # Show measured latency per server
 ```
 
 **Quarantine (#297).** A quarantined profile is skipped by every automatic
@@ -407,7 +420,7 @@ What changes:
 - **Words, not symbols:** `[SUCCESS]`, `[ERROR]`, `[WARNING]`, `[INFO]`,
   `[PROGRESS]`, `[NONE]`.
 - **Lists, not tables:** `vpn state`, `vpn state clean`, `vpn speedtest
-  --report`, `best-vpn-profile test` and the profile lists print one line
+  --report`, `vpn latency test` and the profile lists print one line
   per item, the name first, each value with its label.
 - **Units in words:** `2.2 kilobytes, changed 6 days ago` instead of `2.2K`
   and `6d`.
@@ -1186,8 +1199,8 @@ What it changes while connected:
   guard then drops instead and prints a note, so such lookups time out rather
   than failing at once.
 
-By hand: `vpn-kill-switch dns-guard status` (prints `on`, `off`, `on (...)`
-or `unknown`), `vpn-kill-switch dns-guard off`. `vpn kill-switch emergency`
+By hand: `vpn kill-switch dns-guard status` (prints `on`, `off`, `on (...)`
+or `unknown`), `vpn kill-switch dns-guard off`. `vpn kill-switch emergency`
 removes it too; `vpn kill-switch off` leaves it on.
 
 ### Root-owned session files

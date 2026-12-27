@@ -16,6 +16,8 @@
   secure              - Connect to secure core server
   custom <profile>    - Connect using a profile path (.ovpn, or a WireGuard .conf)
   list                - List available VPN profiles
+  latency test [country] | clear
+                      - Show measured latency per server, or forget the results
   profiles <cmd>      - Quarantine slow profiles: quarantined | quarantine <name>... | restore <name>...|--all
   speedtest <profile>... | --all [--upload] | --report
                       - Measure throughput through the tunnel; propose slow profiles
@@ -31,10 +33,12 @@
   state [cmd]         - Files the tool keeps: list | locations | clean [--all] [--dry-run]
 
 [0;32m[1mSecurity:[0m
-  kill-switch <cmd>   - Manage kill switch (on/off/status)
+  kill-switch <cmd>   - Manage kill switch (on/off/status/refresh/emergency)
+  kill-switch dns-guard|ipv6-guard {on|off|status}
+                      - The guards against DNS and IPv6 leaks
 
 [0;32m[1mConfiguration:[0m
-  setup               - Initial VPN setup and configuration
+  setup [option]      - Set up what the tool needs: --no-nm-dns | --status | --enable <hook> | --disable <hook>
   config [setting]    - Settings: auto-reconnect, dead-peer-recovery (on/off/status)
   update              - Update VPN profiles
   help                - Show this help message

@@ -120,6 +120,8 @@ show_help() {
     echo "  secure              - Connect to secure core server"
     echo "  custom <profile>    - Connect using a profile path (.ovpn, or a WireGuard .conf)"
     echo "  list                - List available VPN profiles"
+    echo "  latency test [country] | clear"
+    echo "                      - Show measured latency per server, or forget the results"
     echo "  profiles <cmd>      - Quarantine slow profiles: quarantined | quarantine <name>... | restore <name>...|--all"
     echo "  speedtest <profile>... | --all [--upload] | --report"
     echo "                      - Measure throughput through the tunnel; propose slow profiles"
@@ -135,10 +137,12 @@ show_help() {
     echo "  state [cmd]         - Files the tool keeps: list | locations | clean [--all] [--dry-run]"
     echo
     echo -e "${GREEN}${BOLD}Security:${NC}"
-    echo "  kill-switch <cmd>   - Manage kill switch (on/off/status)"
+    echo "  kill-switch <cmd>   - Manage kill switch (on/off/status/refresh/emergency)"
+    echo "  kill-switch dns-guard|ipv6-guard {on|off|status}"
+    echo "                      - The guards against DNS and IPv6 leaks"
     echo ""
     echo -e "${GREEN}${BOLD}Configuration:${NC}"
-    echo "  setup               - Initial VPN setup and configuration"
+    echo "  setup [option]      - Set up what the tool needs: --no-nm-dns | --status | --enable <hook> | --disable <hook>"
     echo "  config [setting]    - Settings: auto-reconnect, dead-peer-recovery (on/off/status)"
     echo "  update              - Update VPN profiles"
     echo "  help                - Show this help message"
@@ -355,10 +359,19 @@ case "${1:-}" in
         fi
         ;;
     "setup")
-        echo -e "${BOLD_YELLOW}VPN Setup${NC}"
-        echo "1. Place your ProtonVPN .ovpn files in: $LOCATIONS_DIR"
-        echo "2. Create credentials file with username/password"
-        echo "3. Run: vpn test"
+        [[ -x "$VPN_DIR/vpn-setup" ]] || component_missing "$VPN_DIR/vpn-setup"
+        exec "$VPN_DIR/vpn-setup" "${@:2}"
+        ;;
+    "latency")
+        LATENCY_SCRIPT="$VPN_DIR/best-vpn-profile"
+        [[ -x "$LATENCY_SCRIPT" ]] || component_missing "$LATENCY_SCRIPT"
+        case "${2:-}" in
+            "test" | "clear") "$LATENCY_SCRIPT" "${@:2}" ;;
+            *)
+                echo "Usage: vpn latency {test [country]|clear}" >&2
+                exit 1
+                ;;
+        esac
         ;;
     "update")
         echo -e "${BOLD_YELLOW}VPN Profile Update${NC}"
@@ -381,11 +394,17 @@ case "${1:-}" in
                 "status" | "s")
                     "$KILL_SWITCH_SCRIPT" status
                     ;;
+                "refresh")
+                    "$KILL_SWITCH_SCRIPT" refresh
+                    ;;
+                "dns-guard" | "ipv6-guard")
+                    "$KILL_SWITCH_SCRIPT" "${@:2}"
+                    ;;
                 "help" | "h")
                     "$KILL_SWITCH_SCRIPT" help
                     ;;
                 *)
-                    echo "Usage: vpn kill-switch {on|off|status|emergency|help}"
+                    echo "Usage: vpn kill-switch {on|off|status|refresh|emergency|dns-guard|ipv6-guard|help}"
                     exit 1
                     ;;
             esac

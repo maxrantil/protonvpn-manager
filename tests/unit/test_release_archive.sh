@@ -160,7 +160,7 @@ for f in nmcli openvpn curl ip chown; do printf '#!/bin/bash\nexit 0\n' > "$FAKE
 chmod +x "$FAKES"/*
 if [[ -f $U/install.sh ]]; then
     # Only the paths are changed
-    sed -i -E "s#([\"(= ])/(usr/local|usr/lib|etc|run)/#\1$ROOT/\2/#g" "$U/install.sh" "$U/packaging/files"
+    sed -i -E "s#([\"(= ])/(usr/local|usr/lib|etc|run)/#\1$ROOT/\2/#g" "$U/install.sh" "$U/src/vpn-setup" "$U/packaging/files"
     out=$(cd "$U" && env -i PATH="$FAKES:/usr/bin:/bin" HOME="$WORK/home" USER=tester bash ./install.sh 2>&1)
     rc=$?
 else

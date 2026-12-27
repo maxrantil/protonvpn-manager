@@ -156,7 +156,7 @@ out=$(bash -c "$advice" "$TREE$LIB/vpn-utils" 2>&1)
 check "from the package: reinstall the package" "$out" has "$out" "protonvpn-manager package"
 check "from the package: not ./install.sh" "$out" hasnt "$out" "install.sh"
 bad=$(grep -nE '\./install\.sh|re-run install\.sh|until install\.sh' "$PROJECT_ROOT"/src/* "$PROJECT_ROOT"/etc/NetworkManager/dispatcher.d/* |
-    grep -vE '/src/vpn-utils:')
+    grep -vE '/src/(vpn-utils|vpn-setup):')
 check "no other place in the programs says to run install.sh" "$bad" test -z "$bad"
 
 echo "Programs run from the package's paths"

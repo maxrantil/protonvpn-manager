@@ -1159,6 +1159,7 @@ start_openvpn_daemon() {
     if dns_helper_usable; then
         # Our own root-owned helper applies the pushed DNS servers (no leak to
         # the local router/ISP) and restores the previous DNS on disconnect.
+        warn_setup_not_run
         script_args=(--script-security 2 --up "$DNS_HELPER" --down "$DNS_HELPER" --up-restart)
     else
         warn_dns_not_managed
@@ -1751,6 +1752,7 @@ _wg_connect_kill_switch() {
 # routes point into the tunnel, and back on a rollback
 _wg_connect_dns_up() {
     if dns_helper_usable; then
+        warn_setup_not_run
         WG_CONNECT_DNS_UP=1
         wg_dns up "$WG_CONNECT_DNS" "$DNS_HELPER"
     else
