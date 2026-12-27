@@ -26,13 +26,15 @@ for arg in "$@"; do
 done
 exec "$@"
 EOF
-# The owner and the group are in the recorded call
+# The owner and the group are in the recorded call. Piped text goes through a
+# file: Ubuntu's install (CI) can't put /dev/stdin over a file that exists
 cat > "$FAKES/install" << 'EOF'
 #!/bin/bash
 args=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -o | -g) shift 2 ;;
+        /dev/stdin) cat > "$SANDBOX/../stdin"; args+=("$SANDBOX/../stdin"); shift ;;
         *) args+=("$1"); shift ;;
     esac
 done
