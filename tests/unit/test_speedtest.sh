@@ -63,26 +63,36 @@ echo "connect $*" >> "$CALLS"
 [[ $1 == custom ]] || exit 2
 grep -qxF -- "$2" "$STATE/connect_fails" 2> /dev/null && exit 1
 [[ -e $STATE/connect_blocks ]] && sleep 30
+[[ -e $STATE/connected ]] && exit 1 # one VPN at a time, OpenVPN or WireGuard
 echo "$2" > "$STATE/connected"
 printf '%s\n' "$2" > "$XDG_STATE_HOME/vpn/last_profile"
 sha256sum "$2" | cut -d' ' -f1 > "$XDG_STATE_HOME/vpn/last_profile.sha256"
 exit 0
 EOF
-    # vpn-manager stop: "disconnects"
+    # vpn-manager stop: "disconnects", unless $STATE/stop_fails exists
     cat > "$BIN/vpn-manager" << 'EOF'
 #!/bin/bash
 echo "manager $*" >> "$CALLS"
+[[ -e $STATE/stop_fails ]] && exit 1
 [[ $1 == stop ]] && rm -f "$STATE/connected"
 exit 0
 EOF
-    # pgrep -x openvpn: running while connected
-    printf '#!/bin/bash\n[[ -e $STATE/connected ]] && echo 4242\n[[ -e $STATE/connected ]]\n' > "$FAKES/pgrep"
-    # ip: tun0 up while connected; route get <ip> through tun0 unless $STATE/route_outside
+    # pgrep -x openvpn: running while connected with an OpenVPN profile
+    cat > "$FAKES/pgrep" << 'EOF'
+#!/bin/bash
+[[ -e $STATE/connected && $(cat "$STATE/connected") != *.conf ]] && echo 4242
+EOF
+    # ip: tun0 up while connected with OpenVPN, wgproton0 with WireGuard (a
+    # .conf profile); route get <ip> through tun0 unless $STATE/route_outside
     cat > "$FAKES/ip" << 'EOF'
 #!/bin/bash
 args=" $* "
-if [[ $args == *" link show "* ]]; then
-    [[ -e $STATE/connected ]] || exit 0
+connected=$(cat "$STATE/connected" 2> /dev/null)
+if [[ $args == *" link show "*wgproton0* ]]; then
+    [[ $connected == *.conf ]] || exit 1
+    echo "29: wgproton0: <POINTOPOINT,NOARP,UP,LOWER_UP> mtu 1420"
+elif [[ $args == *" link show "* ]]; then
+    [[ -n $connected && $connected != *.conf ]] || exit 0
     echo "28: tun0: <POINTOPOINT,UP,LOWER_UP> mtu 1500"
 elif [[ $args == *" route get "* ]]; then
     if [[ -e $STATE/route_outside ]]; then echo "${*: -1} via 172.20.10.1 dev wlan0"; else echo "${*: -1} dev tun0 src 10.96.0.5"; fi
@@ -157,6 +167,41 @@ check "last_profile and its hash are restored byte for byte" "" \
     bash -c '[[ $(cat "$0/last_profile") == "$1/dk-1.ovpn" && $(cat "$0/last_profile.sha256") == ORIGINAL-HASH ]]' "$VSTATE" "$LOC"
 check "the restore comes before the report, and says it is back" "$out" \
     bash -c 'r=$(grep -n "^Reconnecting to dk-1" <<< "$0" | cut -d: -f1); b=$(grep -n "^Back on dk-1" <<< "$0" | cut -d: -f1); p=$(grep -n "^Profile" <<< "$0" | cut -d: -f1); [[ -n $r && -n $b && -n $p && $r -lt $b && $b -lt $p ]]' "$out"
+
+echo -e "${T_BLUE}Starting connected with WireGuard (#418)${T_NC}"
+# connected_to <profile file>: as the connector leaves it
+connected_to() {
+    setup
+    printf '[Interface]\n[Peer]\nEndpoint = 203.0.113.8:51820\n' > "$LOC/wg-1.conf"
+    echo "$LOC/$1" > "$STATE/connected"
+    printf '%s\n' "$LOC/$1" > "$VSTATE/last_profile"
+    echo "ORIGINAL-HASH" > "$VSTATE/last_profile.sha256"
+}
+connected_to wg-1.conf
+out=$(speedtest se-1 se-2)
+check "WireGuard is stopped first, each profile is tested, then it is reconnected" "$(cat "$CALLS")" \
+    bash -c '[[ $(grep -E "^(connect|manager)" "$0" | tr "\n" "|") == "manager stop|connect custom $1/se-1.ovpn|manager stop|connect custom $1/se-2.ovpn|manager stop|connect custom $1/wg-1.conf|" ]]' "$CALLS" "$LOC"
+check "both profiles are measured, none skipped" "$out $(hist)" \
+    bash -c '[[ $(cut -f2 <<< "$0" | tr "\n" " ") == "se-1 se-2 " && $1 != *skipped* && $1 == *"rc=0"* ]]' "$(hist)" "$out"
+check "it says WireGuard is back, by its profile's name" "$out" \
+    bash -c '[[ $0 == *"Reconnecting to wg-1..."*"Back on wg-1."* ]]' "$out"
+check "last_profile and its hash are restored byte for byte (WireGuard)" "" \
+    bash -c '[[ $(cat "$0/last_profile") == "$1/wg-1.conf" && $(cat "$0/last_profile.sha256") == ORIGINAL-HASH ]]' "$VSTATE" "$LOC"
+connected_to wg-1.conf
+printf '%s\n' "$WORK/elsewhere/gone.conf" > "$VSTATE/last_profile"
+out=$(speedtest se-1)
+check "WireGuard up but its profile is unknown: it says so" "$out" grep -q "original profile" <<< "$out"
+
+# A connection that can't be stopped: nothing is tested, nothing reconnected
+for proto in OpenVPN:dk-1.ovpn WireGuard:wg-1.conf; do
+    connected_to "${proto#*:}"
+    touch "$STATE/stop_fails"
+    out=$(speedtest se-1 se-2)
+    check "${proto%:*} can't be stopped: it says so, rc 1, nothing connects" "$out $(cat "$CALLS")" \
+        bash -c '[[ $0 == *"could not be stopped"*"rc=1"* && $0 != *skipped* && $0 != *Reconnecting* ]] && ! grep -q "^connect" "$1"' "$out" "$CALLS"
+    check "${proto%:*} can't be stopped: the lock and the saved copy are gone" "$(ls "$WORK/run/vpn")" \
+        bash -c 'exec 7>> "$0/vpn_speedtest.lock" && flock -n 7 && ! compgen -G "$0/speedtest.*" > /dev/null' "$WORK/run/vpn"
+done
 
 echo -e "${T_BLUE}Upload, failures and the route check${T_NC}"
 setup
@@ -281,6 +326,25 @@ done
 out=$(cat "$WORK/term.out")
 check "TERM during a connect: the restore is shown and done" "$out" \
     bash -c '[[ $0 == *"Reconnecting to dk-1"* && $(grep "^connect" "$1" | tail -1) == "connect custom $2/dk-1.ovpn" ]]' "$out" "$CALLS" "$LOC"
+
+# Started from WireGuard. TERM, not INT: a suite started in the background
+# ignores INT, and both run on_exit
+connected_to wg-1.conf
+touch "$STATE/curl_hangs"
+(speedtest se-1 se-2 > "$WORK/term.out") &
+runner=$!
+for _ in $(seq 50); do
+    grep -q '^curl' "$CALLS" 2> /dev/null && break
+    sleep 0.1
+done
+pkill -TERM -f "$BIN/vpn-speedtest" 2> /dev/null
+for _ in $(seq 100); do
+    kill -0 "$runner" 2> /dev/null || break
+    sleep 0.1
+done
+out=$(cat "$WORK/term.out")
+check "TERM, started from WireGuard: it is reconnected, last_profile restored" "$out $(cat "$CALLS")" \
+    bash -c '[[ $0 == *"Back on wg-1."*"rc=143"* && $(grep "^connect" "$1" | tail -1) == "connect custom $2/wg-1.conf" && $(cat "$3/last_profile.sha256") == ORIGINAL-HASH ]]' "$out" "$CALLS" "$LOC" "$VSTATE"
 
 echo -e "${T_BLUE}--report (history only, nothing connects)${T_NC}"
 setup
