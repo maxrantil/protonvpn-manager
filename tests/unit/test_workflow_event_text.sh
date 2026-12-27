@@ -76,16 +76,25 @@ test_checks_still_decide() {
 # Such text may only appear as an environment variable (`NAME: ${{ … }}`)
 test_event_text_only_in_env() {
     local found
-    found=$(grep -nE '\$\{\{[^}]*(github\.event\.[^}]*(title|body|message|name|label|ref)|github\.head_ref)' \
-        "$WORKFLOWS"/*.yml | grep -vE ':[0-9]+: +[A-Z_]+: \$\{\{[^}]*\}\}$')
+    found=$(grep -nE '\$\{\{[^}]*github\.(event\b|head_ref|ref_name)' "$WORKFLOWS"/*.y*ml |
+        grep -vE ':[0-9]+: +[A-Z_]+: \$\{\{[^}]*\}\}$')
     [[ -z $found ]]
     report $? "workflows use event text only through env" "$found"
+}
+
+# run_check sets the variables itself, so check that the workflows do too
+test_workflows_set_the_variables() {
+    grep -qF "TITLE: \${{ $TITLE_EXPR }}" "$WORKFLOWS/pr-title-check.yml"
+    report $? "pr-title-check.yml sets TITLE"
+    grep -qF "COMMIT_MSG: \${{ $MESSAGE_EXPR }}" "$WORKFLOWS/protect-master.yml"
+    report $? "protect-master.yml sets COMMIT_MSG"
 }
 
 echo "Workflow event text"
 test_event_text_is_not_run
 test_checks_still_decide
 test_event_text_only_in_env
+test_workflows_set_the_variables
 
 echo "Results: $((TESTS_RUN - TESTS_FAILED))/$TESTS_RUN passed"
 [[ $TESTS_FAILED -eq 0 ]]
