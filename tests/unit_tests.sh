@@ -252,6 +252,7 @@ run_unit_tests() {
         unit/test_errexit_safety.sh
         unit/test_wireguard_fence.sh
         unit/test_suite_safety.sh
+        unit/test_workflow_event_text.sh
         unit/test_temp_file_manager.sh
         unit/test_vpn_doctor.sh
         integration/test_best_fast_connection.sh
