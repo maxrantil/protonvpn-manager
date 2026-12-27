@@ -117,6 +117,14 @@ set textwidth=88
 
 ## Code Standards
 
+### Files That Go into a Release
+
+`scripts/build-archive.sh` makes the release archive from the current commit.
+It holds `src/`, `etc/`, the installers and a few documents. When the program
+needs a file from another place, add it to the list at the top of that script;
+`tests/unit/test_release_archive.sh` installs from the archive and shows what
+is missing. See [RELEASE_PROCESS.md](RELEASE_PROCESS.md).
+
 ### Bash Scripting Standards
 
 **File Headers:**

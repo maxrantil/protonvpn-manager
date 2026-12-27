@@ -9,7 +9,7 @@ on:
       - 'v*.*.*-rc.*'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   validate-tag:
@@ -24,14 +24,19 @@ jobs:
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
           VERSION="${TAG#v}"
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          # The trigger's pattern lets more through than build-archive.sh takes
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]]; then
+            echo "Not a release tag: expected vX.Y.Z or vX.Y.Z-prerelease"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-          # Check if this is a pre-release
-          if [[ "$VERSION" =~ (alpha|beta|rc) ]]; then
-            echo "is_prerelease=true" >> $GITHUB_OUTPUT
+          # A hyphen makes it a pre-release
+          if [[ "$VERSION" == *-* ]]; then
+            echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
             echo "Pre-release detected: $VERSION"
           else
-            echo "is_prerelease=false" >> $GITHUB_OUTPUT
+            echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
             echo "Stable release: $VERSION"
           fi
 
@@ -41,9 +46,12 @@ jobs:
     needs: validate-tag
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          fetch-depth: 0  # Full history for changelog
+          fetch-depth: 0  # All branches, for the next step
+
+      - name: Only release what is on master
+        run: git merge-base --is-ancestor HEAD origin/master || { echo "This tag's commit is not on master"; exit 1; }
 
       - name: Install dependencies
         run: |
@@ -62,6 +70,7 @@ jobs:
           jobs -p | xargs -r kill 2>/dev/null || true
           wait 2>/dev/null || true
 
+  # Builds only: a later job checks the archive, and the last one publishes
   build-release:
     name: Build Release Artifacts
     runs-on: ubuntu-latest
@@ -69,140 +78,89 @@ jobs:
     # Step conditions cannot read the secrets context; a job-level env can
     env:
       HAS_GPG_KEY: ${{ secrets.GPG_PRIVATE_KEY != '' }}  # gitleaks:allow
+      RELEASE_VERSION: ${{ needs.validate-tag.outputs.version }}
+      PRERELEASE: ${{ needs.validate-tag.outputs.is_prerelease }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0  # Full history for changelog
 
-      - name: Install release tools
+      - name: Install git-chglog
+        env:
+          CHGLOG_SHA256: 03cbeedbd1317289295e75016fa0acd26baeb2fc7810ed287361dd9bd8bc33a8
         run: |
-          # Install git-chglog for changelog generation
-          wget https://github.com/git-chglog/git-chglog/releases/download/v0.15.4/git-chglog_0.15.4_linux_amd64.tar.gz
-          tar -xzf git-chglog_0.15.4_linux_amd64.tar.gz
-          sudo mv git-chglog /usr/local/bin/
-          chmod +x /usr/local/bin/git-chglog
-
-          # Verify installation
-          git-chglog --version
-
-      - name: Setup GPG for signing (if configured)
-        if: env.HAS_GPG_KEY == 'true'
-        run: |
-          echo "${{ secrets.GPG_PRIVATE_KEY }}" | gpg --import --batch --yes  # gitleaks:allow
-          echo "${{ secrets.GPG_PASSPHRASE }}" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --quick-add-uid "$(gpg --list-secret-keys --keyid-format LONG | grep sec | awk '{print $2}' | cut -d'/' -f2)" "GitHub Release Bot"
-
-      - name: Inject version into scripts
-        run: |
-          VERSION="${{ needs.validate-tag.outputs.version }}"
-
-          # Run version injection script
-          ./scripts/inject-version.sh "$VERSION"
-
-          # Verify version was injected
-          echo "Verifying version injection:"
-          grep "VERSION=" src/vpn || echo "Warning: VERSION not found in src/vpn"
+          # Never in the checkout: the archive has a README and a LICENSE too
+          TOOLS="$RUNNER_TEMP/git-chglog"
+          mkdir -p "$TOOLS"
+          wget -q -O "$TOOLS/git-chglog.tar.gz" https://github.com/git-chglog/git-chglog/releases/download/v0.15.4/git-chglog_0.15.4_linux_amd64.tar.gz
+          echo "$CHGLOG_SHA256  $TOOLS/git-chglog.tar.gz" | sha256sum -c
+          tar -xzf "$TOOLS/git-chglog.tar.gz" -C "$TOOLS" git-chglog
+          echo "$TOOLS" >> "$GITHUB_PATH"
 
       - name: Generate changelog for this release
         run: |
-          # Configure git-chglog
           mkdir -p .chglog
           cp scripts/chglog-config.yml .chglog/config.yml
-          cp scripts/chglog-template.md .chglog/CHANGELOG.tpl.md
+          cp scripts/chglog-template.tpl .chglog/CHANGELOG.tpl.md
 
-          # Generate changelog for current tag
-          PREVIOUS_TAG=$(git tag --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -2 | tail -1)
-          CURRENT_TAG="${GITHUB_REF#refs/tags/}"
-
-          echo "Generating changelog from $PREVIOUS_TAG to $CURRENT_TAG"
-
-          if [[ -z "$PREVIOUS_TAG" ]]; then
-            # First release - include all history
-            git-chglog --output RELEASE_CHANGELOG.md "$CURRENT_TAG"
-          else
-            # Generate diff from previous tag
-            git-chglog --output RELEASE_CHANGELOG.md "${PREVIOUS_TAG}..${CURRENT_TAG}"
+          # Only this tag's section. For a stable release, everything since the
+          # last stable one: pre-release tags don't count
+          FILTER=()
+          if [[ "$PRERELEASE" != "true" ]]; then
+            FILTER=(--tag-filter-pattern '^v[0-9]+\.[0-9]+\.[0-9]+$')
           fi
+          git-chglog "${FILTER[@]}" --output RELEASE_CHANGELOG.md "v$RELEASE_VERSION"
 
-          # Show generated changelog
           echo "Generated changelog:"
           cat RELEASE_CHANGELOG.md
 
       - name: Build release artifact
         run: |
-          VERSION="${{ needs.validate-tag.outputs.version }}"
-          ARTIFACT_NAME="protonvpn-manager-${VERSION}"
-
-          # Create release directory structure
-          mkdir -p "release/${ARTIFACT_NAME}"
-
-          # Copy essential files
-          cp -r src/ "release/${ARTIFACT_NAME}/"
-          cp install.sh "release/${ARTIFACT_NAME}/"
-          cp uninstall.sh "release/${ARTIFACT_NAME}/"
-          cp README.md "release/${ARTIFACT_NAME}/"
-          cp LICENSE "release/${ARTIFACT_NAME}/"
-          cp SECURITY.md "release/${ARTIFACT_NAME}/"
-          cp RELEASE_CHANGELOG.md "release/${ARTIFACT_NAME}/CHANGELOG.md"
-
-          # Copy essential docs (not full docs/ to keep artifact small)
-          mkdir -p "release/${ARTIFACT_NAME}/docs"
-          cp CONTRIBUTING.md "release/${ARTIFACT_NAME}/docs/"
-
-          # Create tarball
-          cd release
-          tar -czf "${ARTIFACT_NAME}.tar.gz" "${ARTIFACT_NAME}/"
-
-          # Generate checksums
-          sha256sum "${ARTIFACT_NAME}.tar.gz" > "${ARTIFACT_NAME}.tar.gz.sha256"
-
-          # Display artifact info
-          echo "Artifact created:"
-          ls -lh "${ARTIFACT_NAME}.tar.gz"
-          echo ""
-          echo "SHA256 checksum:"
-          cat "${ARTIFACT_NAME}.tar.gz.sha256"
+          ./scripts/build-archive.sh "$RELEASE_VERSION" release
+          cp RELEASE_CHANGELOG.md "release/protonvpn-manager-${RELEASE_VERSION}-CHANGELOG.md"
+          ls -lh release
+          cat release/*.sha256
 
       - name: Sign artifact (if GPG configured)
         if: env.HAS_GPG_KEY == 'true'
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}  # gitleaks:allow
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}  # gitleaks:allow
         run: |
-          VERSION="${{ needs.validate-tag.outputs.version }}"
-          ARTIFACT_NAME="protonvpn-manager-${VERSION}"
-
+          printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --import --batch --yes
           cd release
-          echo "${{ secrets.GPG_PASSPHRASE }}" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --armor --detach-sign "${ARTIFACT_NAME}.tar.gz"
-
-          echo "GPG signature created:"
-          ls -lh "${ARTIFACT_NAME}.tar.gz.asc"
+          printf '%s' "$GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
+            --armor --detach-sign "protonvpn-manager-${RELEASE_VERSION}.tar.gz"
+          ls -lh ./*.asc
 
       - name: Prepare release notes
-        env:
-          VERSION: ${{ needs.validate-tag.outputs.version }}
-          IS_PRERELEASE: ${{ needs.validate-tag.outputs.is_prerelease }}
         run: |
+          VERSION=$RELEASE_VERSION
           ARTIFACT="protonvpn-manager-$VERSION"
-          PREVIOUS_TAG=$(git tag --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -2 | tail -1)
+          DOWNLOAD="https://github.com/maxrantil/protonvpn-manager/releases/download/v$VERSION"
           FENCE='```'
 
           {
             echo "# ProtonVPN Manager v$VERSION"
             echo
-            if [[ "$IS_PRERELEASE" == "true" ]]; then
+            if [[ "$PRERELEASE" == "true" ]]; then
               echo "**⚠️ Pre-release version - Use with caution**"
               echo
             fi
             echo "## Installation"
             echo
             echo "${FENCE}bash"
-            echo "# Download and extract"
-            echo "wget https://github.com/maxrantil/protonvpn-manager/releases/download/v$VERSION/$ARTIFACT.tar.gz"
-            echo "tar -xzf $ARTIFACT.tar.gz"
-            echo "cd $ARTIFACT"
+            echo "# Download"
+            echo "wget $DOWNLOAD/$ARTIFACT.tar.gz"
+            echo "wget $DOWNLOAD/$ARTIFACT.tar.gz.sha256"
             echo
             echo "# Verify checksum (recommended)"
             echo "sha256sum -c $ARTIFACT.tar.gz.sha256"
             echo
-            echo "# Install"
+            echo "# Extract and install"
+            echo "tar -xzf $ARTIFACT.tar.gz"
+            echo "cd $ARTIFACT"
             echo "./install.sh"
             echo "$FENCE"
             echo
@@ -223,58 +181,40 @@ jobs:
             fi
             echo "## Changes"
             echo
+            # Ends with the link to all changes
             cat RELEASE_CHANGELOG.md
-            echo
-            echo "---"
-            echo
-            echo "**Full Changelog**: https://github.com/maxrantil/protonvpn-manager/compare/$PREVIOUS_TAG...v$VERSION"
-          } > release_notes_final.md
+          } > release/release-notes.md
 
-          cat release_notes_final.md
+          cat release/release-notes.md
 
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          name: "v${{ needs.validate-tag.outputs.version }}"
-          body_path: release_notes_final.md
-          prerelease: ${{ needs.validate-tag.outputs.is_prerelease == 'true' }}
-          files: |
-            release/protonvpn-manager-${{ needs.validate-tag.outputs.version }}.tar.gz
-            release/protonvpn-manager-${{ needs.validate-tag.outputs.version }}.tar.gz.sha256
-            release/protonvpn-manager-${{ needs.validate-tag.outputs.version }}.tar.gz.asc
-          fail_on_unmatched_files: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload artifacts for validation
-        uses: actions/upload-artifact@v4
+      - name: Upload artifacts for the next jobs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-artifacts
-          path: |
-            release/protonvpn-manager-${{ needs.validate-tag.outputs.version }}.tar.gz
-            release/protonvpn-manager-${{ needs.validate-tag.outputs.version }}.tar.gz.sha256
-            release/protonvpn-manager-${{ needs.validate-tag.outputs.version }}.tar.gz.asc
+          path: release/
+          if-no-files-found: error
           retention-days: 90
 
   validate-release:
     name: Validate Release Artifact
     runs-on: ubuntu-latest
     needs: [validate-tag, build-release]
+    env:
+      RELEASE_VERSION: ${{ needs.validate-tag.outputs.version }}
     steps:
       - name: Download release artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-artifacts
 
       - name: Verify checksum
         run: |
-          VERSION="${{ needs.validate-tag.outputs.version }}"
-          sha256sum -c "protonvpn-manager-${VERSION}.tar.gz.sha256"
+          sha256sum -c "protonvpn-manager-${RELEASE_VERSION}.tar.gz.sha256"
           echo "✅ Checksum verification passed"
 
       - name: Extract and verify structure
         run: |
-          VERSION="${{ needs.validate-tag.outputs.version }}"
+          VERSION=$RELEASE_VERSION
           tar -xzf "protonvpn-manager-${VERSION}.tar.gz"
 
           echo "Verifying artifact structure..."
@@ -282,6 +222,7 @@ jobs:
             "protonvpn-manager-${VERSION}/src/vpn"
             "protonvpn-manager-${VERSION}/src/vpn-manager"
             "protonvpn-manager-${VERSION}/src/vpn-connector"
+            "protonvpn-manager-${VERSION}/etc/NetworkManager/dispatcher.d/41-vpn-server-route"
             "protonvpn-manager-${VERSION}/install.sh"
             "protonvpn-manager-${VERSION}/README.md"
             "protonvpn-manager-${VERSION}/LICENSE"
@@ -298,8 +239,11 @@ jobs:
 
       - name: Test installation (dry-run)
         run: |
-          VERSION="${{ needs.validate-tag.outputs.version }}"
+          VERSION=$RELEASE_VERSION
           cd "protonvpn-manager-${VERSION}"
+
+          # The tag, the archive's name and the program agree on the version
+          bash src/vpn --version | grep -xF "VPN Manager v${VERSION}"
 
           # Verify install script syntax
           bash -n install.sh
@@ -316,3 +260,29 @@ jobs:
           done
 
           echo "✅ All source scripts have valid syntax"
+
+  # The only job that may write. It fails when the release exists already:
+  # a published file is never replaced
+  publish-release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [validate-tag, validate-release]
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-artifacts
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.validate-tag.outputs.version }}
+          PRERELEASE: ${{ needs.validate-tag.outputs.is_prerelease }}
+        run: |
+          # The signature is there only when a GPG key is configured
+          shopt -s nullglob
+          FILES=("protonvpn-manager-$RELEASE_VERSION"*)
+          gh release create "v$RELEASE_VERSION" "${FILES[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "v$RELEASE_VERSION" --notes-file release-notes.md --prerelease="$PRERELEASE"

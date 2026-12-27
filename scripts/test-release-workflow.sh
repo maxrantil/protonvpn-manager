@@ -89,13 +89,13 @@ if command -v git-chglog &> /dev/null; then
         "[[ -f $PROJECT_ROOT/scripts/chglog-config.yml ]]"
 
     run_test "Changelog template exists" \
-        "[[ -f $PROJECT_ROOT/scripts/chglog-template.md ]]"
+        "[[ -f $PROJECT_ROOT/scripts/chglog-template.tpl ]]"
 
     run_test "Changelog generation works" \
-        "cd $PROJECT_ROOT && git-chglog --config scripts/chglog-config.yml -o /tmp/test-changelog.md HEAD && [[ -s /tmp/test-changelog.md ]]"
+        "cd $PROJECT_ROOT && mkdir -p $TEST_DIR/chglog && cp scripts/chglog-config.yml $TEST_DIR/chglog/config.yml && cp scripts/chglog-template.tpl $TEST_DIR/chglog/CHANGELOG.tpl.md && git-chglog --config $TEST_DIR/chglog/config.yml --next-tag v$TEST_VERSION -o $TEST_DIR/changelog.md v$TEST_VERSION && [[ -s $TEST_DIR/changelog.md ]]"
 
     run_test "Changelog contains conventional commit sections" \
-        "grep -qE '(Features|Bug Fixes|Documentation)' /tmp/test-changelog.md || true"
+        "grep -qE '(Features|Bug Fixes|Documentation)' $TEST_DIR/changelog.md"
 else
     echo -e "${YELLOW}⚠ WARNING${NC} git-chglog not installed, skipping changelog tests"
     echo "Install: wget https://github.com/git-chglog/git-chglog/releases/download/v0.15.4/git-chglog_0.15.4_linux_amd64.tar.gz"
@@ -107,15 +107,15 @@ echo "3. Testing Artifact Structure"
 echo "========================================="
 echo ""
 
-# Simulate artifact creation
+# The same script as the release workflow
 ARTIFACT_NAME="protonvpn-manager-${TEST_VERSION}"
 ARTIFACT_DIR="$TEST_DIR/release/$ARTIFACT_NAME"
 
-mkdir -p "$ARTIFACT_DIR"
-cp -R "$PROJECT_ROOT/src/" "$ARTIFACT_DIR/"
-cp "$PROJECT_ROOT/install.sh" "$PROJECT_ROOT/uninstall.sh" "$PROJECT_ROOT/README.md" "$PROJECT_ROOT/LICENSE" "$PROJECT_ROOT/SECURITY.md" "$ARTIFACT_DIR/"
-mkdir -p "$ARTIFACT_DIR/docs"
-cp "$PROJECT_ROOT/CONTRIBUTING.md" "$ARTIFACT_DIR/docs/"
+run_test "The archive is built" \
+    "$PROJECT_ROOT/scripts/build-archive.sh $TEST_VERSION $TEST_DIR/release"
+
+run_test "The archive can be unpacked" \
+    "tar -xzf $TEST_DIR/release/${ARTIFACT_NAME}.tar.gz -C $TEST_DIR/release"
 
 run_test "Artifact directory structure created" \
     "[[ -d $ARTIFACT_DIR ]]"
@@ -126,20 +126,14 @@ run_test "All required source files present" \
 run_test "Installation scripts present" \
     "[[ -f $ARTIFACT_DIR/install.sh ]] && [[ -f $ARTIFACT_DIR/uninstall.sh ]]"
 
+run_test "Hooks and the DNS drop-in present" \
+    "[[ -x $ARTIFACT_DIR/etc/NetworkManager/dispatcher.d/41-vpn-server-route ]] && [[ -f $ARTIFACT_DIR/etc/NetworkManager/conf.d/protonvpn-manager-dns.conf ]]"
+
 run_test "Documentation files present" \
     "[[ -f $ARTIFACT_DIR/README.md ]] && [[ -f $ARTIFACT_DIR/LICENSE ]] && [[ -f $ARTIFACT_DIR/SECURITY.md ]]"
 
-run_test "Artifact can be compressed" \
-    "cd $TEST_DIR/release && tar -czf ${ARTIFACT_NAME}.tar.gz ${ARTIFACT_NAME}/ && [[ -f ${ARTIFACT_NAME}.tar.gz ]]"
-
-run_test "Checksum generation works" \
-    "cd $TEST_DIR/release && sha256sum ${ARTIFACT_NAME}.tar.gz > ${ARTIFACT_NAME}.tar.gz.sha256 && [[ -f ${ARTIFACT_NAME}.tar.gz.sha256 ]]"
-
 run_test "Checksum verification works" \
     "cd $TEST_DIR/release && sha256sum -c ${ARTIFACT_NAME}.tar.gz.sha256"
-
-run_test "Artifact extraction works" \
-    "cd $TEST_DIR && tar -xzf release/${ARTIFACT_NAME}.tar.gz && [[ -d ${ARTIFACT_NAME} ]]"
 
 echo ""
 echo "========================================="
@@ -148,13 +142,13 @@ echo "========================================="
 echo ""
 
 run_test "Install script has valid syntax" \
-    "bash -n $TEST_DIR/${ARTIFACT_NAME}/install.sh"
+    "bash -n $ARTIFACT_DIR/install.sh"
 
 run_test "All source scripts executable" \
-    "find $TEST_DIR/${ARTIFACT_NAME}/src -type f -name 'vpn*' -exec test -x {} \\;"
+    "find $ARTIFACT_DIR/src -type f -name 'vpn*' -exec test -x {} \\;"
 
 run_test "All source scripts have valid syntax" \
-    "for script in $TEST_DIR/${ARTIFACT_NAME}/src/*; do bash -n \"\$script\" || exit 1; done"
+    "for script in $ARTIFACT_DIR/src/*; do bash -n \"\$script\" || exit 1; done"
 
 echo ""
 echo "========================================="
