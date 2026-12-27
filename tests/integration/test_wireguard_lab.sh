@@ -47,6 +47,8 @@ if [[ $(readlink /proc/self/ns/net) == "$(cat "$LAB/host_netns")" ]]; then
     result "fail isolation: the lab is in the host's network namespace"
     exit 1
 fi
+# The suite's ip hides wgproton0 (test_framework.sh); here it is the lab's own
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 pids=()
 cleanup() { kill "${pids[@]}" 2> /dev/null; }
 trap cleanup EXIT

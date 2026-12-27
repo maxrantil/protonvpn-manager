@@ -254,6 +254,30 @@ test_mock_command_takes_effect() {
     report $? "cleanup_mocks restores PATH" "$out"
 }
 
+# This machine may have the tool's own WireGuard up (#422)
+test_framework_hides_own_wireguard() {
+    local out
+    cat > "$WORK_DIR/machine-ip" << 'EOF'
+#!/bin/bash
+echo "1: lo: <LOOPBACK,UP>"
+[[ $* == *" lo" ]] || echo "9: wgproton0: <POINTOPOINT,UP>"
+EOF
+    chmod +x "$WORK_DIR/machine-ip"
+    out=$(
+        export TEST_REAL_IP="$WORK_DIR/machine-ip"
+        with_framework '
+        setup_test_env > /dev/null 2>&1
+        echo "resolves=$(command -v ip)"
+        ip link show wgproton0 > /dev/null 2>&1; echo "own_rc=$?"
+        echo "listed=$(ip -o link show | grep -c wgproton0)"
+        ip -o link show lo | grep -q LOOPBACK; echo "lo_rc=$?"
+    '
+    )
+    grep -q "^resolves=.*mocks" <<< "$out" && grep -qx "own_rc=1" <<< "$out" &&
+        grep -qx "listed=0" <<< "$out" && grep -qx "lo_rc=0" <<< "$out"
+    report $? "setup_test_env: ip hides this machine's wgproton0 and shows the rest" "$out"
+}
+
 test_setup_test_env_isolated() {
     local out
     out=$(with_framework '
@@ -483,6 +507,7 @@ test_failed_sub_script_is_counted
 test_isolated_suites_are_registered
 test_no_test_script_is_run_by_nothing
 test_mock_command_takes_effect
+test_framework_hides_own_wireguard
 test_setup_test_env_isolated
 test_fixture_connect_never_reaches_real_sudo
 test_suites_do_not_leak_environment

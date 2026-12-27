@@ -83,7 +83,8 @@ exit 0
 EOF
 chmod +x "$FAKES/resolvconf"
 # ip: $STATE/link = wgproton0 exists; $STATE/foreign = another program's
-# wireguard link wg0 exists; routes in $STATE/routes
+# wireguard link wg0 exists; $STATE/link_sticks = wgproton0 can't be deleted;
+# routes in $STATE/routes
 cat > "$FAKES/ip" << 'EOF'
 #!/bin/bash
 args="$*"
@@ -111,7 +112,7 @@ case "$args" in
         [[ -e $STATE/foreign ]] && echo "8: wg0: <POINTOPOINT,NOARP,UP> mtu 1420"
         exit 0
         ;;
-    "link del wgproton0") [[ -e $STATE/link ]] || exit 1; rm -f "$STATE/link" ;;
+    "link del wgproton0") [[ -e $STATE/link && ! -e $STATE/link_sticks ]] || exit 1; rm -f "$STATE/link" ;;
     "link del wg0") rm -f "$STATE/foreign" ;;
     "-4 route show default" | "-4 -o route show default") echo "default via 192.0.2.1 dev wlan0 metric 600" ;;
     "-4 route replace "*) echo "${args#-4 route replace }" >> "$STATE/routes" ;;
@@ -128,6 +129,7 @@ cat > "$FAKES/wg" << 'EOF'
 #!/bin/bash
 echo "wg $*" >> "$LOG"
 [[ -e $STATE/fail_wg ]] && exit 2
+[[ $* == "show wgproton0 endpoints" ]] && printf 'PUBKEY\t149.50.216.205:51820\n' && exit 0
 case "$1" in
     setconf) [[ -s $3 ]] && cp "$3" "$STATE/seen_conf" ;;
     show) [[ -e $STATE/handshake ]] && printf 'PUBKEY\t%s\n' "$(date +%s)" || printf 'PUBKEY\t0\n' ;;
@@ -344,6 +346,128 @@ rm -f "$STATE/link"
 out=$(in_env "source '$SRC/vpn-manager' > /dev/null 2>&1; set +e; release_vpn_network_state() { :; }; stop_vpn")
 check "a disconnect with a stale record (link gone) touches no route" "$(grep route "$LOG")" \
     bash -c '! grep -q " route " "$0" && [[ ! -e $1/vpn.state ]]' "$LOG" "$SESSION"
+
+# wgproton0 without a session record (#422). disconnect [extra code]:
+# vpn disconnect, logging the release of the kill switch and guards
+disconnect() {
+    : > "$LOG"
+    in_env "source '$SRC/vpn-manager' > /dev/null 2>&1; set +e
+        release_vpn_network_state() { echo released >> \"\$LOG\"; }
+        ${1:-}
+        stop_vpn; echo rc=\$?"
+}
+no_record() {
+    reset
+    connect > /dev/null
+    mv "$SESSION/vpn.state" "$WORK/record.away"
+}
+seen() { echo "$1 | $(tr '\n' ' ' < "$LOG") | routes: $(cat "$STATE/routes")"; }
+no_record
+out=$(disconnect)
+check "no record: vpn disconnect takes wgproton0 down, with its routes and the endpoint's" "$(seen "$out")" \
+    bash -c '[[ $0 == *rc=0* && ! -e $1/link && ! -s $1/routes ]]' "$out" "$STATE"
+check "no record: it says disconnected, not that nothing was running" "$out" \
+    bash -c '[[ $0 == *"WireGuard disconnected"* && $0 != *"not currently running"* ]]' "$out"
+check "no record: the kill switch and guards are released after the link is gone" "$(seen "$out")" \
+    bash -c '[[ $(grep -nE "^ip link del wgproton0|^released" "$0" | cut -d: -f2 | tr "\n" "|") == "ip link del wgproton0|released|" ]]' "$LOG"
+no_record
+sed -i 's|^149.50.216.205/32 via 192.0.2.1 dev wlan0|149.50.216.205/32 via 192.0.2.77 dev eth9|' "$STATE/routes"
+out=$(disconnect)
+check "no record: an endpoint route of another shape is left alone" "$(seen "$out")" \
+    grep -q '^149.50.216.205/32 via 192.0.2.77 dev eth9' "$STATE/routes"
+no_record
+touch "$STATE/link_sticks"
+out=$(disconnect)
+check "no record, and the link can't be removed: rc 1, says so, nothing released" "$(seen "$out")" \
+    bash -c '[[ $0 == *"vpn cleanup"*"rc=1"* && $0 != *"not currently running"* && $0 != *"WireGuard disconnected"* ]] && ! grep -q "^released" "$1"' "$out" "$LOG"
+check "a link that can't be removed: says what that means for the traffic and the kill switch" "$out" \
+    bash -c '[[ $0 == *"outside the VPN"* && $0 == *"kill switch was not changed"* ]]' "$out"
+no_record
+touch "$STATE/fail_wg"
+out=$(disconnect)
+check "no record, and wg can't be asked: the link still goes, the endpoint route is left" "$(seen "$out")" \
+    bash -c '[[ $0 == *rc=0* && ! -e $1/link ]] && grep -q "^149.50.216.205" "$1/routes"' "$out" "$STATE"
+no_record
+out=$(disconnect 'notify_event() { echo "notify $*" >> "$LOG"; }')
+check "no record: the status bar is told it is disconnected" "$(seen "$out")" grep -q '^notify status_check DISCONNECTED' "$LOG"
+no_record
+printf 'version=1\nprotocol=openvpn\n' > "$SESSION/vpn.state"
+out=$(disconnect)
+check "another session record beside it: wgproton0 is still taken down, then released" "$(seen "$out")" \
+    bash -c '[[ $0 == *"WireGuard disconnected"*"rc=0"* && ! -e $1/link && ! -s $1/routes ]] && grep -q "^released" "$2"' "$out" "$STATE" "$LOG"
+no_record
+touch "$STATE/foreign"
+out=$(disconnect)
+check "no record: another program's wg0 is left alone" "$(seen "$out")" \
+    bash -c '[[ -e $0/foreign && ! -e $0/link ]]' "$STATE"
+no_record
+out=$(disconnect 'is_vpn_running() { [[ ! -e $STATE/ovpn_stopped ]]; }; get_vpn_pid() { echo 4242; }
+    signal_openvpn_process() { touch "$STATE/ovpn_stopped"; }; wait_for_pids_exit() { return 0; }; cleanup_routes_light() { :; }')
+check "no record, with an OpenVPN running too: both are stopped" "$(seen "$out")" \
+    bash -c '[[ $0 == *rc=0* && ! -e $1/link && -e $1/ovpn_stopped ]]' "$out" "$STATE"
+reset
+connect > /dev/null
+out=$(disconnect 'is_vpn_running() { [[ ! -e $STATE/ovpn_stopped ]]; }; get_vpn_pid() { echo 4242; }
+    signal_openvpn_process() { touch "$STATE/ovpn_stopped"; }; wait_for_pids_exit() { return 0; }; cleanup_routes_light() { :; }')
+check "with a record, and an OpenVPN running too: both are stopped before anything is released" "$(seen "$out")" \
+    bash -c '[[ $0 == *rc=0* && ! -e $1/link && -e $1/ovpn_stopped ]] && grep -q "^released" "$2"' "$out" "$STATE" "$LOG"
+reset
+connect > /dev/null
+out=$(disconnect 'is_vpn_running() { return 0; }; get_vpn_pid() { echo 4242; }
+    signal_openvpn_process() { return 1; }')
+check "with a record, and an OpenVPN that won't stop: rc 1, nothing released" "$(seen "$out")" \
+    bash -c '[[ $0 == *rc=1* ]] && ! grep -q "^released" "$1"' "$out" "$LOG"
+
+# A link of that name which is not WireGuard: not this tool's to remove
+reset
+touch "$STATE/link" "$STATE/not_wg"
+out=$(disconnect)
+check "a wgproton0 that isn't WireGuard: rc 1, named, left alone, nothing released" "$(seen "$out")" \
+    bash -c '[[ $0 == *"not a WireGuard"*"rc=1"* && $0 != *"not currently running"* && -e $1/link ]] && ! grep -q "^released" "$2"' "$out" "$STATE" "$LOG"
+
+reset
+connect > /dev/null
+touch "$STATE/not_wg"
+out=$(disconnect)
+check "the same with a stale WireGuard record: not called disconnected, nothing released" "$(seen "$out")" \
+    bash -c '[[ $0 == *"not a WireGuard"*"rc=1"* && $0 != *"WireGuard disconnected"* && -e $1/link ]] && ! grep -q "^released" "$2"' "$out" "$STATE" "$LOG"
+
+# After a teardown that fails, a second disconnect finishes without the
+# record; keeping it would make vpn status say "connected"
+reset
+connect > /dev/null
+touch "$STATE/link_sticks"
+out=$(disconnect)
+check "a failed teardown: rc 1, the key file goes, nothing released" "$(seen "$out")" \
+    bash -c '[[ $0 == *rc=1* && ! -e $1/wg.conf ]] && ! grep -q "^released" "$2"' "$out" "$SESSION" "$LOG"
+out=$(in_env "source '$SRC/vpn-manager' > /dev/null 2>&1; set +e; wireguard_session_up; echo up=\$?")
+check "after a failed teardown, status does not call it connected" "$out" grep -q '^up=1' <<< "$out"
+out=$(disconnect)
+check "a second try while it still fails: rc 1 again, nothing released" "$(seen "$out")" \
+    bash -c '[[ $0 == *rc=1* ]] && ! grep -q "^released" "$1"' "$out" "$LOG"
+mv "$STATE/link_sticks" "$WORK/sticks.away"
+out=$(disconnect)
+check "a later try finishes: link and record gone, then released" "$(seen "$out")" \
+    bash -c '[[ $0 == *rc=0* && ! -e $1/link && ! -s $1/routes && ! -e $2/vpn.state ]] && grep -q "^released" "$3"' "$out" "$STATE" "$SESSION" "$LOG"
+# vpn cleanup, which the message above names, must not stop halfway without a
+# word or call itself completed while the link is still there
+for with in "with a record" "without a record"; do
+    reset
+    connect > /dev/null
+    [[ $with == "with a record" ]] || mv "$SESSION/vpn.state" "$WORK/record.away"
+    touch "$STATE/link_sticks"
+    : > "$LOG"
+    out=$(in_env "source '$SRC/vpn-manager' > /dev/null 2>&1
+        hierarchical_process_cleanup() { return 0; }; cleanup_routes_light() { :; }
+        release_vpn_network_state() { echo released >> \"\$LOG\"; }
+        trap 'echo rc=\$?' EXIT; full_cleanup")
+    check "vpn cleanup $with, and the link can't be removed: rc 1, the next step, nothing released" "$(seen "$out")" \
+        bash -c '[[ $0 == *"ip link del wgproton0"*"rc=1"* && $0 != *"cleanup completed"* ]] && ! grep -q "^released" "$1"' "$out" "$LOG"
+done
+reset
+out=$(disconnect)
+check "no wgproton0 and no OpenVPN: not running, rc 0, leftovers released, as before" "$(seen "$out")" \
+    bash -c '[[ $0 == *"not currently running"*"rc=0"* ]] && grep -q "^released" "$1"' "$out" "$LOG"
 reset
 out=$(in_env "source '$SRC/vpn-connector' > /dev/null 2>&1; set +e
     notify_event() { :; }; kill_switch_is_on() { return 1; }; dns_helper_usable() { return 0; }

@@ -540,30 +540,59 @@ stop_vpn() {
 }
 
 # Stop this tool's OpenVPN (TERM, waiting for it to exit, escalating if it
-# won't) and remove the session files; stop_vpn then releases the DNS and
-# the kill switch. A VPN that is not running only gets its session files
-# cleaned. Returns: 0 stopped or nothing to stop
+# won't) and its WireGuard, and remove the session files; stop_vpn then
+# releases the DNS and the kill switch. A VPN that is not running only gets
+# its session files cleaned. Returns: 0 stopped or nothing to stop, 1 when a
+# process or wgproton0 is still there
 stop_vpn_process() {
     echo -e "${BOLD_YELLOW}Stopping VPN connection...${NC}"
     log_message "VPN stop requested" "$VPN_LOG_FILE"
     log_vpn_event "INFO" "VPN disconnect requested by user"
 
-    # A WireGuard session (its trusted record and wgproton0): no process to
-    # stop, the tunnel is taken down instead
-    if declare -F wg_stop_session > /dev/null &&
-        session_record_load "${VPN_SESSION_DIR:-/run/protonvpn-manager-session}" &&
-        [[ ${SESSION_RECORD[protocol]:-} == wireguard ]]; then
-        if wg_stop_session "${VPN_SESSION_DIR:-/run/protonvpn-manager-session}" "$DNS_HELPER"; then
-            echo -e "${BOLD_GREEN}${MARK_OK} WireGuard disconnected${NC}"
-            log_vpn_event "INFO" "WireGuard disconnected"
-            cleanup_files
-            return 0
+    # This tool's WireGuard: no process to stop, wgproton0 is taken down
+    # instead, by its trusted record or, when that is gone, without (#422). A
+    # wgproton0 that is not WireGuard is neither
+    local session_dir="${VPN_SESSION_DIR:-/run/protonvpn-manager-session}"
+    local wg_event="" wg_failed=""
+    if declare -F wg_stop_session > /dev/null; then
+        if session_record_load "$session_dir" && [[ ${SESSION_RECORD[protocol]:-} == wireguard ]] &&
+            { wg_link_is_wireguard || ! ip link show wgproton0 > /dev/null 2>&1; }; then
+            wg_event="WireGuard disconnected"
+            wg_stop_session "$session_dir" "$DNS_HELPER" || wg_failed=1
+        elif wg_link_is_wireguard; then
+            wg_event="WireGuard disconnected (it had no session record)"
+            wg_stop_unrecorded "$session_dir" || wg_failed=1
         fi
-        echo -e "${BOLD_RED}WireGuard could not be taken down completely (run: vpn cleanup)${NC}"
+    fi
+    if [[ -n $wg_failed ]]; then
+        echo -e "${BOLD_RED}${MARK_FAIL} WireGuard could not be taken down: wgproton0 is still there${NC}"
+        echo "  If the kill switch is off, traffic may now go outside the VPN. The kill switch was not changed."
+        echo "  Run: vpn cleanup"
+        log_vpn_event "ERROR" "WireGuard could not be taken down"
         return 1
     fi
+    if [[ -n $wg_event ]]; then
+        echo -e "${BOLD_GREEN}${MARK_OK} WireGuard disconnected${NC}"
+        log_vpn_event "INFO" "$wg_event"
+    fi
 
+    # An OpenVPN beside the WireGuard is stopped too, before stop_vpn
+    # releases the kill switch
     if ! is_vpn_running; then
+        if [[ -n $wg_event ]]; then
+            cleanup_files
+            notify_event "status_check" "DISCONNECTED"
+            pkill -RTMIN+4 dwmblocks 2> /dev/null || true
+            return 0
+        fi
+        # The name is this tool's, the link is not: every connect is refused
+        # while it exists, and removing it is up to whoever made it
+        if ip link show wgproton0 > /dev/null 2>&1; then
+            echo -e "${BOLD_RED}${MARK_FAIL} Not disconnected: wgproton0 is not a WireGuard link, so it was left alone${NC}"
+            echo "  Nothing was changed, including the kill switch. To remove the link, run: sudo ip link del wgproton0"
+            echo "  Then run: vpn disconnect"
+            return 1
+        fi
         echo -e "${BOLD_YELLOW}VPN is not currently running${NC}"
         log_vpn_event "INFO" "Disconnect called but VPN was not running"
         cleanup_files
@@ -1001,7 +1030,7 @@ cleanup_routes_light() {
 # `vpn cleanup`: stop every OpenVPN process, then remove the session files,
 # tunnel interfaces, caches, and what a dead VPN left behind (DNS entry,
 # guards, kill switch: clear_stale_vpn_state). Returns: 1 when processes
-# remain
+# or this tool's wgproton0 remain
 full_cleanup() {
     echo -e "${BOLD_YELLOW}Performing VPN cleanup...${NC}"
     log_message "Full cleanup requested" "$VPN_LOG_FILE"
@@ -1020,7 +1049,7 @@ full_cleanup() {
             # route is still to remove (#360)
             session_record_load "${VPN_SESSION_DIR:-/run/protonvpn-manager-session}" ||
                 session_record_load "${VPN_SESSION_DIR:-/run/protonvpn-manager-session}" any || true
-            wg_cleanup "${VPN_SESSION_DIR:-/run/protonvpn-manager-session}"
+            wg_cleanup "${VPN_SESSION_DIR:-/run/protonvpn-manager-session}" || true
             # The leniently read record must not steer the rest of cleanup
             SESSION_RECORD=()
         fi
@@ -1028,6 +1057,15 @@ full_cleanup() {
         cleanup_routes_light
         # No OpenVPN is left: what it could not undo itself goes too
         clear_stale_vpn_state
+
+        # The kill switch is then still as it was (clear_stale_vpn_state)
+        if wg_link_is_wireguard; then
+            echo -e "${BOLD_RED}${MARK_FAIL} VPN cleanup is not complete: wgproton0 could not be removed${NC}"
+            echo "  The kill switch was not changed. To remove the link, run: sudo ip link del wgproton0"
+            echo "  Then run: vpn cleanup"
+            log_message "VPN cleanup failed: wgproton0 is still there" "$VPN_LOG_FILE"
+            return 1
+        fi
 
         echo -e "${BOLD_GREEN}${MARK_OK} VPN cleanup completed${NC}"
         echo -e "${BOLD_CYAN}${MARK_INFO} NetworkManager left intact (safe cleanup)${NC}"
@@ -1047,7 +1085,8 @@ emergency_network_reset() {
     echo -e "${BOLD_RED}${MARK_WARN_EMOJI} EMERGENCY NETWORK RESET - This will disrupt internet temporarily!${NC}"
     log_message "Emergency network reset requested" "$VPN_LOG_FILE"
 
-    full_cleanup
+    # What cleanup could not remove, it has said; the reset goes on
+    full_cleanup || true
 
     echo "Resetting network configuration..."
     # Try different init systems
