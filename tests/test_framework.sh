@@ -338,6 +338,19 @@ exit 7
 EOF
     chmod +x "$MOCK_DIR/curl"
 
+    # Never this machine's own WireGuard tunnel: ip does not show wgproton0
+    # (#422). Everything else is the real ip, unless a test mocks it
+    local real_ip
+    real_ip=${TEST_REAL_IP:-$(PATH=/usr/bin:/usr/sbin:/bin:/sbin command -v ip || true)}
+    cat > "$MOCK_DIR/ip" << EOF
+#!/bin/bash
+[[ " \$* " == *" wgproton0 "* ]] && exit 1
+[[ -n "$real_ip" ]] || exit 127
+"$real_ip" "\$@" | grep -v ' wgproton0[:@ ]'
+exit "\${PIPESTATUS[0]}"
+EOF
+    chmod +x "$MOCK_DIR/ip"
+
     # Set up test locations
     TEST_LOCATIONS_DIR="$TEST_TEMP_DIR/locations"
     mkdir -p "$TEST_LOCATIONS_DIR"

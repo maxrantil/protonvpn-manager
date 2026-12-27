@@ -293,6 +293,7 @@ echo -e "\n${T_BLUE}vpn-manager: stopping a process (D4)${T_NC}"
 manager() {
     in_env "$COPY" 'source "$D/vpn-manager" > /dev/null 2>&1; set +e
         is_vpn_running() { return 0; }; get_vpn_pid() { echo 4242; }
+        wg_link_is_wireguard() { return 1; } # never the real one
         log_vpn_event() { :; }; cleanup_files() { :; }
         '"$1"'
         echo "rc=$?"' NO_COLOR=1

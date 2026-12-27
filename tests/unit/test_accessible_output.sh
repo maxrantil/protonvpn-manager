@@ -927,21 +927,25 @@ then ended"
 check "an inherited _VPN_PROGRESS_PID is never killed" "$(said inherited)" is inherited "[]
 ended by 143"
 check "an exported empty _VPN_PROGRESS_PID is not passed on" "$(said exported)" is exported 'declare -- _VPN_PROGRESS_PID=""'
-check "the real wait at 1 second: 2 lines in 2.5 seconds, none after stop" "$(said real)" is real "[PROGRESS] Still a: 1 seconds so far
-[PROGRESS] Still a: 2 seconds so far
+# Whole seconds: a wait of 1 that starts just before a second ends reads as 2
+check "the real wait at 1 second: 2 lines in 2.5 seconds, none after stop" "$(said real)" \
+    bash -c '[[ $(sed "s/: [123] seconds so far$/: N/" <<< "$0") == "$1" ]]' "$(said real)" "[PROGRESS] Still a: N
+[PROGRESS] Still a: N
 done"
+# said, with a first tick that reads as 2 seconds written as 1
+first_tick() { said "$1" | sed -E 's/^(\[PROGRESS\] .*: )2( seconds so far| of 60 seconds)$/\11\2/'; }
 check "a wait shorter than the interval: no line, and stop is fast" "$(said budget)" is budget "fast"
 for call in connect_by_country best_server_connect secure_core_connect; do
     for j in "latency-$call" "latency-none-$call"; do
         check "$j: one line during the check, no ticker afterwards" "$(said "$j")" \
-            bash -c '[[ $(grep -c "^\[PROGRESS\] Still checking latency: 1 seconds so far$" <<< "$0") -eq 1 && $0 == *"ticker: []"* && $0 != *"ticker: ["[0-9]* ]]' "$(said "$j")"
+            bash -c '[[ $(grep -c "^\[PROGRESS\] Still checking latency: [12] seconds so far$" <<< "$0") -eq 1 && $0 == *"ticker: []"* && $0 != *"ticker: ["[0-9]* ]]' "$(said "$j")"
     done
 done
 check "the connector's exit stops the ticker" "" bash -c '[[ -s $0 ]] && ! kill -0 "$(cat "$0")" 2> /dev/null' "$EXIT_PID"
-check "the speedtest: a line while a profile is tested" "$(said speedtest)" has "$(said speedtest)" "Testing se-45
+check "the speedtest: a line while a profile is tested" "$(said speedtest)" has "$(first_tick speedtest)" "Testing se-45
 [PROGRESS] Still testing se-45: 1 seconds so far
    could not connect; skipped"
-check "the speedtest: a line while it reconnects" "$(said restore)" has "$(said restore)" "Reconnecting to dk-7...
+check "the speedtest: a line while it reconnects" "$(said restore)" has "$(first_tick restore)" "Reconnecting to dk-7...
 [PROGRESS] Still reconnecting to dk-7: 1 of 60 seconds
 Back on dk-7."
 check "the speedtest: no line after a profile's result, while it disconnects" "$(said after-result)" \

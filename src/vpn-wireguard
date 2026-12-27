@@ -532,7 +532,9 @@ wg_dns() {
 # Stop this tool's WireGuard session from its trusted record: DNS back,
 # the tunnel down (wg_teardown, the endpoint route restored or removed),
 # then the record and any key file gone. Args: $1 = session dir,
-# $2 = DNS helper. Returns: 1 when the link could not be removed
+# $2 = DNS helper. Returns: 1 when the link could not be removed (the record
+# goes all the same: status must not call what is left connected, and
+# wg_stop_unrecorded finishes a second try)
 wg_stop_session() {
     local dir=$1 helper=$2 rc=0
     [[ ${SESSION_RECORD[protocol]:-} == wireguard ]] || return 1
@@ -544,6 +546,20 @@ wg_stop_session() {
     fi
     _wg_run rm -f -- "$dir/vpn.state" "$dir/wg.conf" 2> /dev/null || true
     return "$rc"
+}
+
+# Take down a WireGuard wgproton0 that no session record describes (#422):
+# as vpn cleanup does, plus the route to the endpoint, which WireGuard itself
+# still knows. The caller releases the VPN's DNS and the kill switch.
+# Args: $1 = session dir. Returns: 1 when the link is still there
+wg_stop_unrecorded() {
+    local endpoint
+    endpoint=$(_wg_run wg show "$WG_IFACE" endpoints 2> /dev/null | awk 'NR == 1 { print $2 }')
+    wg_cleanup "$1"
+    if ip link show "$WG_IFACE" > /dev/null 2>&1; then
+        return 1
+    fi
+    _wg_remove_stale_endpoint_route "${endpoint%:*}"
 }
 
 # After a crash took wgproton0 with it: remove the /32 to the endpoint only
