@@ -18,6 +18,9 @@ SRC_DIR="$VPN_DIR/src"
 # Where install.sh puts what packaging/files lists
 INSTALL_DIR=/usr/local/bin
 HELPER_DIR=/usr/local/lib/protonvpn-manager
+# The backup this run made, if any
+BACKUP_DIR=""
+NM_DNS_DROPIN=/etc/NetworkManager/conf.d/protonvpn-manager-dns.conf
 
 # Functions
 print_banner() {
@@ -55,8 +58,9 @@ confirm_uninstall() {
 	log_warning "This will remove the VPN Management System and all its components."
 	log_info "The following will be removed:"
 	echo "  • VPN scripts and utilities"
-	echo "  • Configuration files (except credentials)"
-	echo "  • Log files and caches"
+	echo "  • The settings of install.sh in /etc (not the NetworkManager DNS setup)"
+	echo "  • Temporary files in /tmp"
+	log_info "The VPN is disconnected first, and the kill switch turned off."
 	echo ""
 	log_info "The following will be preserved:"
 	echo "  • Your ProtonVPN configuration files (*.ovpn)"
@@ -76,11 +80,24 @@ confirm_uninstall() {
 disconnect_vpn() {
 	log_info "Ensuring VPN is disconnected..."
 
+	# Without it the kill switch can neither be read nor turned off
+	if ! sudo -v; then
+		log_error "sudo is needed. Nothing was removed."
+		exit 1
+	fi
+
 	if [[ -f "$SRC_DIR/vpn" ]] && [[ -x "$SRC_DIR/vpn" ]]; then
-		if "$SRC_DIR/vpn" disconnect &>/dev/null; then
+		# It succeeds when nothing is connected. When it fails the kill switch
+		# stays on, and only these programs can turn it off
+		local output
+		if output=$("$SRC_DIR/vpn" disconnect 2>&1); then
+			[[ -z $output ]] || echo "$output"
 			log_success "VPN disconnected"
 		else
-			log_info "VPN was not connected or already disconnected"
+			log_error "The VPN could not be disconnected. Nothing was removed."
+			echo "$output" >&2
+			log_info "Try: vpn cleanup (or $SRC_DIR/vpn cleanup). Then run this script again."
+			exit 1
 		fi
 	fi
 
@@ -119,7 +136,9 @@ cleanup_temp_files() {
 		if compgen -G "$file_pattern" >/dev/null 2>&1; then
 			# Intentional globbing for file pattern expansion
 			# shellcheck disable=SC2086
-			rm -f $file_pattern 2>/dev/null && ((removed_count++))
+			if rm -f $file_pattern 2>/dev/null; then
+				removed_count=$((removed_count + 1))
+			fi
 		fi
 	done
 
@@ -133,50 +152,50 @@ cleanup_temp_files() {
 backup_user_data() {
 	log_info "Backing up user data..."
 
-	local backup_dir
-	backup_dir="$HOME/vpn-backup-$(date +%Y%m%d-%H%M%S)"
-	local backed_up=0
+	local dir backed_up=0 count old_umask
+	dir="$HOME/vpn-backup-$(date +%Y%m%d-%H%M%S)"
 
-	# Create backup directory
-	if mkdir -p "$backup_dir"; then
-		log_success "Created backup directory: $backup_dir"
+	# Credentials: for the user only
+	old_umask=$(umask)
+	umask 077
+	if mkdir -p "$dir"; then
+		log_success "Created backup directory: $dir"
 
 		# Backup credentials
 		if [[ -f "$VPN_DIR/vpn-credentials.txt" ]]; then
-			if cp "$VPN_DIR/vpn-credentials.txt" "$backup_dir/"; then
+			if cp "$VPN_DIR/vpn-credentials.txt" "$dir/"; then
 				log_success "Backed up credentials file"
-				((backed_up++))
+				backed_up=$((backed_up + 1))
 			fi
 		fi
 
-		# Backup OpenVPN configs
-		if [[ -d "$LOCATIONS_DIR" ]] && [[ $(find "$LOCATIONS_DIR" -name "*.ovpn" -type f | wc -l) -gt 0 ]]; then
-			if mkdir -p "$backup_dir/locations" && cp "$LOCATIONS_DIR"/*.ovpn "$backup_dir/locations/" 2>/dev/null; then
-				local ovpn_count
-				ovpn_count=$(find "$backup_dir/locations" -name "*.ovpn" -type f | wc -l)
-				log_success "Backed up $ovpn_count OpenVPN configuration files"
-				((backed_up++))
-			fi
-		fi
-
-		# Backup logs if they exist
-		if [[ -f "/tmp/vpn_tester.log" ]]; then
-			if cp "/tmp/vpn_tester.log" "$backup_dir/"; then
-				log_success "Backed up log file"
-				((backed_up++))
+		# Backup OpenVPN configs, with their subdirectories
+		if [[ -d "$LOCATIONS_DIR" ]]; then
+			count=$(find "$LOCATIONS_DIR" -name "*.ovpn" -type f | wc -l)
+			if [[ $count -gt 0 ]] && mkdir "$dir/locations"; then
+				if ! (cd "$LOCATIONS_DIR" && find . -name "*.ovpn" -type f -exec cp --parents -t "$dir/locations" {} +); then
+					log_warning "Not every profile could be backed up; they stay in $LOCATIONS_DIR"
+				fi
+				count=$(find "$dir/locations" -type f | wc -l)
+				if [[ $count -gt 0 ]]; then
+					log_success "Backed up $count OpenVPN configuration files"
+					backed_up=$((backed_up + 1))
+				fi
 			fi
 		fi
 
 		if [[ $backed_up -gt 0 ]]; then
-			log_success "User data backed up to: $backup_dir"
+			BACKUP_DIR=$dir
+			log_success "User data backed up to: $BACKUP_DIR"
 		else
-			# Remove empty backup directory
-			rmdir "$backup_dir" 2>/dev/null
+			# Only empty directories are in it
+			find "$dir" -depth -type d -empty -delete
 			log_info "No user data found to backup"
 		fi
 	else
 		log_error "Failed to create backup directory"
 	fi
+	umask "$old_umask"
 }
 
 remove_vpn_directory() {
@@ -286,31 +305,44 @@ run_post_uninstall_verification() {
 
 	local issues=0
 
-	# Check if VPN directory is gone
-	if [[ -d "$VPN_DIR" ]]; then
-		log_error "✗ VPN directory still exists: $VPN_DIR"
-		((issues++))
+	# Check if the installed files are gone (the source directory is kept)
+	local target left=()
+	for target in "${FILE_LOCAL[@]}"; do
+		if [[ (${target%/*} == "$INSTALL_DIR" || ${target%/*} == "$HELPER_DIR") && -e $target ]]; then
+			left+=("$target")
+		fi
+	done
+	if [[ -e /etc/protonvpn-manager.conf ]] && ! package_installed; then
+		left+=(/etc/protonvpn-manager.conf)
+	fi
+	target=/etc/NetworkManager/dispatcher.d/41-vpn-server-route
+	if [[ -f $target ]] && ! { [[ -L $target ]] && package_installed; }; then
+		left+=("$target")
+	fi
+	if [[ ${#left[@]} -gt 0 ]]; then
+		log_error "✗ Still installed: ${left[*]}"
+		issues=$((issues + 1))
 	else
-		log_success "✓ VPN directory removed"
+		log_success "✓ Installed files removed"
 	fi
 
 	# Check if OpenVPN processes are stopped
 	if pgrep -x openvpn &>/dev/null; then
 		log_warning "✗ OpenVPN processes still running"
-		((issues++))
+		issues=$((issues + 1))
 	else
 		log_success "✓ No OpenVPN processes running"
 	fi
 
 	# Check temp files cleanup
-	local temp_files_exist=0
+	TEMP_FILES_LEFT=0
 	if [[ -f "/tmp/vpn_connect.lock" ]] || [[ -f "/tmp/vpn_performance.cache" ]] || [[ -f "/tmp/vpn_tester.log" ]]; then
-		temp_files_exist=1
+		TEMP_FILES_LEFT=1
 	fi
 
-	if [[ $temp_files_exist -eq 1 ]]; then
+	if [[ $TEMP_FILES_LEFT -eq 1 ]]; then
 		log_warning "✗ Some temporary files may still exist"
-		((issues++))
+		issues=$((issues + 1))
 	else
 		log_success "✓ Temporary files cleaned up"
 	fi
@@ -322,7 +354,8 @@ run_post_uninstall_verification() {
 		log_info "These issues may require manual cleanup"
 	fi
 
-	return 0
+	# Files that are left: no success to report
+	[[ ${#left[@]} -eq 0 ]]
 }
 
 print_completion_message() {
@@ -334,13 +367,10 @@ print_completion_message() {
 	log_success "VPN Management System has been uninstalled successfully!"
 	echo ""
 
-	local backup_dirs=("$HOME"/vpn-backup-*)
-	if [[ -d "${backup_dirs[0]}" ]]; then
-		local backup_dir
-		backup_dir=$(find "$HOME" -name "vpn-backup-*" -type d | sort -r | head -1)
+	if [[ -n $BACKUP_DIR ]]; then
 		echo -e "${BLUE}Backup Information:${NC}"
 		echo "Your configuration files have been backed up to:"
-		echo "  $backup_dir"
+		echo "  $BACKUP_DIR"
 		echo ""
 		log_info "You can restore these files if you reinstall the system later"
 		echo ""
@@ -348,13 +378,20 @@ print_completion_message() {
 
 	echo -e "${YELLOW}What was removed:${NC}"
 	echo "• VPN management scripts and utilities"
-	echo "• Configuration and cache files"
-	echo "• Temporary files and logs"
+	if ! package_installed; then
+		echo "• /etc/protonvpn-manager.conf and the 41-vpn-server-route hook"
+	fi
+	if [[ $TEMP_FILES_LEFT -eq 0 ]]; then
+		echo "• Temporary files in /tmp"
+	fi
 	echo ""
 
 	echo -e "${YELLOW}What was preserved:${NC}"
 	echo "• System packages (openvpn, curl, etc.)"
-	echo "• Your personal data (backed up if found)"
+	echo "• Your profiles, credentials and settings in ~/.config/vpn, and logs in ~/.local/state/vpn"
+	if [[ -e $NM_DNS_DROPIN ]] && ! package_installed; then
+		echo "• The NetworkManager DNS setup; undo it with: ./install.sh --uninstall-nm-dns"
+	fi
 	echo ""
 
 	log_info "To completely remove system packages, see the package removal suggestions above"
@@ -386,7 +423,10 @@ main() {
 	check_package_removal
 
 	# Verification
-	run_post_uninstall_verification
+	if ! run_post_uninstall_verification; then
+		log_error "The uninstallation is not complete: see the files above"
+		exit 1
+	fi
 
 	print_completion_message
 }
