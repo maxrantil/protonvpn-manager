@@ -2,6 +2,13 @@
 # ABOUTME: Reads packaging/files into arrays; sourced by install.sh, uninstall.sh and packaging/build-tree.sh
 # ABOUTME: Root installs and removes what the list names, so a line that isn't exactly as described there is refused
 
+# Change the paths in a file from install.sh's to the package's. The entries
+# of a PATH first: the package's directory doesn't belong there. Args: $1 = file
+package_paths() {
+    sed -i -E -e 's#/usr/local/sbin:/usr/local/bin:##g' \
+        -e 's#/usr/local/(lib/protonvpn-manager|bin)([^A-Za-z0-9_.-]|$)#/usr/lib/protonvpn-manager\2#g' "$1"
+}
+
 # Fills FILE_TYPE, FILE_SOURCE, FILE_MODE, FILE_LOCAL, FILE_PACKAGE and
 # FILE_WHO, one element per entry. Returns 1, with a message, when the list
 # can't be read or any line is wrong. Args: $1 = the list

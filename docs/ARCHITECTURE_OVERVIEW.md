@@ -282,6 +282,9 @@ packaging/
 ├── files                # Every installed file: source, mode, both targets
 ├── file-list.sh         # Reads the list; refuses what it doesn't know
 ├── build-tree.sh        # The package's files, with their paths changed
+├── package-steps        # For pacman: refuses a removal in use, cleans up /etc
+├── known-files.sha256   # Every version of the hooks and DNS settings
+├── known-headers        # The commands' header lines, for old copies
 └── aur/PKGBUILD         # Test build in CI; not published yet
 ```
 
@@ -299,6 +302,16 @@ packaging/
 The root hooks and the watcher have fixed paths and never look in two places:
 the package's build changes the paths in its copies. `install.sh` refuses to
 run beside the package.
+
+`package-steps` is the package's root script; the hook and scriptlet that make
+pacman call it come with the finished `PKGBUILD` (#167). `check-removal` only reads: this
+tool's OpenVPN, `wgproton0`, the firewall chains, the VPN's DNS entry and a
+running reconnect. Any of them, or a check that fails, stops the removal; in a
+chroot it checks nothing. `pre-remove` takes the tool's links and known copies
+out of `/etc`, `post-upgrade` turns known copies into links, and neither
+touches a hook it doesn't recognise. `pre-remove` also deletes
+`/etc/protonvpn-manager.conf`. A running watcher is left alone in an
+update.
 
 ### Runtime Files
 

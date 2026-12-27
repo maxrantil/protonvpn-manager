@@ -1,0 +1,23 @@
+best-vpn-profile|# ABOUTME: Server latency evaluator - ranks VPN profiles by measured round-trip time
+best-vpn-profile|# ABOUTME: Server performance testing script - finds best VPN server
+best-vpn-profile|# ABOUTME: Server performance testing script for Phase 4.2
+fix-ovpn-configs|# ABOUTME: OpenVPN configuration auto-fixer utility for Artix/Arch Linux
+temp-file-manager|# ABOUTME: Centralized temp file manager for coordinated cleanup
+vpn-colors|# ABOUTME: Centralized color management for VPN scripts with NO_COLOR support
+vpn-connector|# ABOUTME: VPN connection establishment and profile management for Artix/Arch Linux
+vpn-dns-update|# ABOUTME: OpenVPN up/down helper - applies the VPN's pushed DNS servers via resolvconf
+vpn-doctor|# ABOUTME: Comprehensive diagnostic tool for VPN system health checks
+vpn-error-handler|# ABOUTME: Centralized error handling library for VPN management system
+vpn-kill-switch|# ABOUTME: VPN kill switch implementation using iptables for leak protection
+vpn-manager|# ABOUTME: VPN process and connection management script for Artix/Arch Linux
+vpn-quarantine|# ABOUTME: Profile quarantine list (#297): profiles you set aside are skipped by every automatic selection
+vpn-recovery|# ABOUTME: Root-only recovery code shared by 50-vpn-reconnect and the dead-peer watcher (#376, #373)
+vpn-setup|# ABOUTME: vpn setup: the system settings the tool needs (NetworkManager's DNS, the hooks' user), the config folder and the opt-in hooks
+vpn-speedtest|# ABOUTME: vpn speedtest (#297): measure each profile's throughput through the tunnel, record it, propose slow ones
+vpn-state|# ABOUTME: vpn state (#186): list, locate and clean the files the tool keeps on disk
+vpn-throughput|# ABOUTME: Throughput history and the quarantine proposal rule for vpn speedtest (#297)
+vpn-tunnel-watch|# ABOUTME: Root watcher for this tool's OpenVPN session: detects a dead tunnel and recovers it (#373, #379)
+vpn-utils|# ABOUTME: Shared utility functions for VPN scripts
+vpn-validators|# ABOUTME: Input validation library for VPN scripts - validates paths, files, and inputs before privilege escalation
+vpn-wireguard|# ABOUTME: WireGuard support library (#223): the allowlist parser for Proton WireGuard profiles
+vpn|# ABOUTME: Main VPN management CLI interface script for Artix/Arch Linux

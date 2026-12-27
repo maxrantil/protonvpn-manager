@@ -1,0 +1,325 @@
+#!/bin/bash -p
+# ABOUTME: What pacman runs as root around installing, updating and removing the package: refuses a removal while the VPN is in use, and cleans up /etc
+# ABOUTME: Looks up no user and reads no home directory. Every command has a time limit, and so has the whole
+
+# Design: docs/implementation/PDR-AUR-PACKAGE-2026-12-27.md, §4
+set -uo pipefail
+
+# === CONSTANTS (fixed: this runs as root and trusts no environment) ===
+STEPS_PATH=/usr/sbin:/usr/bin:/sbin:/bin
+STEP_LIMIT=10
+WATCH_STOP_LIMIT=15
+WHOLE_LIMIT=60
+PROC_DIR=/proc
+IPV6_DIR=/proc/sys/net/ipv6
+SESSION_DIR=/run/protonvpn-manager-session
+RECONNECT_LOCK=/run/protonvpn-manager/reconnect.lock
+OPENVPN_PID_FILE=/var/run/openvpn.pid
+# Followed by _tables_names: the legacy tables the kernel has loaded
+LEGACY_TABLES=/proc/net/ip
+# The checksum of the DNS settings before an update
+UPGRADE_NOTE=/run/protonvpn-manager-update
+
+PATH=$STEPS_PATH
+export PATH
+steps_dir=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
+
+usage() {
+    echo "Usage: $0 {check-removal|in-use|pre-remove|post-install|pre-upgrade|post-upgrade}" >&2
+    exit 2
+}
+
+# === THE CHECK (reads only) ===
+REASONS=()
+
+# Another root directory than process 1's: the network, the processes and
+# the services seen here are the host's
+in_chroot() {
+    local here first
+    # A running system has /proc
+    [[ -d $PROC_DIR/self ]] || return 0
+    here=$(stat -Lc %d:%i /) && first=$(stat -Lc %d:%i "$PROC_DIR/1/root" 2> /dev/null) || return 1
+    [[ $here != "$first" ]]
+}
+
+# A command that changes nothing, with a time limit; its output in REPLY.
+# Returns 1, with why it failed in REPLY; its exit code is in ASK_RC
+ask() {
+    ASK_RC=0
+    REPLY=$(timeout -k 2 "$STEP_LIMIT" "$@" 2>&1) || ASK_RC=$?
+    case "$ASK_RC" in
+        0) return 0 ;;
+        124 | 137) REPLY="no answer within $STEP_LIMIT seconds" ;;
+        *)
+            REPLY=${REPLY##*$'\n'}
+            REPLY="${REPLY:-no message}, exit code $ASK_RC"
+            ;;
+    esac
+    return 1
+}
+
+openvpn_runs() {
+    local dir arg prev
+    for dir in "$PROC_DIR"/[0-9]*; do
+        [[ $(cat "$dir/comm" 2> /dev/null) == openvpn ]] || continue
+        prev=""
+        while IFS= read -r -d '' arg; do
+            [[ $prev == --config && $arg == "$SESSION_DIR/profile.ovpn" ]] && return 0
+            # Older versions ran it with the user's own profile
+            [[ $prev == --writepid && $arg == "$OPENVPN_PID_FILE" ]] && return 0
+            prev=$arg
+        done 2> /dev/null < "$dir/cmdline"
+    done
+    return 1
+}
+
+check_firewall() {
+    local tool kill_switch=0 guards=0 all="" names
+    for tool in iptables ip6tables; do
+        # Without IPv6 there is nothing to read, and ip6tables fails
+        [[ $tool == iptables || -d $IPV6_DIR ]] || continue
+        if ! ask "$tool" -w 5 -S; then
+            REASONS+=("The firewall can't be read ($tool: $REPLY), so the kill switch may be on. After a kernel update, restart the computer")
+            continue
+        fi
+        all+=$REPLY
+    done
+    # The rules may have been made by the other kind of iptables, before a
+    # switch. The legacy kind only when its table is loaded: asking loads it.
+    # A kernel without the nft kind makes that one fail: it has no rules then.
+    for tool in iptables ip6tables; do
+        if command -v "$tool-nft" > /dev/null; then
+            if ask "$tool-nft" -w 5 -S; then
+                all+=$REPLY
+            elif [[ $REPLY == "no answer"* ]]; then
+                REASONS+=("The firewall can't be read ($tool-nft: $REPLY), so the kill switch may be on. Try again, or restart the computer")
+            fi
+        fi
+        # /proc/net/ip_tables_names and ip6_tables_names
+        names=$LEGACY_TABLES
+        [[ $tool == iptables ]] || names+="6"
+        if grep -qsx filter "${names}_tables_names" && command -v "$tool-legacy" > /dev/null; then
+            if ask "$tool-legacy" -w 5 -S; then
+                all+=$REPLY
+            else
+                REASONS+=("The firewall can't be read ($tool-legacy: $REPLY), so the kill switch may be on. Try again, or restart the computer")
+            fi
+        fi
+    done
+    [[ $all != *VPN_KILL_SWITCH* ]] || kill_switch=1
+    [[ $all != *VPN_DNS_GUARD* && $all != *VPN_IPV6_GUARD* ]] || guards=1
+    if ((kill_switch)); then
+        REASONS+=("The kill switch is on. Run: vpn kill-switch off")
+    fi
+    if ((guards)); then
+        REASONS+=("The guards against DNS or IPv6 leaks are on. Run: vpn disconnect")
+    fi
+}
+
+check_dns_entry() {
+    command -v resolvconf > /dev/null || return 0
+    # Another resolvconf keeps no list that can be asked for
+    if ask resolvconf --version && [[ $REPLY != *openresolv* ]]; then
+        return 0
+    fi
+    # It exits with 2, without a word, when it has no entry at all
+    if ((ASK_RC == 0)) && { ask resolvconf -i || [[ $REPLY == "no message, exit code 2" ]]; }; then
+        if [[ " ${REPLY//$'\n'/ } " == *".protonvpn "* ]]; then
+            REASONS+=("The VPN's DNS is still set. Run: vpn cleanup")
+        fi
+    else
+        REASONS+=("resolvconf can't be read ($REPLY), so the VPN's DNS may still be set. Try again, or restart the computer")
+    fi
+}
+
+check_reconnect() {
+    # The reconnect holds its lock while everything else may be gone
+    if [[ -f $RECONNECT_LOCK && ! -L $RECONNECT_LOCK ]] && ! flock -n "$RECONNECT_LOCK" true 2> /dev/null; then
+        REASONS+=("The VPN is reconnecting. Run: vpn disconnect")
+    # Whatever its age: an attempt takes longer than the state stays current
+    elif watch_running && watch_state_load && [[ ${WATCH_STATE[state]} == reconnecting || ${WATCH_STATE[state]} == fallback ]]; then
+        REASONS+=("The VPN is reconnecting. Run: vpn disconnect")
+    # "any": the link comes after the record
+    elif session_record_load "$SESSION_DIR" any && session_setup_in_progress; then
+        REASONS+=("The VPN is connecting. Run: vpn disconnect")
+    fi
+}
+
+# Fill REASONS with everything that is on, or can't be checked
+find_reasons() {
+    REASONS=()
+    if openvpn_runs; then
+        REASONS+=("The VPN is connected (OpenVPN). Run: vpn disconnect")
+    fi
+    if ! ask ip -d -o link show; then
+        REASONS+=("The network can't be read (ip: $REPLY), so the VPN may be connected. Try again, or restart the computer")
+    elif grep -qE '^[0-9]+: wgproton0: .* wireguard ' <<< "$REPLY"; then
+        REASONS+=("The VPN is connected (WireGuard). Run: vpn disconnect")
+    fi
+    check_firewall
+    check_dns_entry
+    check_reconnect
+}
+
+print_reasons() {
+    printf -- '- %s\n' "${REASONS[@]}"
+}
+
+check_removal() {
+    in_chroot && return 0
+    find_reasons
+    ((${#REASONS[@]})) || return 0
+    echo "protonvpn-manager can't be removed now:"
+    print_reasons
+    echo "Then remove the package again. If that doesn't help: vpn cleanup"
+    return 1
+}
+
+in_use() {
+    find_reasons
+    ((${#REASONS[@]})) || return 0
+    print_reasons
+    return 1
+}
+
+# === INSTALL, UPDATE, REMOVE ===
+
+# vpn-setup's functions use sudo, and ask some programs directly: here they
+# are root already, and nothing may take longer than STEP_LIMIT
+limit_commands() {
+    sudo() { timeout -k 2 "$STEP_LIMIT" "$@"; }
+    local program
+    for program in nmcli resolvconf ip pacman pgrep; do
+        # Only what is there: vpn-setup asks with command -v
+        if command -v "$program" > /dev/null; then
+            eval "$program() { timeout -k 2 \"\$STEP_LIMIT\" $program \"\$@\"; }"
+        fi
+    done
+}
+
+pre_remove() {
+    local target kind dropin_gone=0
+    if ((!SETUP_OFFLINE)); then
+        timeout -k 5 "$WATCH_STOP_LIMIT" "$steps_dir/vpn-tunnel-watch" stop || log_warning "The watcher for lost connections could not be stopped"
+    fi
+    if [[ -e $SYSTEM_CONF || -L $SYSTEM_CONF ]] && ! sudo rm -f "$SYSTEM_CONF"; then
+        log_warning "Could not remove $SYSTEM_CONF"
+    fi
+    for target in "${SETUP_HOOK_TARGETS[@]}"; do
+        if package_link "$target"; then
+            kind=hook
+        elif [[ -e $target || -L $target ]]; then
+            ! pacman_owns "$target" || continue
+            kind=$(old_hook_kind "$target")
+        else
+            continue
+        fi
+        case "$kind" in
+            hook)
+                if sudo rm -f "$target"; then
+                    log_info "Removed: $target"
+                    [[ $target != "$NM_CONF_DIR/$NM_DNS_DROPIN" ]] || dropin_gone=1
+                else
+                    log_warning "Could not remove $target"
+                fi
+                ;;
+            other) log_warning "Kept: $target (not a version this tool had)" ;;
+        esac
+    done
+    if ((dropin_gone && !SETUP_OFFLINE)); then
+        release_nm_dns
+    fi
+    if grep -q '^program ' <<< "$(list_old_copies)"; then
+        echo "install.sh's copy in /usr/""local is still there, without its hooks and settings. In the source directory, run ./install.sh to use it, or ./uninstall.sh to remove it."
+    fi
+    echo "Your profiles, credentials and settings stay in ~/.config/vpn, and logs in ~/.local/state/vpn."
+    if command -v tailscale > /dev/null; then
+        echo "If Tailscale's names don't work any more: sudo tailscale set --accept-dns=true"
+    fi
+    return 0
+}
+
+# Name the copies install.sh or somebody left. Returns 1 when there are none
+tell_old_copies() {
+    local old
+    old=$(list_old_copies | grep -v '^other ')
+    [[ -n $old ]] || return 1
+    echo "Older copies of this tool are still there, and run instead of the package's:"
+    sed 's/^[a-z]* /  /' <<< "$old"
+    echo "With the VPN off, run: /usr/bin/vpn setup --remove-old"
+}
+
+post_install() {
+    tell_old_copies && return 0
+    if [[ $(list_old_copies) == *" $OLD_PREFIX/bin/vpn"* ]]; then
+        echo "$OLD_PREFIX/bin/vpn is not this package's, and plain vpn runs it. To set the VPN up, run as your own user: /usr/bin/vpn setup"
+    else
+        echo "To set the VPN up, run as your own user: vpn setup"
+    fi
+}
+
+# The DNS settings are a link into the package: whether an update changes
+# them can only be seen from before it
+pre_upgrade() {
+    if package_link "$NM_CONF_DIR/$NM_DNS_DROPIN"; then
+        sudo rm -f "$UPGRADE_NOTE"
+        (set -C && sha256sum < "$NM_CONF_DIR/$NM_DNS_DROPIN" > "$UPGRADE_NOTE")
+    fi
+    return 0
+}
+
+post_upgrade() {
+    if [[ -f $UPGRADE_NOTE && ! -L $UPGRADE_NOTE ]]; then
+        if package_link "$NM_CONF_DIR/$NM_DNS_DROPIN" && ((!SETUP_OFFLINE)) && nm_running &&
+            [[ $(sha256sum < "$NM_CONF_DIR/$NM_DNS_DROPIN") != "$(< "$UPGRADE_NOTE")" ]]; then
+            sudo nmcli general reload conf || log_warning "NetworkManager did not reload its config. Run: sudo nmcli general reload conf"
+        fi
+        sudo rm -f "$UPGRADE_NOTE"
+    fi
+    renew_known_hooks || true
+    tell_old_copies || true
+}
+
+# === MAIN ===
+main() {
+    if ((EUID != 0)); then
+        echo "package-steps: must run as root" >&2
+        exit 2
+    fi
+    umask 022
+    # shellcheck source=src/vpn-utils
+    source "$steps_dir/vpn-utils" || exit 2
+    # shellcheck source=src/vpn-setup
+    source "$steps_dir/vpn-setup" || exit 2
+    # shellcheck disable=SC2034  # read by vpn-setup
+    in_chroot && SETUP_OFFLINE=1
+    limit_commands
+    case "$1" in
+        check-removal) check_removal ;;
+        in-use) in_use ;;
+        pre-remove | post-install | pre-upgrade | post-upgrade) "${1/-/_}" ;;
+        *) usage ;;
+    esac
+}
+
+case "${1:-}" in
+    check-removal | in-use | pre-remove | post-install | pre-upgrade | post-upgrade)
+        [[ $# -eq 1 ]] || usage
+        rc=0
+        env -i PATH="$STEPS_PATH" LC_ALL=C HOME=/nonexistent \
+            timeout -k 5 "$WHOLE_LIMIT" /bin/bash -p "$steps_dir/package-steps" --limited "$1" || rc=$?
+        if ((rc == 124 || rc == 137)); then
+            echo "protonvpn-manager: $1 took longer than $WHOLE_LIMIT seconds and was stopped."
+            case "$1" in
+                check-removal) echo "The package is not removed. Run: vpn disconnect. Then try again." ;;
+                pre-remove) echo "Some of its files may still be in /etc. If names don't resolve, run: sudo nmcli general reload dns-full" ;;
+            esac
+        fi
+        exit "$rc"
+        ;;
+    --limited)
+        [[ $# -eq 2 ]] || usage
+        main "$2"
+        ;;
+    *) usage ;;
+esac

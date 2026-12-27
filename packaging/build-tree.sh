@@ -32,9 +32,7 @@ for i in "${!FILE_SOURCE[@]}"; do
         exit 1
     fi
     install -D -m "${FILE_MODE[i]}" "$source_dir/$from" "$dest$to"
-    # The entries of a PATH first: the package's directory doesn't belong there
-    sed -i -E -e 's#/usr/local/sbin:/usr/local/bin:##g' \
-        -e 's#/usr/local/(lib/protonvpn-manager|bin)([^A-Za-z0-9_.-]|$)#/usr/lib/protonvpn-manager\2#g' "$dest$to"
+    package_paths "$dest$to"
     if grep -Hn '/usr/local' "$dest$to" >&2; then
         echo "Error: $from still names /usr/local" >&2
         exit 1

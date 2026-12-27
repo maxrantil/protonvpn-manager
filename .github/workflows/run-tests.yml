@@ -83,6 +83,24 @@ jobs:
           chown -R builder: .
           runuser -u builder -- ./scripts/test-package.sh
 
+  # Old copies are recognised by checksum (#167): every version in the
+  # history has to be in packaging/known-files.sha256 and known-headers
+  known-files:
+    name: Known Versions Listed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Compare the lists with the history
+        run: ./scripts/update-known-files.sh --check
+
   # Coverage (#169): the same suite under kcov, limited to src/. Advisory:
   # it never fails the PR; the figure goes to the job summary and the HTML
   # report is an artifact. kcov comes from apt when the runner image has it,
