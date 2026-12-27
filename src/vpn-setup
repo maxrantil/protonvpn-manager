@@ -13,7 +13,7 @@ if [[ $SETUP_DIR == */usr/lib/protonvpn-manager ]]; then
     SETUP_SOURCE="${SETUP_DIR%/lib/protonvpn-manager}/share/protonvpn-manager/etc"
     SETUP_UNDO="vpn setup --no-nm-dns"
 fi
-CONFIG_DIR="${VPN_CONFIG_DIR:-$HOME/.config/vpn}"
+CONFIG_DIR="${VPN_CONFIG_DIR:-${HOME:-}/.config/vpn}"
 
 # Root-owned system config: tells root-run hooks which user's VPN to manage
 # (they refuse to guess when several users are logged in), and keeps the
@@ -42,6 +42,21 @@ VPN_DNS_ENTRY="tun0.protonvpn"
 RECONNECT_HOOK="50-vpn-reconnect"
 SLEEP_HOOK="50-vpn-sleep"
 ELOGIND_DIR="/etc/elogind"
+
+# Every place a hook or the DNS settings can be active
+SETUP_HOOK_TARGETS=(
+    "$NM_DISPATCHER_DIR/$DNS_REPAIR_HOOK"
+    "$NM_CONF_DIR/$NM_DNS_DROPIN"
+    "$NM_DISPATCHER_DIR/$SERVER_ROUTE_HOOK"
+    "$NM_DISPATCHER_DIR/$RECONNECT_HOOK"
+    "$ELOGIND_DIR/system-sleep/$SLEEP_HOOK"
+    "/usr/lib/elogind/system-sleep/$SLEEP_HOOK"
+)
+# Where install.sh puts the commands. Written so that building the package
+# doesn't change it to the package's own directory
+OLD_PREFIX="/usr/"local
+# In a chroot (package-steps): nothing that runs is asked or reloaded
+SETUP_OFFLINE=0
 
 # What the DNS steps leave for setup_system_config to note, and whether a step
 # of the system's part failed (install.sh goes on, vpn setup exits with 1)
@@ -248,7 +263,6 @@ install_nm_dns() {
 # rc-manager=resolvconf the user set stays theirs); never fails the installer.
 uninstall_nm_dns() {
     local dropin="$NM_CONF_DIR/$NM_DNS_DROPIN" hook="$NM_DISPATCHER_DIR/$DNS_REPAIR_HOOK"
-    local tunnel="${VPN_DNS_ENTRY%%.*}"
     NM_DNS_NOTE=off
     if [[ -e $NM_DISPATCHER_DIR/$SERVER_ROUTE_HOOK ]]; then
         log_info "Kept: $NM_DISPATCHER_DIR/$SERVER_ROUTE_HOOK (not part of the DNS setup; uninstall.sh removes it)"
@@ -272,6 +286,12 @@ uninstall_nm_dns() {
         return 0
     fi
     log_info "Removed: $dropin and $hook"
+    release_nm_dns
+}
+
+# With the drop-in gone: give resolv.conf back to NetworkManager
+release_nm_dns() {
+    local tunnel="${VPN_DNS_ENTRY%%.*}"
     # resolv.conf is only touched once NetworkManager runs its own DNS again
     if ! command -v nmcli &> /dev/null || ! sudo nmcli general reload conf; then
         if nm_running; then
@@ -392,12 +412,13 @@ EOF
 
 setup_usage() {
     cat << 'EOF'
-Usage: vpn setup [--no-nm-dns | --status | --enable HOOK | --disable HOOK]
+Usage: vpn setup [--no-nm-dns | --status | --enable HOOK | --disable HOOK | --remove-old]
   (no option)       set up what the tool needs; asks nothing, and can be run again
   --no-nm-dns       the same without the NetworkManager DNS setup (and undo it)
   --status          show what is set up, what is not, and why
   --enable HOOK     turn an opt-in hook on: reconnect or sleep
   --disable HOOK    turn it off again
+  --remove-old      with the package: remove install.sh's copy of this tool
   reconnect: NetworkManager events bring a lost VPN back
   sleep:     the VPN is disconnected before a suspend (elogind)
 EOF
@@ -470,6 +491,188 @@ disable_hook() {
     fi
 }
 
+# === OLD COPIES (from install.sh or put there by hand, next to the package) ===
+
+# Is $1 a link to one of the package's own files?
+package_link() {
+    [[ -L $1 && ($(readlink "$1") == "${SETUP_SOURCE%/etc}"/* || $(readlink "$1") == "$SETUP_DIR"/*) ]]
+}
+
+# pacman says no with 1; when it can't say, the file counts as its
+pacman_owns() {
+    local rc=0
+    command -v pacman > /dev/null || return 1
+    pacman -Qqo -- "$1" > /dev/null 2>&1 || rc=$?
+    ((rc != 1))
+}
+
+# Print "hook" for a version of the hook or DNS settings $1 this tool had,
+# "other" for anything else. The package's own links don't come here
+old_hook_kind() {
+    local sum
+    if [[ -f $1 && ! -L $1 ]] && sum=$(sha256sum 2> /dev/null < "$1") &&
+        grep -qxF "${sum%% *}  ${1##*/}" "${SETUP_SOURCE%/etc}/known-files.sha256"; then
+        echo hook
+    else
+        echo other
+    fi
+}
+
+# Print "<kind> <path>" for each old copy: program (this tool's, by name and
+# header), hook (a version it had) or other (kept). Reads only.
+list_old_copies() {
+    local headers="${SETUP_SOURCE%/etc}/known-headers" dir name path header
+    [[ $SETUP_LAYOUT == package ]] || return 0
+    for dir in "$OLD_PREFIX/bin" "$OLD_PREFIX/lib/protonvpn-manager"; do
+        [[ -d $dir ]] || continue
+        while IFS= read -r name; do
+            path="$dir/$name"
+            [[ -e $path || -L $path ]] || continue
+            ! pacman_owns "$path" || continue
+            header=""
+            if [[ -f $path && ! -L $path ]]; then
+                header=$(sed -n '1,4{/^# ABOUTME: /{p;q}}' "$path" 2> /dev/null) || header=""
+            fi
+            if [[ -n $header ]] && grep -qxF "$name|$header" "$headers"; then
+                echo "program $path"
+            else
+                echo "other $path"
+            fi
+        done < <(cut -d'|' -f1 "$headers" | sort -u)
+    done
+    for path in "${SETUP_HOOK_TARGETS[@]}"; do
+        [[ -e $path || -L $path ]] || continue
+        if ! package_link "$path" && ! pacman_owns "$path"; then
+            echo "$(old_hook_kind "$path") $path"
+        fi
+    done
+}
+
+# What is wrong with keeping $1, a file list_old_copies calls "other".
+# Prints nothing when it does no harm
+kept_problem() {
+    local problem=""
+    case "$1" in
+        "$OLD_PREFIX/bin/vpn") problem="plain vpn runs it instead of the package's" ;;
+        "${SETUP_HOOK_TARGETS[0]%/*}"/* | */system-sleep/*)
+            if grep -qsE "$OLD_PREFIX/(bin|lib/protonvpn-manager)(/vpn-|\"?\$)" "$1" && [[ ! -e $OLD_PREFIX/bin/vpn-utils ]]; then
+                problem="it calls install.sh's programs, which are gone, so it no longer works"
+            fi
+            if [[ ${1##*/} == "$SERVER_ROUTE_HOOK" ]]; then
+                problem+="${problem:+; }the package's own is not used while it is there"
+            fi
+            ;;
+    esac
+    echo "$problem"
+}
+
+# Turn the hooks and DNS settings that are copies of a version this tool had
+# into links to the package's; what was on stays on. 41-vpn-server-route is
+# removed: the package's own is active by itself.
+# Returns 1 when one could not be renewed; SETUP_FAILED also counts a reload.
+renew_known_hooks() {
+    local target src reload=0 rc=0
+    for target in "${SETUP_HOOK_TARGETS[@]}"; do
+        if [[ ! -e $target ]] || package_link "$target" || pacman_owns "$target"; then
+            continue
+        fi
+        [[ $(old_hook_kind "$target") == hook ]] || continue
+        case "$target" in
+            */dispatcher.d/*) src="NetworkManager/dispatcher.d/${target##*/}" ;;
+            */conf.d/*) src="NetworkManager/conf.d/${target##*/}" ;;
+            *) src="elogind/system-sleep/${target##*/}" ;;
+        esac
+        if [[ ${target##*/} == "$SERVER_ROUTE_HOOK" ]]; then
+            if sudo rm -f "$target"; then
+                log_info "Removed: $target (the package has its own)"
+                continue
+            fi
+        else
+            if [[ $target == "$NM_CONF_DIR"/* ]] && ! cmp -s "$SETUP_SOURCE/$src" "$target"; then
+                reload=1
+            fi
+            # An old version, as expected: no word about the difference
+            if install_setup_file 755 "$src" "$target" 2> /dev/null; then
+                log_info "Now the package's: $target"
+                continue
+            fi
+        fi
+        SETUP_FAILED=1
+        rc=1
+        log_warning "Could not renew $target. Try again with: /usr/bin/vpn setup --remove-old"
+    done
+    if ((reload && !SETUP_OFFLINE)) && nm_running && ! sudo nmcli general reload conf; then
+        SETUP_FAILED=1
+        log_warning "NetworkManager did not reload its config. Run: sudo nmcli general reload conf"
+    fi
+    return "$rc"
+}
+
+# vpn setup --remove-old
+remove_old_copies() {
+    local old reasons kind path rc=0 watcher="$OLD_PREFIX/lib/protonvpn-manager/vpn-tunnel-watch"
+    if [[ $SETUP_LAYOUT != package ]]; then
+        log_error "This is install.sh's copy: only the package's vpn setup can remove it. To remove it without the package, run ./uninstall.sh in the source directory"
+        return 1
+    fi
+    old=$(list_old_copies)
+    if [[ -z $old ]]; then
+        log_info "No old copies found"
+        return 0
+    fi
+    # Read as root: the firewall, and a reconnect's lock
+    reasons=$(sudo "$SETUP_DIR/package-steps" in-use) || rc=$?
+    if ((rc != 0)); then
+        log_error "Nothing is removed while the VPN is in use, or when that can't be checked:"
+        echo "${reasons:-- the check did not run (exit code $rc)}" >&2
+        return 1
+    fi
+    # The old watcher, with its own stop: the package's doesn't know it.
+    # Root runs it only when root alone can have written it
+    if grep -qxF "program $watcher" <<< "$old"; then
+        if is_root_private "${watcher%/*}" && is_root_private "$watcher"; then
+            if ! sudo "$watcher" stop; then
+                log_error "The old watcher for lost connections could not be stopped. Nothing is removed. Run: vpn cleanup. Then try again"
+                return 1
+            fi
+        elif watch_running; then
+            log_error "A watcher for lost connections runs, and others than root can change $watcher, so it is not run to stop it. Nothing is removed. Restart the computer, then try again"
+            return 1
+        fi
+    fi
+    # The hooks before the programs they call
+    if ! renew_known_hooks; then
+        log_error "install.sh's programs stay, because a hook still calls them: see the warnings above"
+        return 1
+    fi
+    while read -r kind path; do
+        case "$kind" in
+            program)
+                if sudo rm -f -- "$path"; then
+                    log_info "Removed: $path"
+                else
+                    SETUP_FAILED=1
+                    log_warning "Could not remove $path"
+                fi
+                ;;
+        esac
+    done <<< "$old"
+    # With the programs gone, so that it can say what no longer works
+    while read -r kind path; do
+        [[ $kind == other ]] || continue
+        reasons=$(kept_problem "$path")
+        log_warning "Kept: $path (changed, or not this tool's)${reasons:+: $reasons}. If you don't need it: sudo rm $path"
+    done <<< "$old"
+    if [[ -d ${watcher%/*} ]]; then
+        sudo rmdir "${watcher%/*}" 2> /dev/null || true
+    fi
+    if ((SETUP_FAILED)); then
+        log_error "Not everything is done: see the warnings above"
+        return 1
+    fi
+    echo "Open a new terminal, or run: hash -r"
+}
+
 # Profiles in the config folder (OpenVPN and WireGuard)
 setup_profile_count() {
     find "$CONFIG_DIR/locations" -maxdepth 3 -xtype f \( -name '*.ovpn' -o -name '*.conf' \) 2> /dev/null | wc -l
@@ -540,6 +743,7 @@ setup_main() {
         0:) ;;
         1:--no-nm-dns) nm_dns=off ;;
         1:--status) action=status ;;
+        1:--remove-old) action=remove_old ;;
         1:-h | 1:--help | 1:help)
             setup_usage
             return 0
@@ -561,6 +765,7 @@ setup_main() {
     fi
     case "$action" in
         status) setup_status ;;
+        remove_old) remove_old_copies ;;
         enable | disable) "${action}_hook" "$hook" ;;
         setup)
             if [[ $SETUP_LAYOUT != package ]]; then

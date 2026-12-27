@@ -42,4 +42,9 @@ file etc/NetworkManager/conf.d/protonvpn-manager-dns.conf 644  /etc/NetworkManag
 file etc/NetworkManager/dispatcher.d/50-vpn-reconnect   755  -                                                          /usr/share/protonvpn-manager/etc/NetworkManager/dispatcher.d/50-vpn-reconnect setup
 file etc/elogind/system-sleep/50-vpn-sleep              755  -                                                          /usr/share/protonvpn-manager/etc/elogind/system-sleep/50-vpn-sleep       setup
 
+# Only the package's: what pacman runs, and how it recognises old copies
+file packaging/package-steps                            755  -                                                          /usr/lib/protonvpn-manager/package-steps                                 always
+file packaging/known-files.sha256                       644  -                                                          /usr/share/protonvpn-manager/known-files.sha256                          always
+file packaging/known-headers                            644  -                                                          /usr/share/protonvpn-manager/known-headers                               always
+
 file LICENSE                                            644  -                                                          /usr/share/licenses/protonvpn-manager/LICENSE                            always

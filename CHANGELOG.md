@@ -342,6 +342,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "server(s)": the latency check, the OpenVPN processes and WireGuard interface
   found when connecting, and the cleanup after a failed attempt. `vpn state
   clean` says "Run the command again." instead of "(run again)" (#420).
+- For the coming package: the script that lets pacman refuse a removal while
+  the VPN, the kill switch or a reconnect is on, and name what to run.
+  Removing takes the tool's own files out of `/etc` and gives DNS back to
+  NetworkManager.
+  `vpn setup --remove-old` removes the copy `install.sh` made. `vpn doctor`
+  warns about old copies, and about a sudo rule with another path (#167).
 - `vpn setup` is a real command. From the package it sets up NetworkManager's
   DNS, the hooks' user and the config folder, can be run again, and is undone
   with `--no-nm-dns`. `--status` shows what is set up and why not, and

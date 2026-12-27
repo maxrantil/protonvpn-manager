@@ -224,6 +224,8 @@ run_unit_tests() {
         unit/test_package_files.sh
         # vpn setup in both layouts, and the vpn forms of old commands
         unit/test_vpn_setup.sh
+        # What pacman runs around the package, and old copies
+        unit/test_package_steps.sh
         # Latency-based server selection tests
         unit/test_latency_selection.sh
         # Focused suites that used to exist without being run by anything

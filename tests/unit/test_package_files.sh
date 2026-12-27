@@ -41,7 +41,7 @@ echo "The list"
 bad=$(entries | awk 'NF != 6')
 check "every entry has six fields" "$bad" test -z "$bad" -a -n "$(entries)"
 want=$(cd "$PROJECT_ROOT" && find src etc -type f | sort)
-have=$(entries | awk '$1 == "file" && $2 != "LICENSE" {print $2}' | sort)
+have=$(entries | awk '$1 == "file" && $2 ~ "^(src|etc)/" {print $2}' | sort)
 check "every file in src/ and etc/ is listed, once" "$(diff <(echo "$want") <(echo "$have"))" test "$want" = "$have"
 bad=$(entries | awk '$1 == "file"' | while read -r _ src mode _; do
     [[ $(stat -c %a "$PROJECT_ROOT/$src") == "$mode" ]] || echo "$src"

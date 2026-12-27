@@ -1,0 +1,5 @@
+version=1
+protocol=openvpn
+interface=tun0
+started=1766000000
+state=up

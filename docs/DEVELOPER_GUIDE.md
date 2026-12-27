@@ -141,6 +141,13 @@ reads the list and refuses a line it doesn't understand.
   modes, output and `sudo` calls. After a change that is meant to alter that,
   run `UPDATE_RECORD=1 tests/unit/test_install_record.sh` and review the
   difference in git like code.
+- **After changing a hook or the DNS settings in `etc/`, or the ABOUTME line of
+  a command,** run `scripts/update-known-files.sh`. It adds the version to
+  `packaging/known-files.sha256` or `known-headers`, by which the package
+  recognises old copies. A test and CI fail when one is missing.
+- **`packaging/package-steps`** is for pacman to run as root (the finished
+  `PKGBUILD` will call it, #167). It looks up no user, reads no home
+  directory, and gives every command a time limit.
 - **`scripts/test-package.sh`** builds the package on Arch or Artix, and
   installs nothing. CI runs it too.
 

@@ -201,6 +201,23 @@ vpn setup --enable reconnect   # turn an opt-in hook on: reconnect or sleep
 vpn setup --disable reconnect  # and off again
 ```
 
+#### Moving from install.sh to the package
+
+There is no published package yet (#167). Once it is installed next to a copy
+from `install.sh`, plain `vpn` still runs that copy. With the VPN off, remove it
+with the package's command:
+
+```bash
+/usr/bin/vpn setup --remove-old
+hash -r
+```
+
+It removes the commands in `/usr/local` and turns the hooks and the DNS
+settings into links to the package's, so what was on stays on. Commands are
+recognised by their name and header, so your own changes to them go too. A hook
+or DNS setting you changed is named and kept. `/usr/bin/vpn doctor` warns while
+there is an old copy.
+
 ### Directory Structure After Installation
 
 ```text
@@ -1345,6 +1362,9 @@ the watcher too, for example in `/etc/sudoers.d/protonvpn-manager`:
 ```text
 youruser ALL=(root) NOPASSWD: /usr/local/lib/protonvpn-manager/vpn-tunnel-watch start, /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop
 ```
+
+With the package the path is `/usr/lib/protonvpn-manager/vpn-tunnel-watch`.
+`vpn doctor` warns when your rule names another path than the installed one.
 
 **Upgrading with `50-vpn-reconnect` installed:** since #376 the hook loads
 `/usr/local/bin/vpn-recovery`. Run `./install.sh`, then reinstall the hook by

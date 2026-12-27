@@ -57,6 +57,8 @@ CHECKS=(
     "dns"
     "state_files"
     "setup"
+    "old_copies"
+    "sudoers"
 )
 
 # Check metadata
@@ -69,6 +71,8 @@ declare -A CHECK_NAMES=(
     ["dns"]="DNS Leak Protection"
     ["state_files"]="The Tool's Files"
     ["setup"]="Setup"
+    ["old_copies"]="Old Copies"
+    ["sudoers"]="Sudo Rule"
 )
 
 # Exit codes
@@ -131,6 +135,8 @@ Categories:
   dns       - DNS leak protection (DNS guard, resolv.conf on the VPN's DNS)
   state     - The tool's files (problems in what vpn state lists)
   setup     - The system settings vpn setup or install.sh makes
+  old       - Copies of this tool from install.sh, next to the package
+  sudoers   - A sudo rule of your own for the watcher, if there is one
 EOF
 }
 
@@ -469,6 +475,50 @@ check_setup() {
     esac
 }
 
+# Copies from install.sh next to the package: plain vpn runs them
+check_old_copies() {
+    local all old kept=""
+    # In a subshell: vpn-setup has its own functions and settings
+    if ! all=$(source "$VPN_DIR/vpn-setup" 2> /dev/null && list_old_copies); then
+        store_check_result "old_copies" "INFO" "skipped (vpn-setup can't be used)"
+        return 0
+    fi
+    old=$(sed -n -E 's/^(program|hook) /  /p' <<< "$all")
+    # Changed files are the user's: named only when they do harm
+    kept=$(source "$VPN_DIR/vpn-setup" 2> /dev/null && while read -r kind path; do
+        [[ $kind == other ]] || continue
+        problem=$(kept_problem "$path")
+        [[ -z $problem ]] || echo "  $path: $problem"
+    done <<< "$all") || kept=""
+    if [[ -n $old ]]; then
+        old="used instead of the package's:\n$old\n  Fix, with the VPN off: /usr/bin/vpn setup --remove-old"
+    fi
+    if [[ -n $kept ]]; then
+        old+="${old:+\n}not this tool's, or changed:\n$kept"
+    fi
+    if [[ -n $old ]]; then
+        store_check_result "old_copies" "WARN" "$old"
+    else
+        store_check_result "old_copies" "PASS" "none found"
+    fi
+}
+
+# A sudo rule for the watcher (README) has to name where it is installed:
+# otherwise a lost connection is not recovered. Asks no password
+check_sudoers() {
+    local watcher=/usr/local/lib/protonvpn-manager/vpn-tunnel-watch rules other
+    if ! rules=$(sudo -n -l 2> /dev/null); then
+        store_check_result "sudoers" "INFO" "skipped (sudo asks for a password)"
+        return 0
+    fi
+    other=$(grep -oE '/[^ ,]*/vpn-tunnel-watch' <<< "$rules" | sort -u) || other=""
+    if [[ -n $other ]] && ! grep -qxF "$watcher" <<< "$other"; then
+        store_check_result "sudoers" "WARN" "your sudo rule names ${other//$'\n'/, }\n  Fix: change it to $watcher"
+    else
+        store_check_result "sudoers" "PASS" "no rule with another path found"
+    fi
+}
+
 # Display check result
 display_check_result() {
     local check_name="$1"
@@ -647,6 +697,12 @@ run_diagnostics() {
                 ;;
             "setup")
                 check_setup
+                ;;
+            "old_copies")
+                check_old_copies
+                ;;
+            "sudoers")
+                check_sudoers
                 ;;
         esac
 

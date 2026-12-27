@@ -127,10 +127,10 @@ run_doctor() {
 
 expect_complete_run() {
 	local name="$1"
-	if [[ $OUT == *"[8/8]"* && $OUT == *"Diagnostic Summary"* ]]; then
-		test_pass "$name: all 8 checks and the summary are printed"
+	if [[ $OUT == *"[10/10]"* && $OUT == *"Diagnostic Summary"* ]]; then
+		test_pass "$name: all 10 checks and the summary are printed"
 	else
-		test_fail "$name: all 8 checks and the summary are printed" "rc=$RC; last lines:\n$(tail -5 <<< "$OUT")"
+		test_fail "$name: all 10 checks and the summary are printed" "rc=$RC; last lines:\n$(tail -5 <<< "$OUT")"
 	fi
 }
 
