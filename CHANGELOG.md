@@ -342,6 +342,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "server(s)": the latency check, the OpenVPN processes and WireGuard interface
   found when connecting, and the cleanup after a failed attempt. `vpn state
   clean` says "Run the command again." instead of "(run again)" (#420).
+- `uninstall.sh` removes everything also when temporary files of the tool, or
+  profiles or credentials in the source directory, are there. Before, it
+  disconnected the VPN and then stopped without a message. It now ends with
+  exit code 0, or names what it could not remove. When the VPN can't be
+  disconnected it removes nothing, because the kill switch is then still on.
+  Its backup of credentials can be read by the user only (#431).
 - One list, `packaging/files`, says what is installed and where. `install.sh`
   and `uninstall.sh` read it and do what they did before, and a pacman package
   can be built from it (not published yet). `install.sh` stops when that

@@ -874,7 +874,7 @@ exit code 1
 
 ##### uninstall
 $ uninstall.sh
-exit code 1
+exit code 0
   |
   | ╔═══════════════════════════════════════════════════════════╗
   | ║              VPN Management System Uninstaller            ║
@@ -886,8 +886,9 @@ exit code 1
   | [WARNING] This will remove the VPN Management System and all its components.
   | [INFO] The following will be removed:
   |   • VPN scripts and utilities
-  |   • Configuration files (except credentials)
-  |   • Log files and caches
+  |   • The settings of install.sh in /etc (not the NetworkManager DNS setup)
+  |   • Temporary files in /tmp
+  | [INFO] The VPN is disconnected first, and the kill switch turned off.
   |
   | [INFO] The following will be preserved:
   |   • Your ProtonVPN configuration files (*.ovpn)
@@ -896,6 +897,7 @@ exit code 1
   |
   |
   | [INFO] Ensuring VPN is disconnected...
+  | Kill switch disabled
   | [SUCCESS] VPN disconnected
   | [INFO] Cleaning up temporary files...
   | [INFO] No temporary files to clean up
@@ -919,7 +921,31 @@ exit code 1
   |   • libnotify
   |   • iproute2
   | [INFO] Running post-uninstall verification...
-  | [ERROR] ✗ VPN directory still exists: <source>
+  | [SUCCESS] ✓ Installed files removed
+  | [SUCCESS] ✓ No OpenVPN processes running
+  | [SUCCESS] ✓ Temporary files cleaned up
+  | [SUCCESS] All post-uninstall verification checks passed
+  |
+  | ╔═══════════════════════════════════════════════════════════╗
+  | ║                  Uninstallation Complete!                ║
+  | ╚═══════════════════════════════════════════════════════════╝
+  |
+  | [SUCCESS] VPN Management System has been uninstalled successfully!
+  |
+  | What was removed:
+  | • VPN management scripts and utilities
+  | • /etc/protonvpn-manager.conf and the 41-vpn-server-route hook
+  | • Temporary files in /tmp
+  |
+  | What was preserved:
+  | • System packages (openvpn, curl, etc.)
+  | • Your profiles, credentials and settings in ~/.config/vpn, and logs in ~/.local/state/vpn
+  | • The NetworkManager DNS setup; undo it with: ./install.sh --uninstall-nm-dns
+  |
+  | [INFO] To completely remove system packages, see the package removal suggestions above
+  |
+  | [INFO] Thank you for using the VPN Management System!
+  > sudo -v
   > vpn disconnect
   > sudo rm -f /usr/local/bin/vpn
   > sudo rm -f /usr/local/bin/vpn-manager
@@ -976,7 +1002,7 @@ files:
 
 ##### uninstall-with-temporary-files
 $ uninstall.sh
-exit code 1
+exit code 0
   |
   | ╔═══════════════════════════════════════════════════════════╗
   | ║              VPN Management System Uninstaller            ║
@@ -988,8 +1014,9 @@ exit code 1
   | [WARNING] This will remove the VPN Management System and all its components.
   | [INFO] The following will be removed:
   |   • VPN scripts and utilities
-  |   • Configuration files (except credentials)
-  |   • Log files and caches
+  |   • The settings of install.sh in /etc (not the NetworkManager DNS setup)
+  |   • Temporary files in /tmp
+  | [INFO] The VPN is disconnected first, and the kill switch turned off.
   |
   | [INFO] The following will be preserved:
   |   • Your ProtonVPN configuration files (*.ovpn)
@@ -998,9 +1025,79 @@ exit code 1
   |
   |
   | [INFO] Ensuring VPN is disconnected...
+  | Kill switch disabled
   | [SUCCESS] VPN disconnected
   | [INFO] Cleaning up temporary files...
+  | [SUCCESS] Removed 1 temporary files
+  | [INFO] Backing up user data...
+  | [SUCCESS] Created backup directory: /home/vpn-backup-<time>
+  | [INFO] No user data found to backup
+  | [INFO] Removing installed components...
+  | [SUCCESS] Removed 20 installed file(s)
+  | [INFO] Source directory kept: <source> (delete it manually if you no longer need it)
+  | [SUCCESS] Removed /etc/NetworkManager/dispatcher.d/41-vpn-server-route
+  | [INFO] Checking for package removal options...
+  | [INFO] The following packages could be removed if no longer needed:
+  |   • openvpn
+  |
+  | [WARNING] To remove these packages manually, run:
+  |   sudo pacman -Rs openvpn
+  |
+  | [INFO] The following packages are commonly used by other applications and were kept:
+  |   • curl
+  |   • bc
+  |   • libnotify
+  |   • iproute2
+  | [INFO] Running post-uninstall verification...
+  | [SUCCESS] ✓ Installed files removed
+  | [SUCCESS] ✓ No OpenVPN processes running
+  | [WARNING] ✗ Some temporary files may still exist
+  | [WARNING] Post-uninstall verification found 1 issues
+  | [INFO] These issues may require manual cleanup
+  |
+  | ╔═══════════════════════════════════════════════════════════╗
+  | ║                  Uninstallation Complete!                ║
+  | ╚═══════════════════════════════════════════════════════════╝
+  |
+  | [SUCCESS] VPN Management System has been uninstalled successfully!
+  |
+  | What was removed:
+  | • VPN management scripts and utilities
+  | • /etc/protonvpn-manager.conf and the 41-vpn-server-route hook
+  |
+  | What was preserved:
+  | • System packages (openvpn, curl, etc.)
+  | • Your profiles, credentials and settings in ~/.config/vpn, and logs in ~/.local/state/vpn
+  | • The NetworkManager DNS setup; undo it with: ./install.sh --uninstall-nm-dns
+  |
+  | [INFO] To completely remove system packages, see the package removal suggestions above
+  |
+  | [INFO] Thank you for using the VPN Management System!
+  > sudo -v
   > vpn disconnect
+  > sudo rm -f /usr/local/bin/vpn
+  > sudo rm -f /usr/local/bin/vpn-manager
+  > sudo rm -f /usr/local/bin/vpn-connector
+  > sudo rm -f /usr/local/bin/vpn-error-handler
+  > sudo rm -f /usr/local/bin/vpn-utils
+  > sudo rm -f /usr/local/bin/vpn-recovery
+  > sudo rm -f /usr/local/bin/vpn-colors
+  > sudo rm -f /usr/local/bin/vpn-validators
+  > sudo rm -f /usr/local/bin/best-vpn-profile
+  > sudo rm -f /usr/local/bin/vpn-doctor
+  > sudo rm -f /usr/local/bin/vpn-kill-switch
+  > sudo rm -f /usr/local/bin/temp-file-manager
+  > sudo rm -f /usr/local/bin/vpn-quarantine
+  > sudo rm -f /usr/local/bin/vpn-throughput
+  > sudo rm -f /usr/local/bin/vpn-speedtest
+  > sudo rm -f /usr/local/bin/vpn-wireguard
+  > sudo rm -f /usr/local/bin/vpn-state
+  > sudo /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop
+  > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
+  > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-dns-update
+  > sudo rmdir /usr/local/lib/protonvpn-manager
+  > sudo rm -f /etc/protonvpn-manager.conf
+  > sudo rm -f /etc/NetworkManager/dispatcher.d/41-vpn-server-route
 files:
   drwxr-xr-x /etc
   drwxr-xr-x /etc/NetworkManager
@@ -1011,10 +1108,6 @@ files:
   -rw-r--r-- /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf = etc/NetworkManager/conf.d/protonvpn-manager-dns.conf
   drwxr-xr-x /etc/NetworkManager/dispatcher.d
   -rwxr-xr-x /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair = etc/NetworkManager/dispatcher.d/40-vpn-dns-repair
-  -rwxr-xr-x /etc/NetworkManager/dispatcher.d/41-vpn-server-route = etc/NetworkManager/dispatcher.d/41-vpn-server-route
-  -rw-r--r-- /etc/protonvpn-manager.conf
-      # ProtonVPN Manager - user whose VPN the system hooks manage
-      VPN_USER=tester
   -rw-r--r-- /etc/resolv.conf
       nameserver 192.0.2.53
   drwxr-xr-x /home
@@ -1033,29 +1126,276 @@ files:
   drwxr-xr-x /usr
   drwxr-xr-x /usr/local
   drwxr-xr-x /usr/local/bin
-  -rwxr-xr-x /usr/local/bin/best-vpn-profile = src/best-vpn-profile
-  -rwxr-xr-x /usr/local/bin/temp-file-manager = src/temp-file-manager
-  -rwxr-xr-x /usr/local/bin/vpn = src/vpn
-  -rwxr-xr-x /usr/local/bin/vpn-colors = src/vpn-colors
-  -rwxr-xr-x /usr/local/bin/vpn-connector = src/vpn-connector
-  -rwxr-xr-x /usr/local/bin/vpn-doctor = src/vpn-doctor
-  -rwxr-xr-x /usr/local/bin/vpn-error-handler = src/vpn-error-handler
-  -rwxr-xr-x /usr/local/bin/vpn-kill-switch = src/vpn-kill-switch
-  -rwxr-xr-x /usr/local/bin/vpn-manager = src/vpn-manager
-  -rwxr-xr-x /usr/local/bin/vpn-quarantine = src/vpn-quarantine
-  -rwxr-xr-x /usr/local/bin/vpn-recovery = src/vpn-recovery
-  -rwxr-xr-x /usr/local/bin/vpn-speedtest = src/vpn-speedtest
-  -rwxr-xr-x /usr/local/bin/vpn-state = src/vpn-state
-  -rwxr-xr-x /usr/local/bin/vpn-throughput = src/vpn-throughput
-  -rwxr-xr-x /usr/local/bin/vpn-utils = src/vpn-utils
-  -rwxr-xr-x /usr/local/bin/vpn-validators = src/vpn-validators
-  -rwxr-xr-x /usr/local/bin/vpn-wireguard = src/vpn-wireguard
   drwxr-xr-x /usr/local/lib
-  drwxr-xr-x /usr/local/lib/protonvpn-manager
-  -rwxr-xr-x /usr/local/lib/protonvpn-manager/vpn-dns-update = src/vpn-dns-update
-  -rwxr-xr-x /usr/local/lib/protonvpn-manager/vpn-tunnel-watch = src/vpn-tunnel-watch
 
 ##### uninstall-with-profiles-in-the-source-directory
+$ uninstall.sh
+exit code 0
+  |
+  | ╔═══════════════════════════════════════════════════════════╗
+  | ║              VPN Management System Uninstaller            ║
+  | ║                    Artix/Arch Linux                       ║
+  | ╚═══════════════════════════════════════════════════════════╝
+  |
+  | [INFO] Starting VPN Management System uninstallation...
+  |
+  | [WARNING] This will remove the VPN Management System and all its components.
+  | [INFO] The following will be removed:
+  |   • VPN scripts and utilities
+  |   • The settings of install.sh in /etc (not the NetworkManager DNS setup)
+  |   • Temporary files in /tmp
+  | [INFO] The VPN is disconnected first, and the kill switch turned off.
+  |
+  | [INFO] The following will be preserved:
+  |   • Your ProtonVPN configuration files (*.ovpn)
+  |   • Your credentials file (vpn-credentials.txt)
+  |   • System packages (openvpn, curl, etc.)
+  |
+  |
+  | [INFO] Ensuring VPN is disconnected...
+  | Kill switch disabled
+  | [SUCCESS] VPN disconnected
+  | [INFO] Cleaning up temporary files...
+  | [INFO] No temporary files to clean up
+  | [INFO] Backing up user data...
+  | [SUCCESS] Created backup directory: /home/vpn-backup-<time>
+  | [SUCCESS] Backed up credentials file
+  | [SUCCESS] Backed up 1 OpenVPN configuration files
+  | [SUCCESS] User data backed up to: /home/vpn-backup-<time>
+  | [INFO] Removing installed components...
+  | [SUCCESS] Removed 20 installed file(s)
+  | [INFO] Source directory kept: <source> (delete it manually if you no longer need it)
+  | [SUCCESS] Removed /etc/NetworkManager/dispatcher.d/41-vpn-server-route
+  | [INFO] Checking for package removal options...
+  | [INFO] The following packages could be removed if no longer needed:
+  |   • openvpn
+  |
+  | [WARNING] To remove these packages manually, run:
+  |   sudo pacman -Rs openvpn
+  |
+  | [INFO] The following packages are commonly used by other applications and were kept:
+  |   • curl
+  |   • bc
+  |   • libnotify
+  |   • iproute2
+  | [INFO] Running post-uninstall verification...
+  | [SUCCESS] ✓ Installed files removed
+  | [SUCCESS] ✓ No OpenVPN processes running
+  | [SUCCESS] ✓ Temporary files cleaned up
+  | [SUCCESS] All post-uninstall verification checks passed
+  |
+  | ╔═══════════════════════════════════════════════════════════╗
+  | ║                  Uninstallation Complete!                ║
+  | ╚═══════════════════════════════════════════════════════════╝
+  |
+  | [SUCCESS] VPN Management System has been uninstalled successfully!
+  |
+  | Backup Information:
+  | Your configuration files have been backed up to:
+  |   /home/vpn-backup-<time>
+  |
+  | [INFO] You can restore these files if you reinstall the system later
+  |
+  | What was removed:
+  | • VPN management scripts and utilities
+  | • /etc/protonvpn-manager.conf and the 41-vpn-server-route hook
+  | • Temporary files in /tmp
+  |
+  | What was preserved:
+  | • System packages (openvpn, curl, etc.)
+  | • Your profiles, credentials and settings in ~/.config/vpn, and logs in ~/.local/state/vpn
+  | • The NetworkManager DNS setup; undo it with: ./install.sh --uninstall-nm-dns
+  |
+  | [INFO] To completely remove system packages, see the package removal suggestions above
+  |
+  | [INFO] Thank you for using the VPN Management System!
+  > sudo -v
+  > vpn disconnect
+  > sudo rm -f /usr/local/bin/vpn
+  > sudo rm -f /usr/local/bin/vpn-manager
+  > sudo rm -f /usr/local/bin/vpn-connector
+  > sudo rm -f /usr/local/bin/vpn-error-handler
+  > sudo rm -f /usr/local/bin/vpn-utils
+  > sudo rm -f /usr/local/bin/vpn-recovery
+  > sudo rm -f /usr/local/bin/vpn-colors
+  > sudo rm -f /usr/local/bin/vpn-validators
+  > sudo rm -f /usr/local/bin/best-vpn-profile
+  > sudo rm -f /usr/local/bin/vpn-doctor
+  > sudo rm -f /usr/local/bin/vpn-kill-switch
+  > sudo rm -f /usr/local/bin/temp-file-manager
+  > sudo rm -f /usr/local/bin/vpn-quarantine
+  > sudo rm -f /usr/local/bin/vpn-throughput
+  > sudo rm -f /usr/local/bin/vpn-speedtest
+  > sudo rm -f /usr/local/bin/vpn-wireguard
+  > sudo rm -f /usr/local/bin/vpn-state
+  > sudo /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop
+  > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
+  > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-dns-update
+  > sudo rmdir /usr/local/lib/protonvpn-manager
+  > sudo rm -f /etc/protonvpn-manager.conf
+  > sudo rm -f /etc/NetworkManager/dispatcher.d/41-vpn-server-route
+files:
+  drwxr-xr-x /etc
+  drwxr-xr-x /etc/NetworkManager
+  -rw-r--r-- /etc/NetworkManager/NetworkManager.conf
+      [main]
+      plugins=keyfile
+  drwxr-xr-x /etc/NetworkManager/conf.d
+  -rw-r--r-- /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf = etc/NetworkManager/conf.d/protonvpn-manager-dns.conf
+  drwxr-xr-x /etc/NetworkManager/dispatcher.d
+  -rwxr-xr-x /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair = etc/NetworkManager/dispatcher.d/40-vpn-dns-repair
+  -rw-r--r-- /etc/resolv.conf
+      nameserver 192.0.2.53
+  drwxr-xr-x /home
+  drwx------ /home/.config
+  drwx------ /home/.config/vpn
+  drwx------ /home/.config/vpn/locations
+  -rw------- /home/.config/vpn/vpn-credentials.txt
+      # ProtonVPN OpenVPN Credentials
+      # Line 1: Username
+      # Line 2: Password
+      your-username-here
+      your-password-here
+  drwx------ /home/vpn-backup-<time>
+  drwx------ /home/vpn-backup-<time>/locations
+  -rw------- /home/vpn-backup-<time>/locations/se-1.ovpn
+      remote 192.0.2.1
+  -rw------- /home/vpn-backup-<time>/vpn-credentials.txt
+      mine
+  drwxr-xr-x /tmp
+  drwxr-xr-x /usr
+  drwxr-xr-x /usr/local
+  drwxr-xr-x /usr/local/bin
+  drwxr-xr-x /usr/local/lib
+
+##### uninstall-with-openvpn-left-running
+$ uninstall.sh
+exit code 0
+  |
+  | ╔═══════════════════════════════════════════════════════════╗
+  | ║              VPN Management System Uninstaller            ║
+  | ║                    Artix/Arch Linux                       ║
+  | ╚═══════════════════════════════════════════════════════════╝
+  |
+  | [INFO] Starting VPN Management System uninstallation...
+  |
+  | [WARNING] This will remove the VPN Management System and all its components.
+  | [INFO] The following will be removed:
+  |   • VPN scripts and utilities
+  |   • The settings of install.sh in /etc (not the NetworkManager DNS setup)
+  |   • Temporary files in /tmp
+  | [INFO] The VPN is disconnected first, and the kill switch turned off.
+  |
+  | [INFO] The following will be preserved:
+  |   • Your ProtonVPN configuration files (*.ovpn)
+  |   • Your credentials file (vpn-credentials.txt)
+  |   • System packages (openvpn, curl, etc.)
+  |
+  |
+  | [INFO] Ensuring VPN is disconnected...
+  | Kill switch disabled
+  | [SUCCESS] VPN disconnected
+  | [INFO] Cleaning up temporary files...
+  | [INFO] No temporary files to clean up
+  | [INFO] Backing up user data...
+  | [SUCCESS] Created backup directory: /home/vpn-backup-<time>
+  | [INFO] No user data found to backup
+  | [INFO] Removing installed components...
+  | [SUCCESS] Removed 20 installed file(s)
+  | [INFO] Source directory kept: <source> (delete it manually if you no longer need it)
+  | [SUCCESS] Removed /etc/NetworkManager/dispatcher.d/41-vpn-server-route
+  | [INFO] Checking for package removal options...
+  | [INFO] The following packages could be removed if no longer needed:
+  |   • openvpn
+  |
+  | [WARNING] To remove these packages manually, run:
+  |   sudo pacman -Rs openvpn
+  |
+  | [INFO] The following packages are commonly used by other applications and were kept:
+  |   • curl
+  |   • bc
+  |   • libnotify
+  |   • iproute2
+  | [INFO] Running post-uninstall verification...
+  | [SUCCESS] ✓ Installed files removed
+  | [WARNING] ✗ OpenVPN processes still running
+  | [SUCCESS] ✓ Temporary files cleaned up
+  | [WARNING] Post-uninstall verification found 1 issues
+  | [INFO] These issues may require manual cleanup
+  |
+  | ╔═══════════════════════════════════════════════════════════╗
+  | ║                  Uninstallation Complete!                ║
+  | ╚═══════════════════════════════════════════════════════════╝
+  |
+  | [SUCCESS] VPN Management System has been uninstalled successfully!
+  |
+  | What was removed:
+  | • VPN management scripts and utilities
+  | • /etc/protonvpn-manager.conf and the 41-vpn-server-route hook
+  | • Temporary files in /tmp
+  |
+  | What was preserved:
+  | • System packages (openvpn, curl, etc.)
+  | • Your profiles, credentials and settings in ~/.config/vpn, and logs in ~/.local/state/vpn
+  | • The NetworkManager DNS setup; undo it with: ./install.sh --uninstall-nm-dns
+  |
+  | [INFO] To completely remove system packages, see the package removal suggestions above
+  |
+  | [INFO] Thank you for using the VPN Management System!
+  > sudo -v
+  > vpn disconnect
+  > sudo rm -f /usr/local/bin/vpn
+  > sudo rm -f /usr/local/bin/vpn-manager
+  > sudo rm -f /usr/local/bin/vpn-connector
+  > sudo rm -f /usr/local/bin/vpn-error-handler
+  > sudo rm -f /usr/local/bin/vpn-utils
+  > sudo rm -f /usr/local/bin/vpn-recovery
+  > sudo rm -f /usr/local/bin/vpn-colors
+  > sudo rm -f /usr/local/bin/vpn-validators
+  > sudo rm -f /usr/local/bin/best-vpn-profile
+  > sudo rm -f /usr/local/bin/vpn-doctor
+  > sudo rm -f /usr/local/bin/vpn-kill-switch
+  > sudo rm -f /usr/local/bin/temp-file-manager
+  > sudo rm -f /usr/local/bin/vpn-quarantine
+  > sudo rm -f /usr/local/bin/vpn-throughput
+  > sudo rm -f /usr/local/bin/vpn-speedtest
+  > sudo rm -f /usr/local/bin/vpn-wireguard
+  > sudo rm -f /usr/local/bin/vpn-state
+  > sudo /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop
+  > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
+  > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-dns-update
+  > sudo rmdir /usr/local/lib/protonvpn-manager
+  > sudo rm -f /etc/protonvpn-manager.conf
+  > sudo rm -f /etc/NetworkManager/dispatcher.d/41-vpn-server-route
+files:
+  drwxr-xr-x /etc
+  drwxr-xr-x /etc/NetworkManager
+  -rw-r--r-- /etc/NetworkManager/NetworkManager.conf
+      [main]
+      plugins=keyfile
+  drwxr-xr-x /etc/NetworkManager/conf.d
+  -rw-r--r-- /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf = etc/NetworkManager/conf.d/protonvpn-manager-dns.conf
+  drwxr-xr-x /etc/NetworkManager/dispatcher.d
+  -rwxr-xr-x /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair = etc/NetworkManager/dispatcher.d/40-vpn-dns-repair
+  -rw-r--r-- /etc/resolv.conf
+      nameserver 192.0.2.53
+  drwxr-xr-x /home
+  drwx------ /home/.config
+  drwx------ /home/.config/vpn
+  drwx------ /home/.config/vpn/locations
+  -rw------- /home/.config/vpn/vpn-credentials.txt
+      # ProtonVPN OpenVPN Credentials
+      # Line 1: Username
+      # Line 2: Password
+      your-username-here
+      your-password-here
+  drwxr-xr-x /tmp
+  drwxr-xr-x /usr
+  drwxr-xr-x /usr/local
+  drwxr-xr-x /usr/local/bin
+  drwxr-xr-x /usr/local/lib
+
+##### uninstall-cannot-remove-vpn-doctor
 $ uninstall.sh
 exit code 1
   |
@@ -1069,8 +1409,9 @@ exit code 1
   | [WARNING] This will remove the VPN Management System and all its components.
   | [INFO] The following will be removed:
   |   • VPN scripts and utilities
-  |   • Configuration files (except credentials)
-  |   • Log files and caches
+  |   • The settings of install.sh in /etc (not the NetworkManager DNS setup)
+  |   • Temporary files in /tmp
+  | [INFO] The VPN is disconnected first, and the kill switch turned off.
   |
   | [INFO] The following will be preserved:
   |   • Your ProtonVPN configuration files (*.ovpn)
@@ -1079,12 +1420,340 @@ exit code 1
   |
   |
   | [INFO] Ensuring VPN is disconnected...
+  | Kill switch disabled
   | [SUCCESS] VPN disconnected
   | [INFO] Cleaning up temporary files...
   | [INFO] No temporary files to clean up
   | [INFO] Backing up user data...
   | [SUCCESS] Created backup directory: /home/vpn-backup-<time>
-  | [SUCCESS] Backed up credentials file
+  | [INFO] No user data found to backup
+  | [INFO] Removing installed components...
+  | [SUCCESS] Removed 19 installed file(s)
+  | [INFO] Source directory kept: <source> (delete it manually if you no longer need it)
+  | [SUCCESS] Removed /etc/NetworkManager/dispatcher.d/41-vpn-server-route
+  | [INFO] Checking for package removal options...
+  | [INFO] The following packages could be removed if no longer needed:
+  |   • openvpn
+  |
+  | [WARNING] To remove these packages manually, run:
+  |   sudo pacman -Rs openvpn
+  |
+  | [INFO] The following packages are commonly used by other applications and were kept:
+  |   • curl
+  |   • bc
+  |   • libnotify
+  |   • iproute2
+  | [INFO] Running post-uninstall verification...
+  | [ERROR] ✗ Still installed: /usr/local/bin/vpn-doctor
+  | [SUCCESS] ✓ No OpenVPN processes running
+  | [SUCCESS] ✓ Temporary files cleaned up
+  | [WARNING] Post-uninstall verification found 1 issues
+  | [INFO] These issues may require manual cleanup
+  | [ERROR] The uninstallation is not complete: see the files above
+  > sudo -v
+  > vpn disconnect
+  > sudo rm -f /usr/local/bin/vpn
+  > sudo rm -f /usr/local/bin/vpn-manager
+  > sudo rm -f /usr/local/bin/vpn-connector
+  > sudo rm -f /usr/local/bin/vpn-error-handler
+  > sudo rm -f /usr/local/bin/vpn-utils
+  > sudo rm -f /usr/local/bin/vpn-recovery
+  > sudo rm -f /usr/local/bin/vpn-colors
+  > sudo rm -f /usr/local/bin/vpn-validators
+  > sudo rm -f /usr/local/bin/best-vpn-profile
+  > sudo rm -f /usr/local/bin/vpn-doctor
+  > sudo rm -f /usr/local/bin/vpn-kill-switch
+  > sudo rm -f /usr/local/bin/temp-file-manager
+  > sudo rm -f /usr/local/bin/vpn-quarantine
+  > sudo rm -f /usr/local/bin/vpn-throughput
+  > sudo rm -f /usr/local/bin/vpn-speedtest
+  > sudo rm -f /usr/local/bin/vpn-wireguard
+  > sudo rm -f /usr/local/bin/vpn-state
+  > sudo /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop
+  > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
+  > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-dns-update
+  > sudo rmdir /usr/local/lib/protonvpn-manager
+  > sudo rm -f /etc/protonvpn-manager.conf
+  > sudo rm -f /etc/NetworkManager/dispatcher.d/41-vpn-server-route
+files:
+  drwxr-xr-x /etc
+  drwxr-xr-x /etc/NetworkManager
+  -rw-r--r-- /etc/NetworkManager/NetworkManager.conf
+      [main]
+      plugins=keyfile
+  drwxr-xr-x /etc/NetworkManager/conf.d
+  -rw-r--r-- /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf = etc/NetworkManager/conf.d/protonvpn-manager-dns.conf
+  drwxr-xr-x /etc/NetworkManager/dispatcher.d
+  -rwxr-xr-x /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair = etc/NetworkManager/dispatcher.d/40-vpn-dns-repair
+  -rw-r--r-- /etc/resolv.conf
+      nameserver 192.0.2.53
+  drwxr-xr-x /home
+  drwx------ /home/.config
+  drwx------ /home/.config/vpn
+  drwx------ /home/.config/vpn/locations
+  -rw------- /home/.config/vpn/vpn-credentials.txt
+      # ProtonVPN OpenVPN Credentials
+      # Line 1: Username
+      # Line 2: Password
+      your-username-here
+      your-password-here
+  drwxr-xr-x /tmp
+  drwxr-xr-x /usr
+  drwxr-xr-x /usr/local
+  drwxr-xr-x /usr/local/bin
+  -rwxr-xr-x /usr/local/bin/vpn-doctor = src/vpn-doctor
+  drwxr-xr-x /usr/local/lib
+
+##### uninstall-cannot-remove-protonvpn-manager.conf
+$ uninstall.sh
+exit code 1
+  |
+  | ╔═══════════════════════════════════════════════════════════╗
+  | ║              VPN Management System Uninstaller            ║
+  | ║                    Artix/Arch Linux                       ║
+  | ╚═══════════════════════════════════════════════════════════╝
+  |
+  | [INFO] Starting VPN Management System uninstallation...
+  |
+  | [WARNING] This will remove the VPN Management System and all its components.
+  | [INFO] The following will be removed:
+  |   • VPN scripts and utilities
+  |   • The settings of install.sh in /etc (not the NetworkManager DNS setup)
+  |   • Temporary files in /tmp
+  | [INFO] The VPN is disconnected first, and the kill switch turned off.
+  |
+  | [INFO] The following will be preserved:
+  |   • Your ProtonVPN configuration files (*.ovpn)
+  |   • Your credentials file (vpn-credentials.txt)
+  |   • System packages (openvpn, curl, etc.)
+  |
+  |
+  | [INFO] Ensuring VPN is disconnected...
+  | Kill switch disabled
+  | [SUCCESS] VPN disconnected
+  | [INFO] Cleaning up temporary files...
+  | [INFO] No temporary files to clean up
+  | [INFO] Backing up user data...
+  | [SUCCESS] Created backup directory: /home/vpn-backup-<time>
+  | [INFO] No user data found to backup
+  | [INFO] Removing installed components...
+  | [SUCCESS] Removed 19 installed file(s)
+  | [INFO] Source directory kept: <source> (delete it manually if you no longer need it)
+  | [SUCCESS] Removed /etc/NetworkManager/dispatcher.d/41-vpn-server-route
+  | [INFO] Checking for package removal options...
+  | [INFO] The following packages could be removed if no longer needed:
+  |   • openvpn
+  |
+  | [WARNING] To remove these packages manually, run:
+  |   sudo pacman -Rs openvpn
+  |
+  | [INFO] The following packages are commonly used by other applications and were kept:
+  |   • curl
+  |   • bc
+  |   • libnotify
+  |   • iproute2
+  | [INFO] Running post-uninstall verification...
+  | [ERROR] ✗ Still installed: /etc/protonvpn-manager.conf
+  | [SUCCESS] ✓ No OpenVPN processes running
+  | [SUCCESS] ✓ Temporary files cleaned up
+  | [WARNING] Post-uninstall verification found 1 issues
+  | [INFO] These issues may require manual cleanup
+  | [ERROR] The uninstallation is not complete: see the files above
+  > sudo -v
+  > vpn disconnect
+  > sudo rm -f /usr/local/bin/vpn
+  > sudo rm -f /usr/local/bin/vpn-manager
+  > sudo rm -f /usr/local/bin/vpn-connector
+  > sudo rm -f /usr/local/bin/vpn-error-handler
+  > sudo rm -f /usr/local/bin/vpn-utils
+  > sudo rm -f /usr/local/bin/vpn-recovery
+  > sudo rm -f /usr/local/bin/vpn-colors
+  > sudo rm -f /usr/local/bin/vpn-validators
+  > sudo rm -f /usr/local/bin/best-vpn-profile
+  > sudo rm -f /usr/local/bin/vpn-doctor
+  > sudo rm -f /usr/local/bin/vpn-kill-switch
+  > sudo rm -f /usr/local/bin/temp-file-manager
+  > sudo rm -f /usr/local/bin/vpn-quarantine
+  > sudo rm -f /usr/local/bin/vpn-throughput
+  > sudo rm -f /usr/local/bin/vpn-speedtest
+  > sudo rm -f /usr/local/bin/vpn-wireguard
+  > sudo rm -f /usr/local/bin/vpn-state
+  > sudo /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop
+  > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
+  > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-dns-update
+  > sudo rmdir /usr/local/lib/protonvpn-manager
+  > sudo rm -f /etc/protonvpn-manager.conf
+  > sudo rm -f /etc/NetworkManager/dispatcher.d/41-vpn-server-route
+files:
+  drwxr-xr-x /etc
+  drwxr-xr-x /etc/NetworkManager
+  -rw-r--r-- /etc/NetworkManager/NetworkManager.conf
+      [main]
+      plugins=keyfile
+  drwxr-xr-x /etc/NetworkManager/conf.d
+  -rw-r--r-- /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf = etc/NetworkManager/conf.d/protonvpn-manager-dns.conf
+  drwxr-xr-x /etc/NetworkManager/dispatcher.d
+  -rwxr-xr-x /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair = etc/NetworkManager/dispatcher.d/40-vpn-dns-repair
+  -rw-r--r-- /etc/protonvpn-manager.conf
+      # ProtonVPN Manager - user whose VPN the system hooks manage
+      VPN_USER=tester
+  -rw-r--r-- /etc/resolv.conf
+      nameserver 192.0.2.53
+  drwxr-xr-x /home
+  drwx------ /home/.config
+  drwx------ /home/.config/vpn
+  drwx------ /home/.config/vpn/locations
+  -rw------- /home/.config/vpn/vpn-credentials.txt
+      # ProtonVPN OpenVPN Credentials
+      # Line 1: Username
+      # Line 2: Password
+      your-username-here
+      your-password-here
+  drwxr-xr-x /tmp
+  drwxr-xr-x /usr
+  drwxr-xr-x /usr/local
+  drwxr-xr-x /usr/local/bin
+  drwxr-xr-x /usr/local/lib
+
+##### uninstall-cannot-remove-41-vpn-server-route
+$ uninstall.sh
+exit code 1
+  |
+  | ╔═══════════════════════════════════════════════════════════╗
+  | ║              VPN Management System Uninstaller            ║
+  | ║                    Artix/Arch Linux                       ║
+  | ╚═══════════════════════════════════════════════════════════╝
+  |
+  | [INFO] Starting VPN Management System uninstallation...
+  |
+  | [WARNING] This will remove the VPN Management System and all its components.
+  | [INFO] The following will be removed:
+  |   • VPN scripts and utilities
+  |   • The settings of install.sh in /etc (not the NetworkManager DNS setup)
+  |   • Temporary files in /tmp
+  | [INFO] The VPN is disconnected first, and the kill switch turned off.
+  |
+  | [INFO] The following will be preserved:
+  |   • Your ProtonVPN configuration files (*.ovpn)
+  |   • Your credentials file (vpn-credentials.txt)
+  |   • System packages (openvpn, curl, etc.)
+  |
+  |
+  | [INFO] Ensuring VPN is disconnected...
+  | Kill switch disabled
+  | [SUCCESS] VPN disconnected
+  | [INFO] Cleaning up temporary files...
+  | [INFO] No temporary files to clean up
+  | [INFO] Backing up user data...
+  | [SUCCESS] Created backup directory: /home/vpn-backup-<time>
+  | [INFO] No user data found to backup
+  | [INFO] Removing installed components...
+  | [SUCCESS] Removed 20 installed file(s)
+  | [INFO] Source directory kept: <source> (delete it manually if you no longer need it)
+  | [WARNING] Could not remove /etc/NetworkManager/dispatcher.d/41-vpn-server-route
+  | [INFO] Checking for package removal options...
+  | [INFO] The following packages could be removed if no longer needed:
+  |   • openvpn
+  |
+  | [WARNING] To remove these packages manually, run:
+  |   sudo pacman -Rs openvpn
+  |
+  | [INFO] The following packages are commonly used by other applications and were kept:
+  |   • curl
+  |   • bc
+  |   • libnotify
+  |   • iproute2
+  | [INFO] Running post-uninstall verification...
+  | [ERROR] ✗ Still installed: /etc/NetworkManager/dispatcher.d/41-vpn-server-route
+  | [SUCCESS] ✓ No OpenVPN processes running
+  | [SUCCESS] ✓ Temporary files cleaned up
+  | [WARNING] Post-uninstall verification found 1 issues
+  | [INFO] These issues may require manual cleanup
+  | [ERROR] The uninstallation is not complete: see the files above
+  > sudo -v
+  > vpn disconnect
+  > sudo rm -f /usr/local/bin/vpn
+  > sudo rm -f /usr/local/bin/vpn-manager
+  > sudo rm -f /usr/local/bin/vpn-connector
+  > sudo rm -f /usr/local/bin/vpn-error-handler
+  > sudo rm -f /usr/local/bin/vpn-utils
+  > sudo rm -f /usr/local/bin/vpn-recovery
+  > sudo rm -f /usr/local/bin/vpn-colors
+  > sudo rm -f /usr/local/bin/vpn-validators
+  > sudo rm -f /usr/local/bin/best-vpn-profile
+  > sudo rm -f /usr/local/bin/vpn-doctor
+  > sudo rm -f /usr/local/bin/vpn-kill-switch
+  > sudo rm -f /usr/local/bin/temp-file-manager
+  > sudo rm -f /usr/local/bin/vpn-quarantine
+  > sudo rm -f /usr/local/bin/vpn-throughput
+  > sudo rm -f /usr/local/bin/vpn-speedtest
+  > sudo rm -f /usr/local/bin/vpn-wireguard
+  > sudo rm -f /usr/local/bin/vpn-state
+  > sudo /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop
+  > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
+  > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-dns-update
+  > sudo rmdir /usr/local/lib/protonvpn-manager
+  > sudo rm -f /etc/protonvpn-manager.conf
+  > sudo rm -f /etc/NetworkManager/dispatcher.d/41-vpn-server-route
+files:
+  drwxr-xr-x /etc
+  drwxr-xr-x /etc/NetworkManager
+  -rw-r--r-- /etc/NetworkManager/NetworkManager.conf
+      [main]
+      plugins=keyfile
+  drwxr-xr-x /etc/NetworkManager/conf.d
+  -rw-r--r-- /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf = etc/NetworkManager/conf.d/protonvpn-manager-dns.conf
+  drwxr-xr-x /etc/NetworkManager/dispatcher.d
+  -rwxr-xr-x /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair = etc/NetworkManager/dispatcher.d/40-vpn-dns-repair
+  -rwxr-xr-x /etc/NetworkManager/dispatcher.d/41-vpn-server-route = etc/NetworkManager/dispatcher.d/41-vpn-server-route
+  -rw-r--r-- /etc/resolv.conf
+      nameserver 192.0.2.53
+  drwxr-xr-x /home
+  drwx------ /home/.config
+  drwx------ /home/.config/vpn
+  drwx------ /home/.config/vpn/locations
+  -rw------- /home/.config/vpn/vpn-credentials.txt
+      # ProtonVPN OpenVPN Credentials
+      # Line 1: Username
+      # Line 2: Password
+      your-username-here
+      your-password-here
+  drwxr-xr-x /tmp
+  drwxr-xr-x /usr
+  drwxr-xr-x /usr/local
+  drwxr-xr-x /usr/local/bin
+  drwxr-xr-x /usr/local/lib
+
+##### uninstall-cannot-disconnect
+$ uninstall.sh
+exit code 1
+  |
+  | ╔═══════════════════════════════════════════════════════════╗
+  | ║              VPN Management System Uninstaller            ║
+  | ║                    Artix/Arch Linux                       ║
+  | ╚═══════════════════════════════════════════════════════════╝
+  |
+  | [INFO] Starting VPN Management System uninstallation...
+  |
+  | [WARNING] This will remove the VPN Management System and all its components.
+  | [INFO] The following will be removed:
+  |   • VPN scripts and utilities
+  |   • The settings of install.sh in /etc (not the NetworkManager DNS setup)
+  |   • Temporary files in /tmp
+  | [INFO] The VPN is disconnected first, and the kill switch turned off.
+  |
+  | [INFO] The following will be preserved:
+  |   • Your ProtonVPN configuration files (*.ovpn)
+  |   • Your credentials file (vpn-credentials.txt)
+  |   • System packages (openvpn, curl, etc.)
+  |
+  |
+  | [INFO] Ensuring VPN is disconnected...
+  | [ERROR] The VPN could not be disconnected. Nothing was removed.
+  | Kill switch disabled
+  | OpenVPN does not stop
+  | [INFO] Try: vpn cleanup (or <source>/src/vpn cleanup). Then run this script again.
+  > sudo -v
   > vpn disconnect
 files:
   drwxr-xr-x /etc
@@ -1112,9 +1781,6 @@ files:
       # Line 2: Password
       your-username-here
       your-password-here
-  drwxr-xr-x /home/vpn-backup-<time>
-  -rw-r--r-- /home/vpn-backup-<time>/vpn-credentials.txt
-      mine
   drwxr-xr-x /tmp
   drwxr-xr-x /usr
   drwxr-xr-x /usr/local
@@ -1141,7 +1807,146 @@ files:
   -rwxr-xr-x /usr/local/lib/protonvpn-manager/vpn-dns-update = src/vpn-dns-update
   -rwxr-xr-x /usr/local/lib/protonvpn-manager/vpn-tunnel-watch = src/vpn-tunnel-watch
 
-##### uninstall-nothing-installed
+##### uninstall-with-profiles-in-a-subdirectory-only
+$ uninstall.sh
+exit code 0
+  |
+  | ╔═══════════════════════════════════════════════════════════╗
+  | ║              VPN Management System Uninstaller            ║
+  | ║                    Artix/Arch Linux                       ║
+  | ╚═══════════════════════════════════════════════════════════╝
+  |
+  | [INFO] Starting VPN Management System uninstallation...
+  |
+  | [WARNING] This will remove the VPN Management System and all its components.
+  | [INFO] The following will be removed:
+  |   • VPN scripts and utilities
+  |   • The settings of install.sh in /etc (not the NetworkManager DNS setup)
+  |   • Temporary files in /tmp
+  | [INFO] The VPN is disconnected first, and the kill switch turned off.
+  |
+  | [INFO] The following will be preserved:
+  |   • Your ProtonVPN configuration files (*.ovpn)
+  |   • Your credentials file (vpn-credentials.txt)
+  |   • System packages (openvpn, curl, etc.)
+  |
+  |
+  | [INFO] Ensuring VPN is disconnected...
+  | Kill switch disabled
+  | [SUCCESS] VPN disconnected
+  | [INFO] Cleaning up temporary files...
+  | [INFO] No temporary files to clean up
+  | [INFO] Backing up user data...
+  | [SUCCESS] Created backup directory: /home/vpn-backup-<time>
+  | [SUCCESS] Backed up 1 OpenVPN configuration files
+  | [SUCCESS] User data backed up to: /home/vpn-backup-<time>
+  | [INFO] Removing installed components...
+  | [SUCCESS] Removed 20 installed file(s)
+  | [INFO] Source directory kept: <source> (delete it manually if you no longer need it)
+  | [SUCCESS] Removed /etc/NetworkManager/dispatcher.d/41-vpn-server-route
+  | [INFO] Checking for package removal options...
+  | [INFO] The following packages could be removed if no longer needed:
+  |   • openvpn
+  |
+  | [WARNING] To remove these packages manually, run:
+  |   sudo pacman -Rs openvpn
+  |
+  | [INFO] The following packages are commonly used by other applications and were kept:
+  |   • curl
+  |   • bc
+  |   • libnotify
+  |   • iproute2
+  | [INFO] Running post-uninstall verification...
+  | [SUCCESS] ✓ Installed files removed
+  | [SUCCESS] ✓ No OpenVPN processes running
+  | [SUCCESS] ✓ Temporary files cleaned up
+  | [SUCCESS] All post-uninstall verification checks passed
+  |
+  | ╔═══════════════════════════════════════════════════════════╗
+  | ║                  Uninstallation Complete!                ║
+  | ╚═══════════════════════════════════════════════════════════╝
+  |
+  | [SUCCESS] VPN Management System has been uninstalled successfully!
+  |
+  | Backup Information:
+  | Your configuration files have been backed up to:
+  |   /home/vpn-backup-<time>
+  |
+  | [INFO] You can restore these files if you reinstall the system later
+  |
+  | What was removed:
+  | • VPN management scripts and utilities
+  | • /etc/protonvpn-manager.conf and the 41-vpn-server-route hook
+  | • Temporary files in /tmp
+  |
+  | What was preserved:
+  | • System packages (openvpn, curl, etc.)
+  | • Your profiles, credentials and settings in ~/.config/vpn, and logs in ~/.local/state/vpn
+  | • The NetworkManager DNS setup; undo it with: ./install.sh --uninstall-nm-dns
+  |
+  | [INFO] To completely remove system packages, see the package removal suggestions above
+  |
+  | [INFO] Thank you for using the VPN Management System!
+  > sudo -v
+  > vpn disconnect
+  > sudo rm -f /usr/local/bin/vpn
+  > sudo rm -f /usr/local/bin/vpn-manager
+  > sudo rm -f /usr/local/bin/vpn-connector
+  > sudo rm -f /usr/local/bin/vpn-error-handler
+  > sudo rm -f /usr/local/bin/vpn-utils
+  > sudo rm -f /usr/local/bin/vpn-recovery
+  > sudo rm -f /usr/local/bin/vpn-colors
+  > sudo rm -f /usr/local/bin/vpn-validators
+  > sudo rm -f /usr/local/bin/best-vpn-profile
+  > sudo rm -f /usr/local/bin/vpn-doctor
+  > sudo rm -f /usr/local/bin/vpn-kill-switch
+  > sudo rm -f /usr/local/bin/temp-file-manager
+  > sudo rm -f /usr/local/bin/vpn-quarantine
+  > sudo rm -f /usr/local/bin/vpn-throughput
+  > sudo rm -f /usr/local/bin/vpn-speedtest
+  > sudo rm -f /usr/local/bin/vpn-wireguard
+  > sudo rm -f /usr/local/bin/vpn-state
+  > sudo /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop
+  > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
+  > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-dns-update
+  > sudo rmdir /usr/local/lib/protonvpn-manager
+  > sudo rm -f /etc/protonvpn-manager.conf
+  > sudo rm -f /etc/NetworkManager/dispatcher.d/41-vpn-server-route
+files:
+  drwxr-xr-x /etc
+  drwxr-xr-x /etc/NetworkManager
+  -rw-r--r-- /etc/NetworkManager/NetworkManager.conf
+      [main]
+      plugins=keyfile
+  drwxr-xr-x /etc/NetworkManager/conf.d
+  -rw-r--r-- /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf = etc/NetworkManager/conf.d/protonvpn-manager-dns.conf
+  drwxr-xr-x /etc/NetworkManager/dispatcher.d
+  -rwxr-xr-x /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair = etc/NetworkManager/dispatcher.d/40-vpn-dns-repair
+  -rw-r--r-- /etc/resolv.conf
+      nameserver 192.0.2.53
+  drwxr-xr-x /home
+  drwx------ /home/.config
+  drwx------ /home/.config/vpn
+  drwx------ /home/.config/vpn/locations
+  -rw------- /home/.config/vpn/vpn-credentials.txt
+      # ProtonVPN OpenVPN Credentials
+      # Line 1: Username
+      # Line 2: Password
+      your-username-here
+      your-password-here
+  drwxr-xr-x /home/vpn-backup-<time>
+  drwx------ /home/vpn-backup-<time>
+  drwx------ /home/vpn-backup-<time>/locations
+  drwx------ /home/vpn-backup-<time>/locations/se
+  -rw------- /home/vpn-backup-<time>/locations/se/se-1.ovpn
+      remote 192.0.2.1
+  drwxr-xr-x /tmp
+  drwxr-xr-x /usr
+  drwxr-xr-x /usr/local
+  drwxr-xr-x /usr/local/bin
+  drwxr-xr-x /usr/local/lib
+
+##### uninstall-without-the-password
 $ uninstall.sh
 exit code 1
   |
@@ -1155,8 +1960,9 @@ exit code 1
   | [WARNING] This will remove the VPN Management System and all its components.
   | [INFO] The following will be removed:
   |   • VPN scripts and utilities
-  |   • Configuration files (except credentials)
-  |   • Log files and caches
+  |   • The settings of install.sh in /etc (not the NetworkManager DNS setup)
+  |   • Temporary files in /tmp
+  | [INFO] The VPN is disconnected first, and the kill switch turned off.
   |
   | [INFO] The following will be preserved:
   |   • Your ProtonVPN configuration files (*.ovpn)
@@ -1165,6 +1971,290 @@ exit code 1
   |
   |
   | [INFO] Ensuring VPN is disconnected...
+  | [ERROR] sudo is needed. Nothing was removed.
+  > sudo -v
+
+##### uninstall-with-profiles-that-cannot-be-read
+$ uninstall.sh
+exit code 0
+  |
+  | ╔═══════════════════════════════════════════════════════════╗
+  | ║              VPN Management System Uninstaller            ║
+  | ║                    Artix/Arch Linux                       ║
+  | ╚═══════════════════════════════════════════════════════════╝
+  |
+  | [INFO] Starting VPN Management System uninstallation...
+  |
+  | [WARNING] This will remove the VPN Management System and all its components.
+  | [INFO] The following will be removed:
+  |   • VPN scripts and utilities
+  |   • The settings of install.sh in /etc (not the NetworkManager DNS setup)
+  |   • Temporary files in /tmp
+  | [INFO] The VPN is disconnected first, and the kill switch turned off.
+  |
+  | [INFO] The following will be preserved:
+  |   • Your ProtonVPN configuration files (*.ovpn)
+  |   • Your credentials file (vpn-credentials.txt)
+  |   • System packages (openvpn, curl, etc.)
+  |
+  |
+  | [INFO] Ensuring VPN is disconnected...
+  | Kill switch disabled
+  | [SUCCESS] VPN disconnected
+  | [INFO] Cleaning up temporary files...
+  | [INFO] No temporary files to clean up
+  | [INFO] Backing up user data...
+  | [SUCCESS] Created backup directory: /home/vpn-backup-<time>
+  | cp: cannot open './se-1.ovpn' for reading: Permission denied
+  | [WARNING] Not every profile could be backed up; they stay in <source>/locations
+  | [INFO] No user data found to backup
+  | [INFO] Removing installed components...
+  | [SUCCESS] Removed 20 installed file(s)
+  | [INFO] Source directory kept: <source> (delete it manually if you no longer need it)
+  | [SUCCESS] Removed /etc/NetworkManager/dispatcher.d/41-vpn-server-route
+  | [INFO] Checking for package removal options...
+  | [INFO] The following packages could be removed if no longer needed:
+  |   • openvpn
+  |
+  | [WARNING] To remove these packages manually, run:
+  |   sudo pacman -Rs openvpn
+  |
+  | [INFO] The following packages are commonly used by other applications and were kept:
+  |   • curl
+  |   • bc
+  |   • libnotify
+  |   • iproute2
+  | [INFO] Running post-uninstall verification...
+  | [SUCCESS] ✓ Installed files removed
+  | [SUCCESS] ✓ No OpenVPN processes running
+  | [SUCCESS] ✓ Temporary files cleaned up
+  | [SUCCESS] All post-uninstall verification checks passed
+  |
+  | ╔═══════════════════════════════════════════════════════════╗
+  | ║                  Uninstallation Complete!                ║
+  | ╚═══════════════════════════════════════════════════════════╝
+  |
+  | [SUCCESS] VPN Management System has been uninstalled successfully!
+  |
+  | What was removed:
+  | • VPN management scripts and utilities
+  | • /etc/protonvpn-manager.conf and the 41-vpn-server-route hook
+  | • Temporary files in /tmp
+  |
+  | What was preserved:
+  | • System packages (openvpn, curl, etc.)
+  | • Your profiles, credentials and settings in ~/.config/vpn, and logs in ~/.local/state/vpn
+  | • The NetworkManager DNS setup; undo it with: ./install.sh --uninstall-nm-dns
+  |
+  | [INFO] To completely remove system packages, see the package removal suggestions above
+  |
+  | [INFO] Thank you for using the VPN Management System!
+  > sudo -v
+  > vpn disconnect
+  > sudo rm -f /usr/local/bin/vpn
+  > sudo rm -f /usr/local/bin/vpn-manager
+  > sudo rm -f /usr/local/bin/vpn-connector
+  > sudo rm -f /usr/local/bin/vpn-error-handler
+  > sudo rm -f /usr/local/bin/vpn-utils
+  > sudo rm -f /usr/local/bin/vpn-recovery
+  > sudo rm -f /usr/local/bin/vpn-colors
+  > sudo rm -f /usr/local/bin/vpn-validators
+  > sudo rm -f /usr/local/bin/best-vpn-profile
+  > sudo rm -f /usr/local/bin/vpn-doctor
+  > sudo rm -f /usr/local/bin/vpn-kill-switch
+  > sudo rm -f /usr/local/bin/temp-file-manager
+  > sudo rm -f /usr/local/bin/vpn-quarantine
+  > sudo rm -f /usr/local/bin/vpn-throughput
+  > sudo rm -f /usr/local/bin/vpn-speedtest
+  > sudo rm -f /usr/local/bin/vpn-wireguard
+  > sudo rm -f /usr/local/bin/vpn-state
+  > sudo /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop
+  > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
+  > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-dns-update
+  > sudo rmdir /usr/local/lib/protonvpn-manager
+  > sudo rm -f /etc/protonvpn-manager.conf
+  > sudo rm -f /etc/NetworkManager/dispatcher.d/41-vpn-server-route
+files:
+  drwxr-xr-x /etc
+  drwxr-xr-x /etc/NetworkManager
+  -rw-r--r-- /etc/NetworkManager/NetworkManager.conf
+      [main]
+      plugins=keyfile
+  drwxr-xr-x /etc/NetworkManager/conf.d
+  -rw-r--r-- /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf = etc/NetworkManager/conf.d/protonvpn-manager-dns.conf
+  drwxr-xr-x /etc/NetworkManager/dispatcher.d
+  -rwxr-xr-x /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair = etc/NetworkManager/dispatcher.d/40-vpn-dns-repair
+  -rw-r--r-- /etc/resolv.conf
+      nameserver 192.0.2.53
+  drwxr-xr-x /home
+  drwx------ /home/.config
+  drwx------ /home/.config/vpn
+  drwx------ /home/.config/vpn/locations
+  -rw------- /home/.config/vpn/vpn-credentials.txt
+      # ProtonVPN OpenVPN Credentials
+      # Line 1: Username
+      # Line 2: Password
+      your-username-here
+      your-password-here
+  drwxr-xr-x /tmp
+  drwxr-xr-x /usr
+  drwxr-xr-x /usr/local
+  drwxr-xr-x /usr/local/bin
+  drwxr-xr-x /usr/local/lib
+
+##### uninstall-with-an-older-backup
+$ uninstall.sh
+exit code 0
+  |
+  | ╔═══════════════════════════════════════════════════════════╗
+  | ║              VPN Management System Uninstaller            ║
+  | ║                    Artix/Arch Linux                       ║
+  | ╚═══════════════════════════════════════════════════════════╝
+  |
+  | [INFO] Starting VPN Management System uninstallation...
+  |
+  | [WARNING] This will remove the VPN Management System and all its components.
+  | [INFO] The following will be removed:
+  |   • VPN scripts and utilities
+  |   • The settings of install.sh in /etc (not the NetworkManager DNS setup)
+  |   • Temporary files in /tmp
+  | [INFO] The VPN is disconnected first, and the kill switch turned off.
+  |
+  | [INFO] The following will be preserved:
+  |   • Your ProtonVPN configuration files (*.ovpn)
+  |   • Your credentials file (vpn-credentials.txt)
+  |   • System packages (openvpn, curl, etc.)
+  |
+  |
+  | [INFO] Ensuring VPN is disconnected...
+  | Kill switch disabled
+  | [SUCCESS] VPN disconnected
+  | [INFO] Cleaning up temporary files...
+  | [INFO] No temporary files to clean up
+  | [INFO] Backing up user data...
+  | [SUCCESS] Created backup directory: /home/vpn-backup-<time>
+  | [INFO] No user data found to backup
+  | [INFO] Removing installed components...
+  | [SUCCESS] Removed 20 installed file(s)
+  | [INFO] Source directory kept: <source> (delete it manually if you no longer need it)
+  | [SUCCESS] Removed /etc/NetworkManager/dispatcher.d/41-vpn-server-route
+  | [INFO] Checking for package removal options...
+  | [INFO] The following packages could be removed if no longer needed:
+  |   • openvpn
+  |
+  | [WARNING] To remove these packages manually, run:
+  |   sudo pacman -Rs openvpn
+  |
+  | [INFO] The following packages are commonly used by other applications and were kept:
+  |   • curl
+  |   • bc
+  |   • libnotify
+  |   • iproute2
+  | [INFO] Running post-uninstall verification...
+  | [SUCCESS] ✓ Installed files removed
+  | [SUCCESS] ✓ No OpenVPN processes running
+  | [SUCCESS] ✓ Temporary files cleaned up
+  | [SUCCESS] All post-uninstall verification checks passed
+  |
+  | ╔═══════════════════════════════════════════════════════════╗
+  | ║                  Uninstallation Complete!                ║
+  | ╚═══════════════════════════════════════════════════════════╝
+  |
+  | [SUCCESS] VPN Management System has been uninstalled successfully!
+  |
+  | What was removed:
+  | • VPN management scripts and utilities
+  | • /etc/protonvpn-manager.conf and the 41-vpn-server-route hook
+  | • Temporary files in /tmp
+  |
+  | What was preserved:
+  | • System packages (openvpn, curl, etc.)
+  | • Your profiles, credentials and settings in ~/.config/vpn, and logs in ~/.local/state/vpn
+  | • The NetworkManager DNS setup; undo it with: ./install.sh --uninstall-nm-dns
+  |
+  | [INFO] To completely remove system packages, see the package removal suggestions above
+  |
+  | [INFO] Thank you for using the VPN Management System!
+  > sudo -v
+  > vpn disconnect
+  > sudo rm -f /usr/local/bin/vpn
+  > sudo rm -f /usr/local/bin/vpn-manager
+  > sudo rm -f /usr/local/bin/vpn-connector
+  > sudo rm -f /usr/local/bin/vpn-error-handler
+  > sudo rm -f /usr/local/bin/vpn-utils
+  > sudo rm -f /usr/local/bin/vpn-recovery
+  > sudo rm -f /usr/local/bin/vpn-colors
+  > sudo rm -f /usr/local/bin/vpn-validators
+  > sudo rm -f /usr/local/bin/best-vpn-profile
+  > sudo rm -f /usr/local/bin/vpn-doctor
+  > sudo rm -f /usr/local/bin/vpn-kill-switch
+  > sudo rm -f /usr/local/bin/temp-file-manager
+  > sudo rm -f /usr/local/bin/vpn-quarantine
+  > sudo rm -f /usr/local/bin/vpn-throughput
+  > sudo rm -f /usr/local/bin/vpn-speedtest
+  > sudo rm -f /usr/local/bin/vpn-wireguard
+  > sudo rm -f /usr/local/bin/vpn-state
+  > sudo /usr/local/lib/protonvpn-manager/vpn-tunnel-watch stop
+  > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-tunnel-watch
+  > sudo rm -f /usr/local/lib/protonvpn-manager/vpn-dns-update
+  > sudo rmdir /usr/local/lib/protonvpn-manager
+  > sudo rm -f /etc/protonvpn-manager.conf
+  > sudo rm -f /etc/NetworkManager/dispatcher.d/41-vpn-server-route
+files:
+  drwxr-xr-x /etc
+  drwxr-xr-x /etc/NetworkManager
+  -rw-r--r-- /etc/NetworkManager/NetworkManager.conf
+      [main]
+      plugins=keyfile
+  drwxr-xr-x /etc/NetworkManager/conf.d
+  -rw-r--r-- /etc/NetworkManager/conf.d/protonvpn-manager-dns.conf = etc/NetworkManager/conf.d/protonvpn-manager-dns.conf
+  drwxr-xr-x /etc/NetworkManager/dispatcher.d
+  -rwxr-xr-x /etc/NetworkManager/dispatcher.d/40-vpn-dns-repair = etc/NetworkManager/dispatcher.d/40-vpn-dns-repair
+  -rw-r--r-- /etc/resolv.conf
+      nameserver 192.0.2.53
+  drwxr-xr-x /home
+  drwx------ /home/.config
+  drwx------ /home/.config/vpn
+  drwx------ /home/.config/vpn/locations
+  -rw------- /home/.config/vpn/vpn-credentials.txt
+      # ProtonVPN OpenVPN Credentials
+      # Line 1: Username
+      # Line 2: Password
+      your-username-here
+      your-password-here
+  drwxr-xr-x /home/vpn-backup-<time>
+  drwxr-xr-x /tmp
+  drwxr-xr-x /usr
+  drwxr-xr-x /usr/local
+  drwxr-xr-x /usr/local/bin
+  drwxr-xr-x /usr/local/lib
+
+##### uninstall-nothing-installed
+$ uninstall.sh
+exit code 0
+  |
+  | ╔═══════════════════════════════════════════════════════════╗
+  | ║              VPN Management System Uninstaller            ║
+  | ║                    Artix/Arch Linux                       ║
+  | ╚═══════════════════════════════════════════════════════════╝
+  |
+  | [INFO] Starting VPN Management System uninstallation...
+  |
+  | [WARNING] This will remove the VPN Management System and all its components.
+  | [INFO] The following will be removed:
+  |   • VPN scripts and utilities
+  |   • The settings of install.sh in /etc (not the NetworkManager DNS setup)
+  |   • Temporary files in /tmp
+  | [INFO] The VPN is disconnected first, and the kill switch turned off.
+  |
+  | [INFO] The following will be preserved:
+  |   • Your ProtonVPN configuration files (*.ovpn)
+  |   • Your credentials file (vpn-credentials.txt)
+  |   • System packages (openvpn, curl, etc.)
+  |
+  |
+  | [INFO] Ensuring VPN is disconnected...
+  | Kill switch disabled
   | [SUCCESS] VPN disconnected
   | [INFO] Cleaning up temporary files...
   | [INFO] No temporary files to clean up
@@ -1187,7 +2277,30 @@ exit code 1
   |   • libnotify
   |   • iproute2
   | [INFO] Running post-uninstall verification...
-  | [ERROR] ✗ VPN directory still exists: <source>
+  | [SUCCESS] ✓ Installed files removed
+  | [SUCCESS] ✓ No OpenVPN processes running
+  | [SUCCESS] ✓ Temporary files cleaned up
+  | [SUCCESS] All post-uninstall verification checks passed
+  |
+  | ╔═══════════════════════════════════════════════════════════╗
+  | ║                  Uninstallation Complete!                ║
+  | ╚═══════════════════════════════════════════════════════════╝
+  |
+  | [SUCCESS] VPN Management System has been uninstalled successfully!
+  |
+  | What was removed:
+  | • VPN management scripts and utilities
+  | • /etc/protonvpn-manager.conf and the 41-vpn-server-route hook
+  | • Temporary files in /tmp
+  |
+  | What was preserved:
+  | • System packages (openvpn, curl, etc.)
+  | • Your profiles, credentials and settings in ~/.config/vpn, and logs in ~/.local/state/vpn
+  |
+  | [INFO] To completely remove system packages, see the package removal suggestions above
+  |
+  | [INFO] Thank you for using the VPN Management System!
+  > sudo -v
   > vpn disconnect
 files:
   drwxr-xr-x /etc
@@ -1240,7 +2353,7 @@ files:
 
 ##### uninstall-beside-the-package
 $ uninstall.sh
-exit code 1
+exit code 0
   |
   | ╔═══════════════════════════════════════════════════════════╗
   | ║              VPN Management System Uninstaller            ║
@@ -1252,8 +2365,9 @@ exit code 1
   | [WARNING] This will remove the VPN Management System and all its components.
   | [INFO] The following will be removed:
   |   • VPN scripts and utilities
-  |   • Configuration files (except credentials)
-  |   • Log files and caches
+  |   • The settings of install.sh in /etc (not the NetworkManager DNS setup)
+  |   • Temporary files in /tmp
+  | [INFO] The VPN is disconnected first, and the kill switch turned off.
   |
   | [INFO] The following will be preserved:
   |   • Your ProtonVPN configuration files (*.ovpn)
@@ -1262,6 +2376,7 @@ exit code 1
   |
   |
   | [INFO] Ensuring VPN is disconnected...
+  | Kill switch disabled
   | [SUCCESS] VPN disconnected
   | [INFO] Cleaning up temporary files...
   | [INFO] No temporary files to clean up
@@ -1287,7 +2402,29 @@ exit code 1
   |   • libnotify
   |   • iproute2
   | [INFO] Running post-uninstall verification...
-  | [ERROR] ✗ VPN directory still exists: <source>
+  | [SUCCESS] ✓ Installed files removed
+  | [SUCCESS] ✓ No OpenVPN processes running
+  | [SUCCESS] ✓ Temporary files cleaned up
+  | [SUCCESS] All post-uninstall verification checks passed
+  |
+  | ╔═══════════════════════════════════════════════════════════╗
+  | ║                  Uninstallation Complete!                ║
+  | ╚═══════════════════════════════════════════════════════════╝
+  |
+  | [SUCCESS] VPN Management System has been uninstalled successfully!
+  |
+  | What was removed:
+  | • VPN management scripts and utilities
+  | • Temporary files in /tmp
+  |
+  | What was preserved:
+  | • System packages (openvpn, curl, etc.)
+  | • Your profiles, credentials and settings in ~/.config/vpn, and logs in ~/.local/state/vpn
+  |
+  | [INFO] To completely remove system packages, see the package removal suggestions above
+  |
+  | [INFO] Thank you for using the VPN Management System!
+  > sudo -v
   > vpn disconnect
   > sudo rm -f /usr/local/bin/vpn
   > sudo rm -f /usr/local/bin/vpn-manager
@@ -1388,8 +2525,9 @@ exit code 0
   | [WARNING] This will remove the VPN Management System and all its components.
   | [INFO] The following will be removed:
   |   • VPN scripts and utilities
-  |   • Configuration files (except credentials)
-  |   • Log files and caches
+  |   • The settings of install.sh in /etc (not the NetworkManager DNS setup)
+  |   • Temporary files in /tmp
+  | [INFO] The VPN is disconnected first, and the kill switch turned off.
   |
   | [INFO] The following will be preserved:
   |   • Your ProtonVPN configuration files (*.ovpn)
