@@ -338,6 +338,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `vpn disconnect` takes `wgproton0` down also when its session record is gone
+  (#422). Before, it said "VPN is not currently running" and turned the kill
+  switch off, with the tunnel still up. The kill switch now goes off only once
+  the link is gone, and an OpenVPN running beside it is stopped too. If the
+  link can't be removed, `vpn disconnect` and `vpn cleanup` say so and name the
+  next step. A `wgproton0` that is not WireGuard is left alone, and the message
+  says how to remove it.
 - `vpn speedtest` started from a WireGuard connection now measures (#418): the
   connection is stopped first and restored afterwards, also after Ctrl-C.
   Before, it wasn't noticed, and every profile "could not connect". When the
