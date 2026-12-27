@@ -15,10 +15,20 @@
   building the archive again from the tag.
 - `scripts/test-package-install.sh`: CI installs, updates and removes the
   package with the real pacman, and compares the file system.
+- Fixed on the way: the credentials file from the setup had comment lines that
+  OpenVPN reads as the username and password.
 - `vpn doctor` uses `getent` instead of `host`; `install.sh` names packages.
 
 ## Decisions
 
+- The package depends on `openresolv`, not on `resolvconf` as the PRD (Q2) and
+  PDR §5 say. On Arch, `systemd-resolvconf` is in core and would be pacman's
+  default for `resolvconf`, but it is the untested one. It also provides
+  `openresolv` (checked at archlinux.org), so whoever has it keeps it.
+- The scriptlet has `pre_upgrade` too, which PDR §5 doesn't list (approved
+  with PR 4).
+- `update-pkgbuild.sh` takes the tag's own `PKGBUILD`: master may need more
+  by then than that version has.
 - No maintainer line yet (Doctor Hubert, 2026-12-27). Ask before the upload:
   the AUR shows the name and address to everyone.
 - CI always builds version 0.0.0 from the commit, whatever the `PKGBUILD` says.
@@ -40,6 +50,11 @@ In progress.
 1. A release candidate tag and the virtual machine checks, when Doctor Hubert
    says so.
 2. MACHINE-VALIDATION §18 on Doctor Hubert's machine.
+
+## Startup Prompt for Next Session
+
+Read CLAUDE.md to understand our workflow, then run the virtual machine checks
+for #167 (PDR §8, criteria 7 and 8) when Doctor Hubert says so.
 
 ## Key Reference Documents
 

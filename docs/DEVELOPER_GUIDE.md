@@ -148,9 +148,11 @@ reads the list and refuses a line it doesn't understand.
 - **`packaging/package-steps`** is what pacman runs as root, through the
   scriptlet in `packaging/aur` and the pacman hook. It looks up no user, reads no home
   directory, and gives every command a time limit.
-- **A program from another package** needs a line in `packaging/dependencies`
-  and its package in the `PKGBUILD`; then write `.SRCINFO` anew
-  (`cd packaging/aur && makepkg --printsrcinfo > .SRCINFO`). A test compares
+- **A program from another package** needs a line in `packaging/dependencies`,
+  its package in the `PKGBUILD` (`depends`, or `optdepends` with what it is
+  for) and, when the package has another name, a case in `package_for_program`
+  (`src/vpn-utils`). Then write `.SRCINFO` anew:
+  `cd packaging/aur && makepkg --printsrcinfo > .SRCINFO`. A test compares
   them.
 - **`scripts/test-package.sh`** builds the package on Arch or Artix, and
   installs nothing. CI runs it too, and then

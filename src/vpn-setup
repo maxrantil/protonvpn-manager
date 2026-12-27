@@ -395,12 +395,10 @@ setup_config() {
     (umask 077 && mkdir -p "$CONFIG_DIR/locations")
     chmod 700 "$CONFIG_DIR" "$CONFIG_DIR/locations"
 
-    # Create credentials template if it doesn't exist
+    # Create credentials template if it doesn't exist. Only the two lines:
+    # OpenVPN takes line 1 as the username, whatever it says
     if [[ ! -f "$CONFIG_DIR/vpn-credentials.txt" ]]; then
         (umask 077 && cat > "$CONFIG_DIR/vpn-credentials.txt") << 'EOF'
-# ProtonVPN OpenVPN Credentials
-# Line 1: Username
-# Line 2: Password
 your-username-here
 your-password-here
 EOF
@@ -693,7 +691,7 @@ setup_left_for_user() {
     if grep -qx 'your-username-here' "$CONFIG_DIR/vpn-credentials.txt" 2> /dev/null; then
         ((step > 0)) || echo "Left for you:"
         step=$((step + 1))
-        echo "$step. For OpenVPN profiles, put your credentials in: $CONFIG_DIR/vpn-credentials.txt"
+        echo "$step. For OpenVPN profiles, put your username (line 1) and password (line 2) in: $CONFIG_DIR/vpn-credentials.txt"
     fi
     if ((SETUP_FAILED)); then
         return 0

@@ -40,7 +40,7 @@ check_dependencies() {
 		if ! command -v "$program" &>/dev/null; then
 			missing+=("$program")
 			# shellcheck source=src/vpn-utils
-			packages+=("$(source src/vpn-utils && package_for_program "$program")")
+			packages+=("$(source "$(dirname "${BASH_SOURCE[0]}")/src/vpn-utils" && package_for_program "$program")")
 		fi
 	done
 

@@ -342,6 +342,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The credentials file that the setup creates has only the two lines to fill
+  in. The comment lines above them were read as the username and password.
+  `vpn doctor` says when the example text is still there.
 - `install.sh` names packages when something is missing (`iproute2`, not
   `ip`), and `vpn doctor` no longer needs `host` from `bind` (#167).
 - Messages that count something say "1 server" or "3 servers", not

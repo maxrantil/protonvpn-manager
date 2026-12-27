@@ -13,9 +13,11 @@ packages=$(realpath "$1")
 root=$(unset CDPATH && cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 user=vpntester
 
-# A real computer has an init system as process 1, and somebody's home
+# Docker and Podman leave a mark. A real computer has an init system as
+# process 1, and may have the tool
 first=$(cat /proc/1/comm)
-if [[ $EUID -ne 0 || $first =~ ^(init|systemd|runit|openrc-init|s6-svscan|dinit)$ || -e /usr/local/bin/vpn ]] || pacman -Q protonvpn-manager > /dev/null 2>&1; then
+if [[ $EUID -ne 0 || (! -e /.dockerenv && ! -e /run/.containerenv) || -z $first ||
+    $first =~ ^(init|systemd|runit|openrc-init|s6-svscan|dinit)$ || -e /usr/local/bin/vpn ]] || pacman -Q protonvpn-manager > /dev/null 2>&1; then
     echo "Error: this is not a fresh container (process 1 is $first), or you are not root" >&2
     exit 1
 fi
@@ -39,14 +41,22 @@ check() {
 has() { [[ $1 == *"$2"* ]]; }
 as_user() { runuser -u "$user" -- env -i HOME="/home/$user" PATH=/usr/bin TERM=dumb LC_ALL=C "$@"; }
 
+# clean <output>: no step of the package failed or complained
+clean() { ! grep -qiE "error|failed|warning|line [0-9]+:|could not" <<< "$1"; }
+
 # Every path with its type, mode, owner, link target and content. Not
-# pacman's own records, and not what every program writes
-snapshot() {
+# pacman's own records, what sudo writes, the test's own sudo rule, or the
+# user's home: that has its own check
+system_files() {
     find /etc /usr /var /home /root /opt /srv /run \
-        \( -path /var/lib/pacman -o -path /var/cache -o -path /var/log -o -path /run/lock -o -path /etc/ld.so.cache \) -prune \
-        -o -printf '%y %m %U:%G %p %l\n' | sort
-    find /etc /usr/lib/NetworkManager /usr/share/libalpm "/home/$user" -type f -not -path /etc/ld.so.cache -exec sha256sum {} + 2> /dev/null | sort
+        \( -path /var/lib/pacman -o -path /var/cache -o -path /var/log -o -path /run/lock -o -path /etc/ld.so.cache \
+        -o -path /run/sudo -o -path /etc/sudoers.d -o -path "/home/$user" \) -prune -o "$@"
 }
+snapshot() {
+    system_files -printf '%y %m %U:%G %p %l\n' | sort
+    system_files -type f -print0 | sort -z | xargs -0 sha256sum
+}
+home_files() { find "/home/$user" -printf '%y %m %U:%G %p %l\n' -type f -exec sha256sum {} + | sort; }
 
 echo "namcap"
 pacman -S --noconfirm --needed namcap openvpn openresolv iptables iputils sudo procps-ng > "$work/deps" 2>&1 || fail "the dependencies install" "$(tail -5 "$work/deps")"
@@ -56,6 +66,11 @@ check "namcap runs and finds no error" "rc=$rc $lint" bash -c '[[ $0 == 0 ]] && 
 echo "$lint" | sed 's/^/    /'
 
 useradd -m "$user"
+# What vpn setup needs of NetworkManager: its folders, and an nmcli that
+# answers. The service itself can't run in this container
+mkdir -p /etc/NetworkManager/{conf.d,dispatcher.d}
+printf '#!/bin/bash\necho "$*" >> /var/log/nmcli-calls\n' > /usr/bin/nmcli
+chmod 755 /usr/bin/nmcli
 snapshot > "$work/before"
 
 echo "Installing"
@@ -63,7 +78,7 @@ out=$(pacman -U --noconfirm "$packages/protonvpn-manager-0.0.0-1-any.pkg.tar" 2>
 rc=$?
 check "pacman installs it with its dependencies" "$out" test "$rc" -eq 0
 check "it says to run vpn setup" "$out" has "$out" "vpn setup"
-check "no step failed" "$out" bash -c '! grep -qiE "error|command failed" <<< "$0"' "$out"
+check "no step complained" "$out" clean "$out"
 out=$(pacman -Qkk protonvpn-manager 2>&1)
 check "every file is as in the package" "$out" has "$out" " 0 altered files"
 out=$(as_user vpn help 2>&1)
@@ -73,18 +88,38 @@ check "vpn help works for a user" "rc=$rc $out" bash -c '[[ $0 == 0 && $1 == *co
 out=$(as_user vpn doctor --json --no-network 2>&1)
 # A machine without profiles, credentials and a VPN: these, and no others
 found=$(sed -nE 's/^ *"([a-z_]+)": \{"status": "([A-Z]+)".*/\1=\2/p' <<< "$out" | grep -v '=PASS$' | sort | tr '\n' ' ')
-want="credentials=FAIL dns=SKIP network=SKIP profiles=FAIL setup=WARN "
+want="configuration=FAIL file_permissions=FAIL network=SKIP process_health=INFO setup=WARN sudoers=INFO "
 check "vpn doctor finds exactly what is missing here" "found: $found
 want:  $want
 $out" test "$found" = "$want"
 
+echo "Setting up"
+echo "$user ALL=(ALL) NOPASSWD: ALL" > "/etc/sudoers.d/$user"
+out=$(as_user vpn setup 2>&1)
+rc=$?
+dropin=/etc/NetworkManager/conf.d/protonvpn-manager-dns.conf
+repair=/etc/NetworkManager/dispatcher.d/40-vpn-dns-repair
+reconnect=/etc/NetworkManager/dispatcher.d/50-vpn-reconnect
+check "vpn setup links the DNS settings and hook, and writes the settings file" "rc=$rc $out" \
+    test "$rc" -eq 0 -a -L "$dropin" -a -L "$repair" -a -f /etc/protonvpn-manager.conf
+out=$(as_user vpn setup --enable reconnect 2>&1)
+check "and an opt-in hook on request" "$out" test -L "$reconnect"
+check "all links reach a file of the package" "" test -f "$dropin" -a -x "$repair" -a -x "$reconnect"
+
 echo "Updating"
-echo "# mine" > /etc/protonvpn-manager.conf
+# As if the next version's DNS settings differ, and with a hook copied by hand
+echo "# before the update" >> "$(realpath "$dropin")"
+rm "$reconnect"
+install -m 755 "$root/etc/NetworkManager/dispatcher.d/50-vpn-reconnect" "$reconnect"
+cp /etc/protonvpn-manager.conf "$work/conf"
+: > /var/log/nmcli-calls
 out=$(pacman -U --noconfirm "$packages/protonvpn-manager-0.0.0-2-any.pkg.tar" 2>&1)
 rc=$?
 check "pacman updates it" "$out" bash -c '[[ $0 == 0 && $(pacman -Q protonvpn-manager) == *0.0.0-2 ]]' "$rc"
-check "no step failed" "$out" bash -c '! grep -qiE "error|command failed" <<< "$0"' "$out"
-check "the settings file is left alone" "" grep -qx "# mine" /etc/protonvpn-manager.conf
+check "no step complained" "$out" clean "$out"
+check "pre_upgrade and post_upgrade: NetworkManager reloads its changed settings" "$(cat /var/log/nmcli-calls)" grep -qx "general reload conf" /var/log/nmcli-calls
+check "post_upgrade: a known copy of a hook becomes a link" "$out" test -L "$reconnect" -a -x "$reconnect"
+check "the settings file is left alone" "" cmp -s "$work/conf" /etc/protonvpn-manager.conf
 check "the note about the update is gone" "" test ! -e /run/protonvpn-manager-update
 
 echo "Removing"
@@ -96,16 +131,21 @@ snapshot > "$work/refused-before"
 out=$(pacman -R --noconfirm protonvpn-manager 2>&1)
 rc=$?
 snapshot > "$work/refused-after"
-check "refused while the kill switch is on" "rc=$rc $out" bash -c '[[ $0 != 0 && ${1,,} == *"kill switch"* ]] && pacman -Q protonvpn-manager > /dev/null' "$rc" "$out"
+check "refused while the kill switch is on" "rc=$rc $out" bash -c '[[ $0 != 0 && $1 == *"The kill switch is on. Run: vpn kill-switch off"* ]] && pacman -Q protonvpn-manager > /dev/null' "$rc" "$out"
 check "and every file is still there" "$(diff "$work/refused-before" "$work/refused-after")" cmp -s "$work/refused-before" "$work/refused-after"
 iptables -D OUTPUT -j "$chain"
 iptables -X "$chain"
 
 # What a disconnect leaves behind on some systems: openresolv's folder, empty
 mkdir -p /run/resolvconf/keys
+home_files > "$work/home"
+: > /var/log/nmcli-calls
 out=$(pacman -R --noconfirm protonvpn-manager 2>&1)
 rc=$?
 check "removed once it is off" "rc=$rc $out" bash -c '[[ $0 == 0 ]] && ! pacman -Q protonvpn-manager > /dev/null 2>&1' "$rc"
+check "no step complained" "$out" clean "$out"
+check "NetworkManager gets its DNS back" "$out" grep -qx "general reload conf" /var/log/nmcli-calls
+check "the user's home is as it was" "$(diff "$work/home" <(home_files))" cmp -s "$work/home" <(home_files)
 rmdir /run/resolvconf/keys /run/resolvconf 2> /dev/null
 snapshot > "$work/after"
 check "nothing of it is left, and nothing else changed" "$(diff "$work/before" "$work/after" | head -30)" cmp -s "$work/before" "$work/after"

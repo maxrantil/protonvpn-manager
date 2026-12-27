@@ -180,9 +180,6 @@ check_dependencies() {
                 "curl")
                     version=$(curl --version 2>&1 | head -1 | grep -oP '\d+\.\d+\.\d+' | head -1 || echo "unknown")
                     ;;
-                "bc")
-                    version=$(bc --version 2>&1 | head -1 | grep -oP '\d+\.\d+\.\d+' | head -1 || echo "unknown")
-                    ;;
                 "ip")
                     version="available"
                     ;;
@@ -281,6 +278,9 @@ check_configuration() {
         line_count=$(wc -l < "$CREDENTIALS_FILE" 2>/dev/null || echo 0)
         if [[ $line_count -ne 2 ]]; then
             issues+=("Credentials file has incorrect format (expected 2 lines, found $line_count)")
+            status="FAIL"
+        elif grep -qxE 'your-(username|password)-here' "$CREDENTIALS_FILE" 2>/dev/null; then
+            issues+=("Credentials file still has the example text: put your OpenVPN username on line 1 and password on line 2 of $CREDENTIALS_FILE")
             status="FAIL"
         else
             checks+=("Credentials file exists and format valid")

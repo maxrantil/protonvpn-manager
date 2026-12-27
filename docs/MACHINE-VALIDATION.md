@@ -982,15 +982,15 @@ on this machine). The bracketed words were fine to listen to, so they stay.
 ## 18. The pacman package (#167)
 
 PRD-AUR-PACKAGE success criterion 9: moving from `install.sh` to the package.
-Do this after the checks in a virtual machine (criteria 7 and 8), with a
-release candidate. Steps 2, 5 and 7 need the VPN and the kill switch off.
+Do this after the checks in a virtual machine (criteria 7 and 8; PDR §8 says
+how). Steps 2 to 4 need the VPN and the kill switch off.
 
 1. [ ] Note what is on now: `vpn setup --status` and `vpn status`.
 2. [ ] `vpn disconnect`, then build and install the package:
 
    ```bash
    git switch master && git pull
-   mkdir /tmp/vpn-package && ./scripts/test-package.sh /tmp/vpn-package
+   mkdir -p /tmp/vpn-package && ./scripts/test-package.sh /tmp/vpn-package
    sudo pacman -U /tmp/vpn-package/protonvpn-manager-0.0.0-1-any.pkg.tar
    ```
 
@@ -999,13 +999,15 @@ release candidate. Steps 2, 5 and 7 need the VPN and the kill switch off.
    that still names `/usr/local`, if you have one.
 4. [ ] `/usr/bin/vpn setup --remove-old`, then `hash -r`. `command -v vpn` is
    `/usr/bin/vpn`, and `vpn setup --status` shows what was on in step 1.
-5. [ ] `vpn connect <country>` with OpenVPN, then a WireGuard profile: the
-   external IP and DNS are the VPN's, `vpn doctor` finds no problem.
+5. [ ] `vpn connect <country>` with OpenVPN. Then `vpn disconnect` and
+   `vpn custom <WireGuard profile>`. Both times the external IP and DNS are the VPN's, `vpn doctor` finds no problem.
 6. [ ] With the VPN up, suspend and resume: the connection comes back (§11).
 7. [ ] With the VPN and the kill switch on, `sudo pacman -R protonvpn-manager`
    refuses and names what to run; the VPN stays up. After `vpn disconnect` it
    works, and the internet and DNS are your network's own.
-8. [ ] `./install.sh` puts the checkout's version back, if you want that.
+8. [ ] `./install.sh` puts the checkout's version back, if you want that. The
+   reconnect and sleep hooks are gone then: install the ones step 1 showed as
+   on again by hand.
 
 ## Running the test suite on this machine
 

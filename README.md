@@ -51,21 +51,34 @@ helper:
 ```bash
 yay -S protonvpn-manager
 vpn setup           # DNS and the settings, as your own user
-vpn doctor          # what is still missing: profiles, credentials
 ```
 
-Then put your profiles in `~/.config/vpn/locations` and your credentials in
-`~/.config/vpn/vpn-credentials.txt` (steps 2 and 3 below). Updates come with
-the rest of your system; a running VPN stays up, and the new version is used
-from the next connect.
+Used `install.sh` before? See
+[Moving from install.sh to the package](#moving-from-installsh-to-the-package)
+first.
 
+Then download the OpenVPN profiles from account.protonvpn.com (Downloads →
+OpenVPN configuration files → Linux) and unpack them:
+
+```bash
+unzip ~/Downloads/<file>.zip -d ~/.config/vpn/locations/
+```
+
+Put your OpenVPN / IKEv2 username on line 1 and password on line 2 of
+`~/.config/vpn/vpn-credentials.txt`. `vpn doctor` says what is still missing.
+
+- **Updating:** with your AUR helper (`yay -Syu`). A running VPN stays up.
+  `vpn` uses the new version at once; the watcher for lost connections from
+  the next connect.
+- **Optional hooks:** `vpn setup --enable reconnect` (after a lost network)
+  and `vpn setup --enable sleep` (after a suspend, with elogind).
 - **Optional packages:** `wireguard-tools` for WireGuard profiles,
   `networkmanager` for recovery after a resume, `libnotify` for notifications.
 - **DNS:** tested with `openresolv`, with and without NetworkManager. Not
   tested with systemd-resolved (`systemd-resolvconf`).
-- **Suspend:** the sleep hook is for elogind.
-- **Removing:** `sudo pacman -R protonvpn-manager` stops while the VPN, the
-  kill switch or a reconnect is on, and says what to run first. Your files in
+- **Removing:** `sudo pacman -R protonvpn-manager` refuses while the VPN is in
+  use (connected or reconnecting, or the kill switch, a guard or its DNS still
+  on) or when it can't check that. It says what to run first. Your files in
   your home directory stay.
 
 The rest of this section installs from a checkout.
@@ -1436,7 +1449,7 @@ package (`sudo pacman -S iproute2`). The rule and its catalogue:
 - **No profiles**: download OpenVPN profiles from
   account.protonvpn.com/downloads into `~/.config/vpn/locations`. A country
   with none lists the countries you have profiles for
-  (from a checkout or `install.sh`, `vpn-connector countries` does too).
+  (from a checkout, `./src/vpn-connector countries` does too).
 
 ### Connection Issues
 

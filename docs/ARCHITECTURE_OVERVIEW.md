@@ -307,10 +307,11 @@ run beside the package.
 
 `package-steps` is the package's root script. The scriptlet calls it around an
 install, an update and a removal, and never fails pacman. The pacman hook runs
-`check-removal` and stops the removal when that fails. It only reads: this
-tool's OpenVPN, `wgproton0`, the firewall chains, the VPN's DNS entry and a
-running reconnect. Any of them, or a check that fails, stops the removal; in a
-chroot it checks nothing. `pre-remove` takes the tool's links and known copies
+`check-removal` and stops the removal when that fails. The check changes
+nothing. It looks for this tool's OpenVPN, `wgproton0`, the chains of the kill
+switch and the leak guards, the VPN's DNS entry, and a connect or reconnect at
+work. Any of them, or a check that fails, stops the removal; in a chroot it
+checks nothing. `pre-remove` takes the tool's links and known copies
 out of `/etc`, `post-upgrade` turns known copies into links, and neither
 touches a hook it doesn't recognise. `pre-remove` also deletes
 `/etc/protonvpn-manager.conf`. A running watcher is left alone in an
@@ -354,7 +355,7 @@ locations/                        # OpenVPN config files
 ├── dk-49.protonvpn.udp.ovpn      # Denmark server configs
 └── ...                           # Other country configs
 
-credentials.txt                    # VPN credentials (user-provided)
+vpn-credentials.txt                # VPN credentials (user-provided)
 ```
 
 ## Dependencies

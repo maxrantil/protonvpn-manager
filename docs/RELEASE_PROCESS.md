@@ -586,19 +586,30 @@ git push origin v1.2.4
 ## The AUR Package
 
 Nothing is on the AUR yet (#167). After a stable release (`vX.Y.Z`, never a
-prerelease), with its archive downloaded from the GitHub release:
+prerelease), on Arch or Artix (it needs `makepkg`), with the release's archive
+downloaded from GitHub:
 
 ```bash
-git fetch --tags
+git switch master && git pull --tags
+git switch -c chore/aur-1.2.3
 ./scripts/update-pkgbuild.sh 1.2.3 ~/Downloads/protonvpn-manager-1.2.3.tar.gz
 git diff packaging/aur
 ```
 
 The script builds the archive again from the tag and refuses one with other
-content. It sets the version and the checksum, and writes `.SRCINFO`. Commit
-that through a pull request. Then copy `PKGBUILD`, `.SRCINFO` and
-`protonvpn-manager.install` to the AUR repository, build once more with
-`makepkg`, and push.
+content. It takes the tag's own `packaging/aur`, sets the version and the
+checksum, and writes `.SRCINFO`. Commit that through a pull request, then:
+
+```bash
+git clone ssh://aur@aur.archlinux.org/protonvpn-manager.git /tmp/aur
+command cp -f packaging/aur/{PKGBUILD,.SRCINFO,protonvpn-manager.install} /tmp/aur/
+cd /tmp/aur && makepkg          # builds it from the published archive
+git add PKGBUILD .SRCINFO protonvpn-manager.install
+git commit -m "Update to 1.2.3" && git push
+```
+
+A fix of the packaging alone keeps the version: raise `pkgrel` by hand, and
+write `.SRCINFO` anew.
 
 Before the first upload, the `PKGBUILD` needs a `# Maintainer:` line. The AUR
 shows that name and address to everyone.

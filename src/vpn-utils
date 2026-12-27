@@ -1445,7 +1445,7 @@ uplink_device() {
 package_for_program() {
     case "${1:-}" in
         ip) echo "iproute2" ;;
-        flock | logger | runuser | setsid) echo "util-linux" ;;
+        flock | logger | runuser | setpriv | setsid) echo "util-linux" ;;
         timeout) echo "coreutils" ;;
         cmp) echo "diffutils" ;;
         find) echo "findutils" ;;

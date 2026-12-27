@@ -51,18 +51,30 @@ code=("$PROJECT_ROOT"/src/* "$PROJECT_ROOT"/etc/*/*/* "$PROJECT_ROOT/packaging/p
 used() { grep -hvE '^[[:space:]]*#' "${code[@]}" | grep -cE "(^|[^A-Za-z0-9_./-])$1([^A-Za-z0-9_.=-]|\$)"; }
 bad=$(entries | while read -r program _; do (($(used "$program") > 0)) || echo "$program"; done)
 check "every program in the table is used" "$bad" test -z "$bad"
-# Programs that aren't in one of the packages above. Not sv, systemctl and
-# service: vpn-manager runs the one the system has
-bad=$(for program in host dig nslookup drill nc ncat ss lsof fuser killall jq perl python python3 ruby wget dialog fzf whiptail zenity tput column socat ethtool iw iwctl rfkill nft ufw dbus-send gdbus busctl journalctl; do
-    grep -HnE "(^|[|;&(]|\\\$\(|then|do|if|!|sudo|timeout [^ ]+|command)[[:space:]]*$program( |\$)" "${code[@]}" | grep -vE ':[0-9]+:[[:space:]]*#|echo |printf |log_' | cut -c1-120
+# Common programs. One that is called has to be in the table: this finds an
+# entry that was dropped, and a program nobody listed. Not sv, systemctl and
+# service (vpn-manager runs the one the system has), nor tailscale (only used
+# where it is installed), nor getent (glibc, which bash needs)
+common=(awk bc busctl cmp column curl dbus-send dialog diff dig drill ethtool find flock fuser fzf gawk gdbus grep host
+    ifconfig ip ip6tables ip6tables-restore iptables iptables-restore iw iwctl journalctl jq killall logger lsof nc ncat netstat
+    nft nmap nmcli notify-send nslookup openssl openvpn perl pgrep ping pkill ps python python3 resolvconf rfkill route rsync
+    ruby runuser script sed setpriv setsid socat ss strace sudo sysctl timeout tput traceroute ufw unzip wg wg-quick wget
+    whiptail xdg-open xxd zenity)
+bad=$(for program in "${common[@]}"; do
+    ! grep -qE "^$program " <<< "$(entries)" || continue
+    grep -HnE "(^|[|;&(]|\\\$\(|then|do|if|!|sudo|sudo -n|timeout [^ ]+)[[:space:]]*$program( |\$)" "${code[@]}" | grep -vE ':[0-9]+:[[:space:]]*#|echo |printf |log_|_error |Install|details' | cut -c1-140
 done)
 check "no other program is called" "$bad" test -z "$bad"
 bad=$(entries | while read -r program package _; do
-    [[ $package != "$program" && $package != resolvconf ]] || continue
+    [[ $package != "$program" ]] || continue
     have=$(bash -c 'source "$1" 2> /dev/null; package_for_program "$2"' _ "$PROJECT_ROOT/src/vpn-utils" "$program")
     [[ $have == "$package" ]] || echo "$program: $have, not $package"
 done)
 check "the messages' package names are the table's" "$bad" test -z "$bad"
+doctor=$(sed -nE 's/^ *local required_commands=\((.*)\)$/\1/p' "$PROJECT_ROOT/src/vpn-doctor" | tr -d '"')
+bad=$(for program in $doctor; do grep -qE "^$program .* required$" <<< "$(entries)" || echo "$program"; done)
+check "what vpn doctor requires is required in the table" "$bad" test -z "$bad" -a -n "$doctor"
+check "the DNS program is the tested one, by default" "" grep -qx openresolv <<< "$(pkgbuild depends)"
 mkdir "$WORK/bin"
 for f in dirname basename awk sort tr cat grep sed realpath; do ln -s "$(command -v "$f")" "$WORK/bin/"; done
 printf '#!/bin/bash\nexit 1\n' > "$WORK/bin/pacman"
@@ -73,11 +85,11 @@ check "install.sh names packages, not programs" "$out" grep -q "sudo pacman -S c
 echo "The PKGBUILD and what goes with it"
 srcinfo=$(sed -n 's/^\t*//p' "$AUR/.SRCINFO" 2> /dev/null)
 bad=$(
-    for list in depends optdepends sha256sums; do
+    for list in depends optdepends sha256sums source arch license; do
         while IFS= read -r value; do grep -qxF "$list = $value" <<< "$srcinfo" || echo "$list = $value"; done < <(pkgbuild "$list")
         [[ $(pkgbuild "$list" | wc -l) == "$(grep -c "^$list = " <<< "$srcinfo")" ]] || echo "$list: another number of entries"
     done
-    for name in pkgver pkgrel install url; do
+    for name in pkgver pkgrel pkgdesc install url; do
         grep -qxF "$name = $(pkgbuild "$name")" <<< "$srcinfo" || echo "$name"
     done
 )
@@ -97,10 +109,12 @@ for f in post_install pre_upgrade post_upgrade pre_remove; do
     check "$f runs its step, and never fails pacman" "rc=$rc $(cat "$WORK/called")" test "$rc" -eq 0 -a "$(cat "$WORK/called")" = "${f/_/-}"
 done
 rm "$steps"
-check "an update from a version without the script goes on" "" bash -c 'source "$1"; pre_upgrade 2 1' _ "$WORK/script"
-want='Operation = Remove|Type = Package|Target = protonvpn-manager|When = PreTransaction|Exec = /usr/lib/protonvpn-manager/package-steps check-removal|AbortOnFail'
-bad=$(tr '|' '\n' <<< "$want" | while IFS= read -r line; do grep -qxF "$line" "$HOOK" 2> /dev/null || echo "$line"; done)
-check "the pacman hook stops the removal when the check says no" "$bad" test -z "$bad"
+out=$(bash -c 'source "$1"; pre_upgrade 2 1' _ "$WORK/script" 2>&1)
+rc=$?
+check "an update from a version without the script goes on, silently" "rc=$rc $out" test "$rc" -eq 0 -a -z "$out"
+want='[Trigger]|Operation = Remove|Type = Package|Target = protonvpn-manager|[Action]|Description = |When = PreTransaction|Exec = /usr/lib/protonvpn-manager/package-steps check-removal|AbortOnFail'
+bad=$(diff <(tr '|' '\n' <<< "$want") <(grep -vE '^(#|$)' "$HOOK" | sed 's/^Description = .*/Description = /'))
+check "the pacman hook stops a removal when the check says no, and nothing else" "$bad" test -z "$bad"
 check "the hook is installed where pacman looks" "" grep -qE '^file +packaging/protonvpn-manager-remove.hook +644 +- +/usr/share/libalpm/hooks/protonvpn-manager-remove.hook +always$' "$PROJECT_ROOT/packaging/files"
 
 echo "scripts/update-pkgbuild.sh"
@@ -109,9 +123,13 @@ mkdir "$REPO"
 # The checkout's files, committed or not, as a repository of its own
 (cd "$PROJECT_ROOT" && git -c safe.directory="*" ls-files -z -- src etc packaging scripts docs install.sh uninstall.sh '*.md' LICENSE | tar --null -T - -c) | tar -x -C "$REPO"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.org GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.org
-(cd "$REPO" && git init -q -b master && git add -A -f && git commit -q -m one && git tag v9.8.7) > /dev/null 2>&1
+sed -i 's/^pkgrel=.*/pkgrel=4/' "$REPO/packaging/aur/PKGBUILD"
+(cd "$REPO" && git init -q -b master && git add -A -f && git commit -q -m one && git tag v9.8.7 &&
+    git switch -q -c v9.8.7 && echo side > side && git add side && git commit -q -m side && git tag v9.8.6 && git switch -q master) > /dev/null 2>&1
 "$REPO/scripts/build-archive.sh" 9.8.7 "$WORK/release" > /dev/null 2>&1
-echo later > "$REPO/later" && (cd "$REPO" && git add later && git commit -q -m two)
+# Later, the package needs one more: not the business of 9.8.7
+sed -i "s/^depends=(/&'later'/" "$REPO/packaging/aur/PKGBUILD"
+(cd "$REPO" && git commit -q -a -m two)
 printf '#!/bin/bash\n[[ $1 == --printsrcinfo ]] && sed -n "s/^pkgver=/pkgver = /p" PKGBUILD\n' > "$WORK/bin/makepkg"
 chmod +x "$WORK/bin/makepkg"
 update() { (cd "$REPO" && PATH="$WORK/bin:/usr/bin:/bin" ./scripts/update-pkgbuild.sh "$@" 2>&1); }
@@ -120,6 +138,7 @@ archive="$WORK/release/protonvpn-manager-9.8.7.tar.gz"
 cp "$archive" "$WORK/changed.tar.gz"
 mkdir "$WORK/x" && tar -xzf "$archive" -C "$WORK/x" && echo "echo more" >> "$WORK/x/protonvpn-manager-9.8.7/src/vpn"
 tar -C "$WORK/x" -czf "$WORK/changed.tar.gz" protonvpn-manager-9.8.7
+cp "$archive" "$WORK/junk.tar.gz" && echo junk >> "$WORK/junk.tar.gz"
 while IFS='|' read -r name version file text; do
     out=$(update "$version" "$file")
     rc=$?
@@ -127,12 +146,20 @@ while IFS='|' read -r name version file text; do
 done << F
 a prerelease|9.8.7-rc.1|$archive|X.Y.Z
 a version without a tag|9.9.9|$archive|v9.9.9
+a tag that isn't on this branch|9.8.6|$archive|not in the history
+not a whole gzip file|9.8.7|$WORK/junk.tar.gz|gzip
 an archive that isn't what the tag gives|9.8.7|$WORK/changed.tar.gz|not what
 F
+mv "$WORK/bin/makepkg" "$WORK/makepkg" && printf '#!/bin/bash\nexit 1\n' > "$WORK/bin/makepkg" && chmod +x "$WORK/bin/makepkg"
+out=$(update 9.8.7 "$archive")
+rc=$?
+check "makepkg fails: nothing is changed" "rc=$rc $out" bash -c '[[ $0 != 0 && -z $1 ]]' "$rc" "$(git -C "$REPO" status --porcelain)"
+mv -f "$WORK/makepkg" "$WORK/bin/makepkg"
 out=$(update 9.8.7 "$archive")
 rc=$?
 sum=$(sha256sum < "$archive")
 check "the version, release number and checksum are set" "rc=$rc $out" bash -c 'grep -qx "pkgver=9.8.7" "$0" && grep -qx "pkgrel=1" "$0" && grep -qx "sha256sums=(.$1.)" "$0"' "$REPO/packaging/aur/PKGBUILD" "${sum%% *}"
+check "the package's files are the release's, not later ones" "" bash -c '! grep -q later "$0"' "$REPO/packaging/aur/PKGBUILD"
 check ".SRCINFO is written anew" "" grep -qx "pkgver = 9.8.7" "$REPO/packaging/aur/.SRCINFO"
 check "nothing else is changed" "$(git -C "$REPO" status --porcelain)" test "$(git -C "$REPO" status --porcelain | sort | tr -d '\n')" = " M packaging/aur/.SRCINFO M packaging/aur/PKGBUILD"
 

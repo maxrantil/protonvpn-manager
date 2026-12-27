@@ -129,6 +129,8 @@ check "NetworkManager reloads its settings" "$(cat "$ROOT/calls")" grep -qx "nmc
 check "the opt-in hooks stay off" "" test ! -e "$ROOT/etc/NetworkManager/dispatcher.d/50-vpn-reconnect" -a ! -e "$ROOT/etc/elogind/system-sleep"
 check "the settings file names the user" "$(cat "$ROOT/etc/protonvpn-manager.conf" 2>&1)" grep -qx "VPN_USER=tester" "$ROOT/etc/protonvpn-manager.conf"
 check "the config folder is private" "" test "$(stat -c %a "$ROOT/home/.config/vpn" 2>&1)" = 700 -a "$(stat -c %a "$ROOT/home/.config/vpn/vpn-credentials.txt" 2>&1)" = 600
+check "the credentials file is two lines to fill in, as OpenVPN reads it" "$(cat "$ROOT/home/.config/vpn/vpn-credentials.txt")" \
+    test "$(cat "$ROOT/home/.config/vpn/vpn-credentials.txt")" = "your-username-here"$'\n'"your-password-here"
 check "it ends with what is left: credentials and profiles" "$out" bash -c '[[ $0 == *vpn-credentials.txt* && $0 == *locations* ]]' "$(tail -5 <<< "$out")"
 check "it says how to undo it the package's way" "$out" bash -c '[[ $0 == *"vpn setup --no-nm-dns"* && $0 != *install.sh* ]]' "$out"
 before=$(tree_state)
