@@ -293,7 +293,8 @@ check_configuration() {
         status="FAIL"
     else
         local ovpn_count
-        ovpn_count=$(find "$LOCATIONS_DIR" -name "*.ovpn" 2>/dev/null | wc -l)
+        # find fails when it can't return to the folder it started in, after listing everything (#438)
+        ovpn_count=$({ find "$LOCATIONS_DIR" -name "*.ovpn" 2>/dev/null || true; } | wc -l)
         if [[ $ovpn_count -eq 0 ]]; then
             issues+=("No .ovpn profiles found in $LOCATIONS_DIR")
             status="FAIL"
