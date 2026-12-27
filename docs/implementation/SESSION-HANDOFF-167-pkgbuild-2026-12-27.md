@@ -37,13 +37,19 @@
 
 ## Current Project State
 
-**Tests**: all 72 scripts pass; the package test runs in CI only.
+**Tests**: all 72 scripts pass; the container test passes in
+CI with the real pacman: install, setup, update, a refused removal, removal.
 **Not done**: the virtual machine checks (criteria 7 and 8) and the live move
 (criterion 9, MACHINE-VALIDATION §18). No tag, nothing on the AUR.
 
 ### Agent Validation Status
 
-In progress.
+- [x] security-validator: 4/5; its four points are fixed.
+- [x] documentation-knowledge-manager: 3.8, then 4.6; the last points are fixed.
+- [x] code-quality-analyzer: 3.5 twice; it named 4.5 on condition that the
+  container test is repaired and CI is green.
+- [x] devops-deployment-agent: 3, then 3.5, for the same failing container
+  test; no fault left in the package itself.
 
 ## Next Session Priorities
 

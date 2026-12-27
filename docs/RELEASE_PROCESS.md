@@ -603,9 +603,9 @@ checksum, and writes `.SRCINFO`. Commit that through a pull request, then:
 ```bash
 git -c init.defaultBranch=master clone ssh://aur@aur.archlinux.org/protonvpn-manager.git /tmp/aur
 command cp -f packaging/aur/{PKGBUILD,.SRCINFO,protonvpn-manager.install} /tmp/aur/
-cd /tmp/aur && makepkg -s       # builds it from the published archive
-git add PKGBUILD .SRCINFO protonvpn-manager.install
-git commit -m "Update to 1.2.3" && git push
+cd /tmp/aur && makepkg -s &&    # builds it from the published archive
+    git add PKGBUILD .SRCINFO protonvpn-manager.install &&
+    git commit -m "Update to 1.2.3" && git push
 ```
 
 A fix of the `PKGBUILD` or the `.install` file alone keeps the version: raise
