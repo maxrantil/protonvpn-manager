@@ -6,7 +6,7 @@
 ### {{ .Title }}
 
 {{ range .Commits -}}
-- {{ if .Scope }}**{{ .Scope }}:** {{ end }}{{ .Subject }}{{ if .References }} ({{ range $i, $ref := .References }}{{ if $i }}, {{ end }}#{{ $ref.Ref }}{{ end }}){{ end }}
+- {{ if .Scope }}**{{ .Scope }}:** {{ end }}{{ .Subject }}{{ if .Refs }} ({{ range $i, $ref := .Refs }}{{ if $i }}, {{ end }}#{{ $ref.Ref }}{{ end }}){{ end }}
 {{ end }}
 {{ end -}}
 

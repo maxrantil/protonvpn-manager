@@ -22,12 +22,14 @@ The ProtonVPN Manager project uses an automated release workflow that creates Gi
 The project supports the following release types:
 
 ### Stable Releases
+
 - **Format**: `vX.Y.Z` (e.g., `v1.2.3`)
 - **Use case**: Production-ready releases
 - **Branch**: Should be created from `master`
 - **Example**: `v1.0.0`, `v1.2.3`, `v2.0.0`
 
 ### Pre-releases
+
 - **Alpha**: `vX.Y.Z-alpha.N` (e.g., `v1.2.3-alpha.1`)
   - Early development, unstable, for testing only
   - May have incomplete features or known bugs
@@ -45,23 +47,30 @@ The project supports the following release types:
 ## Prerequisites
 
 ### Required Tools
+
 - **git**: Version control
 - **git-chglog**: Changelog generation (optional, installed automatically in CI)
+
   ```bash
+  # Not in the checkout: the archive has a README and a LICENSE too
+  cd "$(mktemp -d)"
   wget https://github.com/git-chglog/git-chglog/releases/download/v0.15.4/git-chglog_0.15.4_linux_amd64.tar.gz
-  tar -xzf git-chglog_0.15.4_linux_amd64.tar.gz
+  tar -xzf git-chglog_0.15.4_linux_amd64.tar.gz git-chglog
   sudo mv git-chglog /usr/local/bin/
   ```
 
 ### Repository State
+
 - Clean working directory (no uncommitted changes)
 - All tests passing
 - On correct branch (typically `master` for stable releases)
 - Synced with remote
 
 ### Commit Message Format
+
 All commits must follow conventional commit format:
-```
+
+```text
 type(scope): description
 
 Examples:
@@ -92,6 +101,7 @@ The `create-release.sh` script automates the entire process with validation:
 ```
 
 The script will:
+
 1. Validate version format
 2. Check repository state
 3. Run full test suite
@@ -100,6 +110,7 @@ The script will:
 6. Show push instructions
 
 **After script completes:**
+
 ```bash
 # Review the tag
 git show v1.2.3
@@ -144,18 +155,18 @@ git push origin v1.2.3
 Once you push a version tag, GitHub Actions automatically:
 
 1. **Validates Tag**
-   - Extracts version information
-   - Determines if pre-release
+   - Extracts version information; a tag that is not `vX.Y.Z` or
+     `vX.Y.Z-prerelease` stops here, and so does one whose commit is not on
+     `master`
+   - A hyphen makes it a pre-release
 
 2. **Runs Tests**
    - Full test suite execution
    - All tests must pass
 
 3. **Builds Artifacts**
-   - Injects version into source files
-   - Creates directory structure
-   - Generates tarball
-   - Creates SHA256 checksum
+   - `scripts/build-archive.sh` makes the archive and its SHA256 checksum,
+     with the version written into a copy of the files
    - Signs with GPG (if configured)
 
 4. **Generates Changelog**
@@ -163,27 +174,27 @@ Once you push a version tag, GitHub Actions automatically:
    - Groups by type (features, fixes, etc.)
    - Generates markdown
 
-5. **Creates GitHub Release**
-   - Uploads artifacts
-   - Adds release notes
-   - Marks as pre-release if applicable
-
-6. **Validates Release**
+5. **Validates Release**
    - Verifies checksum
    - Tests artifact structure
    - Validates installation
+
+6. **Creates GitHub Release**
+   - Uploads artifacts
+   - Adds release notes
+   - Marks as pre-release if applicable
+   - Fails when the release exists already
 
 ### Workflow Jobs
 
 The release workflow consists of several jobs:
 
-```
-validate-tag → run-tests → build-release → validate-release
-                                ↓
-                         create-github-release
+```text
+validate-tag → run-tests → build-release → validate-release → publish-release
 ```
 
-Each job must succeed for the release to complete.
+Each job must succeed for the next one to start: nothing is published before
+the archive has been checked. Only the last job may write to the repository.
 
 ---
 
@@ -201,18 +212,19 @@ Always test the release workflow before creating a real release:
 ```
 
 This tests:
+
 - ✓ Version injection into scripts
 - ✓ Changelog generation
 - ✓ Artifact creation and structure
 - ✓ Checksum generation and verification
-- ✓ Tarball compression and extraction
+- ✓ The archive, built with the same script as the release
 - ✓ Installation script syntax
 - ✓ GitHub Actions workflow syntax
 - ✓ Tag format validation
 
 ### Expected Output
 
-```
+```text
 =========================================
 Release Workflow Test
 =========================================
@@ -243,26 +255,17 @@ Tests Failed: 0
 
 Each release creates a `protonvpn-manager-X.Y.Z.tar.gz` with:
 
-```
+```text
 protonvpn-manager-X.Y.Z/
-├── src/                          # All source scripts with version injected
-│   ├── vpn                       # Main CLI (with --version flag)
-│   ├── vpn-manager
-│   ├── vpn-connector
-│   ├── vpn-error-handler
-│   ├── vpn-utils
-│   ├── vpn-colors
-│   ├── vpn-validators
-│   ├── vpn-doctor
-│   └── best-vpn-profile
-├── install.sh                    # Installation script
-├── uninstall.sh                  # Uninstallation script
-├── README.md                     # Project documentation
-├── LICENSE                       # MIT License
-├── SECURITY.md                   # Security policy
-├── CHANGELOG.md                  # Release-specific changelog
-└── docs/
-    └── CONTRIBUTING.md           # Development guidelines
+├── src/            # All programs, with the version written in
+├── etc/            # NetworkManager hooks and DNS drop-in, the sleep hook
+├── install.sh
+├── uninstall.sh
+├── README.md
+├── LICENSE
+├── SECURITY.md
+├── CHANGELOG.md    # The project's changelog
+└── docs/           # User guide, kill switch help, checks on a real machine, contributing
 ```
 
 ### Artifact Files
@@ -272,6 +275,31 @@ Each release includes:
 1. **protonvpn-manager-X.Y.Z.tar.gz** - Main archive
 2. **protonvpn-manager-X.Y.Z.tar.gz.sha256** - SHA256 checksum
 3. **protonvpn-manager-X.Y.Z.tar.gz.asc** - GPG signature (if configured)
+4. **protonvpn-manager-X.Y.Z-CHANGELOG.md** - The changes since the last
+   release, from the commit messages
+
+### Building the Archive Yourself
+
+```bash
+./scripts/build-archive.sh 1.2.3 /tmp/release
+```
+
+It takes the files from the current commit, not from the checkout, and warns
+when there are changes that are not committed. It never changes the checkout,
+and never replaces an archive that is already there.
+
+Two builds of the same commit give the same archive. To check a published
+one, build it again from its tag and compare. Compare the unpacked data:
+another version of gzip may compress it differently.
+
+```bash
+git worktree add /tmp/v1.2.3 v1.2.3
+/tmp/v1.2.3/scripts/build-archive.sh 1.2.3 /tmp/rebuilt
+cmp <(zcat /tmp/rebuilt/protonvpn-manager-1.2.3.tar.gz) \
+    <(zcat protonvpn-manager-1.2.3.tar.gz) && echo same
+```
+
+Do this before the archive's checksum goes into a package.
 
 ### Version Injection
 
@@ -283,6 +311,7 @@ The release workflow automatically injects the version into:
 - `install.sh`: Version comment
 
 Users can check version:
+
 ```bash
 vpn --version
 # Output: VPN Manager v1.2.3
@@ -342,11 +371,12 @@ gpg --verify protonvpn-manager-1.2.3.tar.gz.asc protonvpn-manager-1.2.3.tar.gz
 
 #### Tag Already Exists
 
-```
+```text
 Error: Tag v1.2.3 already exists
 ```
 
 **Solution**: Use a different version or delete the tag:
+
 ```bash
 git tag -d v1.2.3
 git push origin :refs/tags/v1.2.3
@@ -354,11 +384,12 @@ git push origin :refs/tags/v1.2.3
 
 #### Tests Failing
 
-```
+```text
 ✗ Tests failed
 ```
 
 **Solution**: Fix test failures before releasing:
+
 ```bash
 ./tests/run_tests.sh
 # Fix any failing tests
@@ -366,11 +397,12 @@ git push origin :refs/tags/v1.2.3
 
 #### Workflow Validation Failed
 
-```
+```text
 ✗ Release workflow test failed
 ```
 
 **Solution**: Run detailed test to see what failed:
+
 ```bash
 ./scripts/test-release-workflow.sh 1.2.3
 # Fix reported issues
@@ -378,24 +410,26 @@ git push origin :refs/tags/v1.2.3
 
 #### Uncommitted Changes
 
-```
+```text
 Error: Working directory has uncommitted changes
 ```
 
 **Solution**: Commit or stash changes:
+
 ```bash
 git status
-git add .
+git add -p
 git commit -m "chore: prepare for release"
 ```
 
 #### Branch Not Synced
 
-```
+```text
 Error: Local branch is behind remote
 ```
 
 **Solution**: Pull latest changes:
+
 ```bash
 git pull origin master
 ```
@@ -405,7 +439,7 @@ git pull origin master
 If the GitHub Actions workflow fails:
 
 1. **Check Actions Tab**
-   - Go to: https://github.com/maxrantil/protonvpn-manager/actions
+   - Go to: <https://github.com/maxrantil/protonvpn-manager/actions>
    - Click on failed workflow
    - Review logs for each job
 
@@ -418,10 +452,12 @@ If the GitHub Actions workflow fails:
 
 3. **Re-running Failed Release**
 
-   ```bash
-   # Delete failed release
-   gh release delete v1.2.3 --yes
+   A published archive is never replaced: packages and users may already have
+   its checksum. If the release is on GitHub, fix the problem and make the
+   next version (1.2.4). Only when the workflow failed before it created the
+   release:
 
+   ```bash
    # Delete tag locally and remotely
    git tag -d v1.2.3
    git push origin :refs/tags/v1.2.3
@@ -465,6 +501,7 @@ Follow semantic versioning:
 ### Changelog Quality
 
 Ensure commits follow conventional format:
+
 - Use clear, descriptive commit messages
 - Include issue references (#123)
 - Group related changes
@@ -473,6 +510,7 @@ Ensure commits follow conventional format:
 ### Pre-release Testing
 
 For major releases:
+
 1. Create alpha → test → fix
 2. Create beta → broader testing → fix
 3. Create rc → final validation

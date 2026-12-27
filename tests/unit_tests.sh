@@ -216,6 +216,8 @@ run_unit_tests() {
     local -a focused_suites=(
         # Security/robustness hardening regression tests
         unit/test_hardening.sh
+        # The release archive: content, same bytes twice, installing from it
+        unit/test_release_archive.sh
         # Latency-based server selection tests
         unit/test_latency_selection.sh
         # Focused suites that used to exist without being run by anything

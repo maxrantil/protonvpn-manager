@@ -342,6 +342,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "server(s)": the latency check, the OpenVPN processes and WireGuard interface
   found when connecting, and the cleanup after a failed attempt. `vpn state
   clean` says "Run the command again." instead of "(run again)" (#420).
+- The release archive holds `etc/` too: without it, `./install.sh` from a
+  release could not install the NetworkManager hooks and the DNS setup. Two
+  builds of one commit give the same archive (`scripts/build-archive.sh`). The
+  release workflow no longer fails on its changelog. It checks the archive
+  before publishing it, and never replaces a published file (#167).
 - `vpn disconnect` takes `wgproton0` down also when its session record is gone
   (#422). Before, it said "VPN is not currently running" and turned the kill
   switch off, with the tunnel still up. The kill switch now goes off only once
