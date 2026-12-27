@@ -14,6 +14,7 @@ The ProtonVPN Manager project uses an automated release workflow that creates Gi
 6. [Artifact Structure](#artifact-structure)
 7. [GPG Signing](#gpg-signing)
 8. [Troubleshooting](#troubleshooting)
+9. [The AUR Package](#the-aur-package)
 
 ---
 
@@ -582,6 +583,28 @@ git push origin v1.2.4
 
 ---
 
+## The AUR Package
+
+Nothing is on the AUR yet (#167). After a stable release (`vX.Y.Z`, never a
+prerelease), with its archive downloaded from the GitHub release:
+
+```bash
+git fetch --tags
+./scripts/update-pkgbuild.sh 1.2.3 ~/Downloads/protonvpn-manager-1.2.3.tar.gz
+git diff packaging/aur
+```
+
+The script builds the archive again from the tag and refuses one with other
+content. It sets the version and the checksum, and writes `.SRCINFO`. Commit
+that through a pull request. Then copy `PKGBUILD`, `.SRCINFO` and
+`protonvpn-manager.install` to the AUR repository, build once more with
+`makepkg`, and push.
+
+Before the first upload, the `PKGBUILD` needs a `# Maintainer:` line. The AUR
+shows that name and address to everyone.
+
+---
+
 ## Automation Summary
 
 The release workflow automates:
@@ -602,6 +625,7 @@ Manual steps required:
 ⚠️ Pushing tag to trigger workflow
 ⚠️ Reviewing generated release notes
 ⚠️ Publishing release (if draft)
+⚠️ Updating the AUR package
 
 ---
 

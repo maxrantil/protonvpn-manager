@@ -145,11 +145,17 @@ reads the list and refuses a line it doesn't understand.
   a command,** run `scripts/update-known-files.sh`. It adds the version to
   `packaging/known-files.sha256` or `known-headers`, by which the package
   recognises old copies. A test and CI fail when one is missing.
-- **`packaging/package-steps`** is for pacman to run as root (the finished
-  `PKGBUILD` will call it, #167). It looks up no user, reads no home
+- **`packaging/package-steps`** is what pacman runs as root, through the
+  scriptlet in `packaging/aur` and the pacman hook. It looks up no user, reads no home
   directory, and gives every command a time limit.
+- **A program from another package** needs a line in `packaging/dependencies`
+  and its package in the `PKGBUILD`; then write `.SRCINFO` anew
+  (`cd packaging/aur && makepkg --printsrcinfo > .SRCINFO`). A test compares
+  them.
 - **`scripts/test-package.sh`** builds the package on Arch or Artix, and
-  installs nothing. CI runs it too.
+  installs nothing. CI runs it too, and then
+  `scripts/test-package-install.sh`, which installs, updates and removes it
+  with the real pacman. That one is for a throwaway container only.
 
 ### Files That Go into a Release
 

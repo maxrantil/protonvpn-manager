@@ -47,4 +47,7 @@ file packaging/package-steps                            755  -                  
 file packaging/known-files.sha256                       644  -                                                          /usr/share/protonvpn-manager/known-files.sha256                          always
 file packaging/known-headers                            644  -                                                          /usr/share/protonvpn-manager/known-headers                               always
 
+# pacman reads its hooks from there
+file packaging/protonvpn-manager-remove.hook            644  -                                                          /usr/share/libalpm/hooks/protonvpn-manager-remove.hook                   always
+
 file LICENSE                                            644  -                                                          /usr/share/licenses/protonvpn-manager/LICENSE                            always

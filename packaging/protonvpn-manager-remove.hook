@@ -1,0 +1,13 @@
+# ABOUTME: Stops the removal of the package while the VPN, the kill switch, a guard or a reconnect is on
+# ABOUTME: pacman reads it from /usr/share/libalpm/hooks; package-steps says what to run first
+
+[Trigger]
+Operation = Remove
+Type = Package
+Target = protonvpn-manager
+
+[Action]
+Description = Checking that the VPN and the kill switch are off...
+When = PreTransaction
+Exec = /usr/lib/protonvpn-manager/package-steps check-removal
+AbortOnFail

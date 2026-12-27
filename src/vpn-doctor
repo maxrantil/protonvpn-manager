@@ -325,7 +325,7 @@ check_network() {
     local timeout=3
 
     # Check DNS resolution
-    if timeout "$timeout" host -W 2 google.com &>/dev/null; then
+    if timeout "$timeout" getent ahosts google.com &>/dev/null; then
         checks+=("DNS resolution working")
     else
         issues+=("DNS resolution failed or slow")
@@ -477,7 +477,7 @@ check_setup() {
 
 # Copies from install.sh next to the package: plain vpn runs them
 check_old_copies() {
-    local all old kept=""
+    local all old harmful=""
     # In a subshell: vpn-setup has its own functions and settings
     if ! all=$(source "$VPN_DIR/vpn-setup" 2> /dev/null && list_old_copies); then
         store_check_result "old_copies" "INFO" "skipped (vpn-setup can't be used)"
@@ -485,16 +485,16 @@ check_old_copies() {
     fi
     old=$(sed -n -E 's/^(program|hook) /  /p' <<< "$all")
     # Changed files are the user's: named only when they do harm
-    kept=$(source "$VPN_DIR/vpn-setup" 2> /dev/null && while read -r kind path; do
+    harmful=$(source "$VPN_DIR/vpn-setup" 2> /dev/null && while read -r kind path; do
         [[ $kind == other ]] || continue
         problem=$(kept_problem "$path")
         [[ -z $problem ]] || echo "  $path: $problem"
-    done <<< "$all") || kept=""
+    done <<< "$all") || harmful=""
     if [[ -n $old ]]; then
         old="used instead of the package's:\n$old\n  Fix, with the VPN off: /usr/bin/vpn setup --remove-old"
     fi
-    if [[ -n $kept ]]; then
-        old+="${old:+\n}not this tool's, or changed:\n$kept"
+    if [[ -n $harmful ]]; then
+        old+="${old:+\n}not this tool's, or changed:\n$harmful"
     fi
     if [[ -n $old ]]; then
         store_check_result "old_copies" "WARN" "$old"

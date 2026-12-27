@@ -1445,7 +1445,15 @@ uplink_device() {
 package_for_program() {
     case "${1:-}" in
         ip) echo "iproute2" ;;
-        flock) echo "util-linux" ;;
+        flock | logger | runuser | setsid) echo "util-linux" ;;
+        timeout) echo "coreutils" ;;
+        cmp) echo "diffutils" ;;
+        find) echo "findutils" ;;
+        awk) echo "gawk" ;;
+        ping) echo "iputils" ;;
+        pgrep | pkill | ps) echo "procps-ng" ;;
+        nmcli) echo "networkmanager" ;;
+        notify-send) echo "libnotify" ;;
         wg | wg-quick) echo "wireguard-tools" ;;
         resolvconf) echo "openresolv" ;;
         iptables | ip6tables | iptables-restore | ip6tables-restore) echo "iptables" ;;

@@ -43,6 +43,33 @@ This project follows the Unix philosophy: **"Do one thing and do it right."** It
 
 ## Installation
 
+### From the AUR
+
+Not published yet (#167). Once it is, on Artix or Arch Linux, with your AUR
+helper:
+
+```bash
+yay -S protonvpn-manager
+vpn setup           # DNS and the settings, as your own user
+vpn doctor          # what is still missing: profiles, credentials
+```
+
+Then put your profiles in `~/.config/vpn/locations` and your credentials in
+`~/.config/vpn/vpn-credentials.txt` (steps 2 and 3 below). Updates come with
+the rest of your system; a running VPN stays up, and the new version is used
+from the next connect.
+
+- **Optional packages:** `wireguard-tools` for WireGuard profiles,
+  `networkmanager` for recovery after a resume, `libnotify` for notifications.
+- **DNS:** tested with `openresolv`, with and without NetworkManager. Not
+  tested with systemd-resolved (`systemd-resolvconf`).
+- **Suspend:** the sleep hook is for elogind.
+- **Removing:** `sudo pacman -R protonvpn-manager` stops while the VPN, the
+  kill switch or a reconnect is on, and says what to run first. Your files in
+  your home directory stay.
+
+The rest of this section installs from a checkout.
+
 ### Prerequisites
 
 - **Operating System**: Artix Linux or Arch Linux
@@ -1409,7 +1436,7 @@ package (`sudo pacman -S iproute2`). The rule and its catalogue:
 - **No profiles**: download OpenVPN profiles from
   account.protonvpn.com/downloads into `~/.config/vpn/locations`. A country
   with none lists the countries you have profiles for
-  (`vpn-connector countries` too).
+  (from a checkout or `install.sh`, `vpn-connector countries` does too).
 
 ### Connection Issues
 

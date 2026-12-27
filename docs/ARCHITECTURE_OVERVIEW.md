@@ -285,7 +285,9 @@ packaging/
 ├── package-steps        # For pacman: refuses a removal in use, cleans up /etc
 ├── known-files.sha256   # Every version of the hooks and DNS settings
 ├── known-headers        # The commands' header lines, for old copies
-└── aur/PKGBUILD         # Test build in CI; not published yet
+├── dependencies         # The programs used, and their packages
+├── protonvpn-manager-remove.hook  # pacman's hook that can stop a removal
+└── aur/                 # PKGBUILD, .SRCINFO, scriptlet; not published yet
 ```
 
 ### Layouts
@@ -303,8 +305,9 @@ The root hooks and the watcher have fixed paths and never look in two places:
 the package's build changes the paths in its copies. `install.sh` refuses to
 run beside the package.
 
-`package-steps` is the package's root script; the hook and scriptlet that make
-pacman call it come with the finished `PKGBUILD` (#167). `check-removal` only reads: this
+`package-steps` is the package's root script. The scriptlet calls it around an
+install, an update and a removal, and never fails pacman. The pacman hook runs
+`check-removal` and stops the removal when that fails. It only reads: this
 tool's OpenVPN, `wgproton0`, the firewall chains, the VPN's DNS entry and a
 running reconnect. Any of them, or a check that fails, stops the removal; in a
 chroot it checks nothing. `pre-remove` takes the tool's links and known copies
@@ -358,17 +361,24 @@ credentials.txt                    # VPN credentials (user-provided)
 
 ### Required System Dependencies
 
-- **OpenVPN**: Core VPN functionality
-- **Bash 4.0+**: Shell execution environment
+`packaging/dependencies` lists every program and its package. A test compares
+it with the code, the `PKGBUILD` and the package names in messages.
+
+- **openvpn**: Core VPN functionality
+- **bash 4.0+**: Shell execution environment
 - **curl**: External IP detection and speed testing
-- **ping**: Server latency testing
+- **iproute2, iptables**: Interfaces, routes, the kill switch and the guards
+- **iputils** (`ping`): Server latency testing
+- **resolvconf**: The VPN's DNS (tested with openresolv)
 - **sudo**: Privilege escalation for VPN operations
+- **util-linux** (`flock`, `runuser`), **procps-ng** (`pgrep`), **coreutils**,
+  **diffutils**, **findutils**, **gawk**, **grep**, **sed**
 
 ### Optional System Dependencies
 
-- **systemd-resolve**: DNS management (Arch Linux)
-- **resolvconf**: DNS management (other systems)
-- **pkill**: Process management (standard on most systems)
+- **wireguard-tools**: WireGuard profiles
+- **networkmanager**: Recovery after a resume, and its DNS handling
+- **libnotify**: Desktop notifications
 
 ### No Complex Dependencies
 

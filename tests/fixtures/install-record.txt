@@ -2702,7 +2702,7 @@ $ install.sh
 exit code 1
   | VPN Manager - Simple Installation
   | ==================================
-  | packaging/files, line 51: not a valid entry: file src/vpn 755 /usr/local/bin/vpn
+  | packaging/files, line 54: not a valid entry: file src/vpn 755 /usr/local/bin/vpn
 $ uninstall.sh
 exit code 1
   |
@@ -2712,7 +2712,7 @@ exit code 1
   | ╚═══════════════════════════════════════════════════════════╝
   |
   | [INFO] Starting VPN Management System uninstallation...
-  | <source>/packaging/files, line 51: not a valid entry: file src/vpn 755 /usr/local/bin/vpn
+  | <source>/packaging/files, line 54: not a valid entry: file src/vpn 755 /usr/local/bin/vpn
 files:
   drwxr-xr-x /etc
   drwxr-xr-x /etc/NetworkManager
