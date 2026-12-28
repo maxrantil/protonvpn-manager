@@ -267,6 +267,7 @@ run_unit_tests() {
         unit/test_workflow_event_text.sh
         unit/test_temp_file_manager.sh
         unit/test_vpn_doctor.sh
+        unit/test_unreadable_folder.sh
         integration/test_best_fast_connection.sh
         integration/test_dns_persistence.sh
         integration/test_server_route_hook_chain.sh

@@ -316,6 +316,23 @@ else
 fi
 
 echo ""
+echo -e "${T_BLUE}Run from a folder the user can't read (#438)${T_NC}"
+setup_env
+mkdir -p "$WORK/shut"
+cd "$WORK/shut" || exit 1
+chmod 000 "$WORK/shut"
+run_doctor "4242" --verbose
+chmod 700 "$WORK/shut"
+cd "$PROJECT_ROOT" || exit 1
+expect_complete_run "unreadable folder"
+expect_rc "unreadable folder" 0
+if [[ $OUT == *"Found 1 .ovpn profile(s)"* ]]; then
+	test_pass "unreadable folder: the profiles are counted"
+else
+	test_fail "unreadable folder: the profiles are counted" "$(tail -8 <<< "$OUT")"
+fi
+
+echo ""
 echo -e "${T_BLUE}========================================${T_NC}"
 echo "Tests run: $TESTS_RUN, passed: $TESTS_PASSED, failed: $TESTS_FAILED"
 if [[ $TESTS_FAILED -gt 0 ]]; then

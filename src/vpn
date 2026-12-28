@@ -273,7 +273,8 @@ case "${1:-}" in
             if vpn_accessible_mode; then
                 mark=", quarantined"
             fi
-            find "$LOCATIONS_DIR" -name "*.ovpn" 2> /dev/null | sed 's|.*/||; s|\.ovpn$||' | sort |
+            # find fails from a folder the user can't read, after listing everything (#438)
+            { find "$LOCATIONS_DIR" -name "*.ovpn" 2> /dev/null || true; } | sed 's|.*/||; s|\.ovpn$||' | sort |
                 while IFS= read -r name; do
                     if [[ -n ${QUARANTINE_SET[${name,,}]:-} ]]; then
                         echo "$name$mark"
@@ -424,7 +425,8 @@ case "${1:-}" in
         # Profiles set aside from automatic selection (#297)
         # shellcheck source=src/vpn-quarantine
         source "$VPN_DIR/vpn-quarantine"
-        profile_names=$(find "$LOCATIONS_DIR" -maxdepth 3 -xtype f \( -name "*.ovpn" -o -name "*.conf" \) 2> /dev/null |
+        # As in list: find's failure is not the command's (#438)
+        profile_names=$({ find "$LOCATIONS_DIR" -maxdepth 3 -xtype f \( -name "*.ovpn" -o -name "*.conf" \) 2> /dev/null || true; } |
             while IFS= read -r p; do quarantine_name_of "$p" && echo "$REPLY"; done | sort -u)
         case "${2:-}" in
             "quarantined")
