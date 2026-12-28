@@ -95,6 +95,11 @@ if git rev-parse "$TAG_NAME" >/dev/null 2>&1; then
     exit 1
 fi
 
+# The release workflow stops without them, when the tag is already public
+if ! "$(dirname "${BASH_SOURCE[0]}")/release-notes.sh" "$FULL_VERSION" > /dev/null; then
+    exit 1
+fi
+
 # Check git repository state
 if [[ -n $(git status --porcelain) ]]; then
     echo -e "${RED}Error: Working directory has uncommitted changes${NC}"

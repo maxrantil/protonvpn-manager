@@ -2,7 +2,7 @@
 
 ## Overview
 
-The ProtonVPN Manager project uses an automated release workflow that creates GitHub releases with properly versioned artifacts, checksums, and changelogs automatically generated from conventional commits.
+The ProtonVPN Manager project uses an automated release workflow that creates GitHub releases with properly versioned artifacts, checksums, and hand-written release notes. A list of all commits is attached as a file.
 
 ## Table of Contents
 
@@ -87,6 +87,19 @@ perf: optimize profile cache
 
 ## Creating a Release
 
+### First: the Release Notes and the Changelog
+
+In a pull request before the tag:
+
+1. Write `docs/releases/vX.Y.Z.md`: what a user gains, and what to know before
+   updating, in about 30 lines. A pre-release uses the same file. The workflow
+   adds the installation steps, the checksum and a link to `CHANGELOG.md`.
+2. In `CHANGELOG.md`, put `## [X.Y.Z] - YYYY-MM-DD` under `## [Unreleased]`,
+   with the day of the tag (not needed for a pre-release).
+
+`./scripts/release-notes.sh X.Y.Z` prints the notes, or says what is missing.
+`create-release.sh` and the workflow stop without them.
+
 ### Method 1: Using Helper Script (Recommended)
 
 The `create-release.sh` script automates the entire process with validation:
@@ -158,7 +171,7 @@ Once you push a version tag, GitHub Actions automatically:
 1. **Validates Tag**
    - Extracts version information; a tag that is not `vX.Y.Z` or
      `vX.Y.Z-prerelease` stops here, and so does one whose commit is not on
-     `master`
+     `master` or that has no release notes
    - A hyphen makes it a pre-release
 
 2. **Runs Tests**
@@ -173,7 +186,8 @@ Once you push a version tag, GitHub Actions automatically:
 4. **Generates Changelog**
    - Parses conventional commits
    - Groups by type (features, fixes, etc.)
-   - Generates markdown
+   - Generates markdown, attached to the release as a file; it is not in the
+     release notes
 
 5. **Validates Release**
    - Verifies checksum
@@ -182,7 +196,7 @@ Once you push a version tag, GitHub Actions automatically:
 
 6. **Creates GitHub Release**
    - Uploads artifacts
-   - Adds release notes
+   - Adds the release notes from `docs/releases/`
    - Marks as pre-release if applicable
    - Fails when the release exists already
 
@@ -488,6 +502,7 @@ If you encounter issues:
 - [ ] All tests passing locally
 - [ ] Clean working directory
 - [ ] Updated documentation if needed
+- [ ] Release notes written, and the date in `CHANGELOG.md` is right
 - [ ] Reviewed recent commits
 - [ ] Tested release workflow script
 - [ ] Verified conventional commit format
@@ -611,10 +626,9 @@ cd /tmp/aur && makepkg -s &&    # builds it from the published archive
 A fix of the `PKGBUILD` or the `.install` file alone keeps the version: raise
 `pkgrel` by hand, write `.SRCINFO` anew, then commit and push as above.
 
-Before the first release for the AUR, the `PKGBUILD` needs a `# Maintainer:`
-line. Add it before tagging: the script takes the tag's `PKGBUILD` and
-overwrites the one in your checkout. The AUR shows that name and address to
-everyone.
+The AUR shows the name and address of the `PKGBUILD`'s `# Maintainer:` line to
+everyone. Change it before tagging: the script takes the tag's `PKGBUILD` and
+overwrites the one in your checkout.
 
 ---
 
@@ -623,7 +637,7 @@ everyone.
 The release workflow automates:
 
 ✅ Version injection into source files
-✅ Changelog generation from commits
+✅ The list of all commits, as a file
 ✅ Artifact creation with proper structure
 ✅ Checksum generation (SHA256)
 ✅ Optional GPG signing
@@ -634,9 +648,10 @@ The release workflow automates:
 
 Manual steps required:
 
+⚠️ Writing the release notes and the changelog heading
 ⚠️ Creating the version tag
 ⚠️ Pushing tag to trigger workflow
-⚠️ Reviewing generated release notes
+⚠️ Reviewing the published release
 ⚠️ Publishing release (if draft)
 ⚠️ Updating the AUR package
 

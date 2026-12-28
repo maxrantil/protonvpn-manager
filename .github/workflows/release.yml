@@ -53,6 +53,12 @@ jobs:
       - name: Only release what is on master
         run: git merge-base --is-ancestor HEAD origin/master || { echo "This tag's commit is not on master"; exit 1; }
 
+      # Before the long part: without them there is nothing to publish
+      - name: Only release with release notes
+        env:
+          RELEASE_VERSION: ${{ needs.validate-tag.outputs.version }}
+        run: ./scripts/release-notes.sh "$RELEASE_VERSION"
+
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -141,6 +147,9 @@ jobs:
           DOWNLOAD="https://github.com/maxrantil/protonvpn-manager/releases/download/v$VERSION"
           FENCE='```'
 
+          # On its own: a failure inside the block below could go unnoticed
+          NOTES=$(./scripts/release-notes.sh "$VERSION")
+
           {
             echo "# ProtonVPN Manager v$VERSION"
             echo
@@ -148,6 +157,10 @@ jobs:
               echo "**⚠️ Pre-release version - Use with caution**"
               echo
             fi
+            echo "## What's new"
+            echo
+            echo "$NOTES"
+            echo
             echo "## Installation"
             echo
             echo "${FENCE}bash"
@@ -177,12 +190,7 @@ jobs:
               echo "${FENCE}bash"
               echo "gpg --verify $ARTIFACT.tar.gz.asc $ARTIFACT.tar.gz"
               echo "$FENCE"
-              echo
             fi
-            echo "## Changes"
-            echo
-            # Ends with the link to all changes
-            cat RELEASE_CHANGELOG.md
           } > release/release-notes.md
 
           cat release/release-notes.md

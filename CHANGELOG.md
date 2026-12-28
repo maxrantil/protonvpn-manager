@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-28
+
 ### Security
 
 - Root acting for you (the sleep and network hooks, the dead-peer watcher,
@@ -93,6 +95,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The release notes are a short hand-written summary (`docs/releases/`) instead
+  of every commit message, and a release without one is refused (#167).
 - **Error messages say what to do next** (#191, first part):
   - an error prints its message, `DETAILS:` when there are any, and
     `NEXT STEPS:`. The `COMPONENT:` line is gone from the screen (the error
@@ -154,12 +158,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   endpoint (UDP, its port) and `wgproton0`. The DNS guard lets DNS out
   through `wgproton0` (#301); IPv6 stays blocked outside the tunnel. A
   WireGuard connect with the kill switch on refreshes it for the new
-  tunnel before the routes move (still not reachable by users, #223).
+  tunnel before the routes move.
 - Only this tool's WireGuard interface (`wgproton0`) counts as its VPN
   (#358): another program's WireGuard links no longer block a connect,
   keep stale protection on, or get removed by `vpn cleanup`. The WireGuard
-  connect, disconnect and cleanup paths are in place, but WireGuard is still
-  refused for users (#223).
+  connect, disconnect and cleanup paths are in place (#223).
 - The kill switch, the NetworkManager hooks and `vpn status` take the
   tunnel from the session record (#356, PR 2 of #223) instead of assuming
   `tun0`. They fall back to `tun0` for sessions from before the record or an
@@ -182,8 +185,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - README: correct install command, log paths and component list
 - `tests/test_exit_codes.sh` makes real VPN connections and now only runs
   with `VPN_LIVE_TESTS=1`
-- WireGuard (`.conf`) profiles are refused and no longer listed or ranked
-  until WireGuard support is complete (#223); OpenVPN profiles are unaffected
+- WireGuard (`.conf`) profiles are no longer listed, ranked or chosen by
+  country: connect them with `vpn custom` (#223). OpenVPN profiles are
+  unaffected
 
 ### Performance
 
@@ -299,15 +303,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   auto-reconnect all handle it. Profiles are chosen explicitly; country
   selection stays OpenVPN only. A live check by hand:
   `tests/live/wireguard-gate.sh` (MACHINE-VALIDATION §13).
-- WireGuard setup and teardown (#357, PR 3 of #223), not yet reachable by
-  users: `wg_setup` brings up `wgproton0` with OpenVPN's routing model (no
+- WireGuard setup and teardown (#357, PR 3 of #223): `wg_setup` brings up `wgproton0` with OpenVPN's routing model (no
   `wg-quick`, no policy rules, so Tailscale keeps working) and rolls back
   completely on any failure or interrupt. A namespace lab with a real
   WireGuard server proves it.
-- WireGuard groundwork (#355, PR 1 of #223), with no change for users yet:
+- WireGuard groundwork (#355, PR 1 of #223):
   - `src/vpn-wireguard`, a strict parser for Proton WireGuard profiles;
   - a root-owned session record (`vpn.state`) written for OpenVPN
-    connections, which later parts will read to know which VPN runs.
+    connections, which tells the other parts which VPN runs.
 - A connect keeps the previous session's OpenVPN log (its last 1 MB) as
   `/run/protonvpn-manager-session/openvpn.log.1` (#323), so a session that
   died can still be diagnosed after `vpn reconnect`.
