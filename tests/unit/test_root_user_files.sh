@@ -350,6 +350,42 @@ test_no_append_by_name() {
     report $? "the connector's and the manager's log setup go through prepare_user_file"
 }
 
+# curl reads ~/.curlrc unless -q is its first option, and that file can name
+# files to write, also for `curl --version` (#449). Prints "<file>: curl <first
+# argument>" for each call without it: lines ending in \ are joined, and every
+# curl on a line counts. The speed test's options array is checked by itself
+curl_calls_without_q() {
+    local f
+    for f in "$@"; do
+        sed -e ':a' -e '/\\$/{N;s/\\\n[[:space:]]*/ /;ba' -e '}' "$f" | grep -v '^[[:space:]]*#' |
+            grep -oE '(^|[^[:alnum:]_.-])(curl"?|"?\$\{?[A-Z_]*CURL[A-Z_]*\}?"?)[[:space:]]+[^[:space:]]+' |
+            grep -vE '[[:space:]]-q$' | sed "s|^|${f##*/}: |"
+    done | grep -vxE 'vpn-speedtest: +curl "\$\{opts\[@\]\}"|vpn-doctor: +"curl" "ip"\)'
+}
+test_curl_ignores_curlrc() {
+    local hits sample="$WORK_DIR/curl-sample"
+    local -a files
+    mapfile -t files < <(find "$SRC_DIR" "$PROJECT_ROOT/etc" "$PROJECT_ROOT/packaging" -type f ! -name dependencies)
+    hits=$(curl_calls_without_q "${files[@]}")
+    [[ ${#files[@]} -gt 20 && -z $hits ]]
+    report $? "every curl call starts with -q: root never follows the user's ~/.curlrc" "$hits"
+    [[ $(grep -c 'opts=(' "$SRC_DIR/vpn-speedtest") == 1 ]] && grep -q 'opts=(-q ' "$SRC_DIR/vpn-speedtest"
+    report $? "the speed test's curl options start with -q"
+
+    local call
+    for call in 'x=$(curl -s https://a.example)' 'timeout 3 curl --version' 'curl "$url"' \
+        'curl https://a.example' "curl 'https://a.example'" $'curl \\\n    -s https://a.example' \
+        'curl -q -s https://a.example || curl -s https://b.example' '/usr/bin/curl -s "$url"' \
+        '"curl" -s "$url"' '"$CURL_BIN" -s "$url"' 'curl "${opts[@]}" "$url"'; do
+        printf '%s\n' "$call" > "$sample"
+        [[ $(curl_calls_without_q "$sample" | wc -l) == 1 ]]
+        report $? "a new call would be found: ${call//$'\n'/ }" "$(curl_calls_without_q "$sample")"
+    done
+    printf '%s\n' 'y=$(curl -q -s https://a.example)' '# curl -s in a comment' $'curl \\\n    -q -s "$url"' > "$sample"
+    [[ -z $(curl_calls_without_q "$sample") ]]
+    report $? "calls with -q, and comments, are fine" "$(curl_calls_without_q "$sample")"
+}
+
 called() { grep -qxF "$1" "$CALLS"; }
 
 echo -e "${T_BLUE}========================================${T_NC}"
@@ -367,6 +403,7 @@ test_error_log_as_root
 test_profile_cache_skipped_as_root
 test_external_ip_cache_skipped_as_root
 test_no_append_by_name
+test_curl_ignores_curlrc
 
 echo ""
 echo -e "${T_BLUE}Results: $TESTS_PASSED/$TESTS_RUN passed${T_NC}"
