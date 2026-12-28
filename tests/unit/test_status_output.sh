@@ -1,5 +1,5 @@
 #!/bin/bash
-# ABOUTME: Tests for vpn status output order (#197): the external IP, which may wait on the network, comes last
+# ABOUTME: Tests for vpn status: the external IP comes last (#197) and is never the previous connection's (#444)
 # ABOUTME: Runs vpn-manager's show_status functions with every dependency stubbed; nothing real is queried
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -87,6 +87,106 @@ check "show_status, disconnected: notify_event still gets the external IP" "$out
 out=$(run_status show_status yes)
 check "show_status, connected: process, interface and uptime are still shown" "" \
     bash -c 'grep -q "Process ID: 4242" <<< "$0" && grep -q "Interface: tun0" <<< "$0" && grep -q "Uptime: 01:02" <<< "$0"' "$out"
+
+# --- the saved external IP belongs to one connection (#444) ---
+IPT="$WORK/ip-cache"
+mkdir -p "$IPT/bin" "$IPT/cache"
+CACHE_FILE="$IPT/cache/external_ip.cache"
+# Fake ip: route_line and link_index describe the route traffic takes
+cat > "$IPT/bin/ip" << 'EOF'
+#!/bin/bash
+d=$(dirname "$0")/..
+case " $* " in
+    *" route get "*) [[ -s $d/route_line ]] || exit 2; cat "$d/route_line" ;;
+    *" link show "*) [[ -s $d/link_index ]] || exit 1; echo "$(cat "$d/link_index"): ${*: -1}: <UP> mtu 1420" ;;
+esac
+EOF
+# Fake curl: counts lookups; "switch" makes the route change during one
+cat > "$IPT/bin/curl" << 'EOF'
+#!/bin/bash
+d=$(dirname "$0")/..
+echo x >> "$d/lookups"
+cat "$d/answer"
+[[ ! -e $d/switch ]] || { cat "$d/switch" > "$d/route_line"; mv "$d/switch" "$d/switched"; }
+EOF
+chmod +x "$IPT/bin/ip" "$IPT/bin/curl"
+
+# on_route <route line> <interface index> <IP the lookup answers>
+on_route() {
+    echo "$1" > "$IPT/route_line"
+    echo "$2" > "$IPT/link_index"
+    echo "$3" > "$IPT/answer"
+}
+lookup() {
+    env -i PATH="$IPT/bin:/usr/bin:/bin" CACHE_DIR="$IPT/cache" MANAGER="$MANAGER" "$BASH" -c '
+        set -euo pipefail
+        # shellcheck disable=SC1090
+        source <(sed -n "/^traffic_route() {\$/,/^}\$/p; /^get_cached_external_ip() {\$/,/^}\$/p" "$MANAGER")
+        root_for_user() { return 1; }
+        get_cached_external_ip
+    ' 2>&1
+}
+lookups() { wc -l < "$IPT/lookups"; }
+fresh_start() {
+    : > "$IPT/lookups"
+    [[ ! -e $CACHE_FILE ]] || mv "$CACHE_FILE" "$IPT/previous.cache"
+}
+is() { [[ $1 == "$2" ]]; }
+
+WG='1.1.1.1 dev wgproton0 src 10.2.0.2 uid 1000 \    cache '
+OVPN='1.1.1.1 via 10.96.0.1 dev tun0 src 10.96.0.12 uid 1000 \    cache '
+HOME_NET='1.1.1.1 via 192.0.2.1 dev wlan0 src 192.0.2.20 uid 1000 \    cache '
+
+echo -e "${T_BLUE}vpn status: the saved external IP is only used for the connection it was looked up on (#444)${T_NC}"
+fresh_start
+on_route "$OVPN" 40 203.0.113.1
+out="$(lookup) $(lookup)"
+check "an unchanged connection uses the saved IP" "out=$out lookups=$(lookups)" \
+    is "$out $(lookups)" "203.0.113.1 203.0.113.1 1"
+
+on_route "$WG" 41 203.0.113.2
+out=$(lookup)
+check "after a switch from OpenVPN to WireGuard: the new IP" "out=$out" is "$out" 203.0.113.2
+
+on_route "$WG" 42 203.0.113.3
+out=$(lookup)
+check "after a switch between WireGuard servers (same interface name and address): the new IP" "out=$out" is "$out" 203.0.113.3
+
+on_route "$HOME_NET" 3 198.51.100.9
+out=$(lookup)
+check "after a disconnect, or a tunnel that died: your own IP, not the VPN's" "out=$out" is "$out" 198.51.100.9
+
+fresh_start
+on_route "$OVPN" 40 203.0.113.1
+echo "$HOME_NET" > "$IPT/switch"
+lookup > /dev/null
+echo 198.51.100.9 > "$IPT/answer"
+out=$(lookup)
+check "a lookup during which the connection changed isn't saved" "out=$out" is "$out" 198.51.100.9
+
+fresh_start
+on_route "$OVPN" 40 203.0.113.1
+lookup > /dev/null
+echo '1.1.1.1 via 10.96.0.1 dev tun0 src 10.96.0.12 uid 1000 \    cache expires 590sec mtu 1400 ' > "$IPT/route_line"
+lookup > /dev/null
+check "the kernel's path MTU note is not a new connection" "lookups=$(lookups)" is "$(lookups)" 1
+
+fresh_start
+: > "$IPT/route_line"
+out="$(lookup) $(lookup)"
+check "no route known: looked up every time, nothing saved" "out=$out lookups=$(lookups)" \
+    is "$out $(lookups) $([[ -e $CACHE_FILE ]] && echo saved)" "203.0.113.1 203.0.113.1 2 "
+
+fresh_start
+on_route "$WG" 42 203.0.113.3
+echo 203.0.113.1 > "$CACHE_FILE"
+out=$(lookup)
+check "a cache file from an earlier version is not used" "out=$out" is "$out" 203.0.113.3
+
+touch -d '40 seconds ago' "$CACHE_FILE"
+echo 203.0.113.4 > "$IPT/answer"
+out=$(lookup)
+check "after 30 seconds the IP is looked up again" "out=$out" is "$out" 203.0.113.4
 
 echo
 echo "Results: $TESTS_PASSED/$TESTS_RUN passed"

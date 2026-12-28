@@ -327,7 +327,7 @@ $XDG_STATE_HOME/vpn/              # default ~/.local/state/vpn/
 └── vpn_profiles.cache            # Validated profile list
 
 $XDG_CACHE_HOME/vpn/              # default ~/.cache/vpn/
-└── external_ip.cache             # Last detected external IP
+└── external_ip.cache             # Last detected external IP, and the route it was looked up over
 
 $XDG_RUNTIME_DIR/vpn/             # default /run/user/$UID/vpn/
 ├── vpn_connect.lock              # Connection lock
