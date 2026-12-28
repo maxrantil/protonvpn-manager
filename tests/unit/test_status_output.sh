@@ -1,5 +1,5 @@
 #!/bin/bash
-# ABOUTME: Tests for vpn status: the external IP comes last (#197) and is never the previous connection's (#444)
+# ABOUTME: Tests for vpn status: the external IP comes last (#197), is an IP (#447) and never the previous connection's (#444, #446)
 # ABOUTME: Runs vpn-manager's show_status functions with every dependency stubbed; nothing real is queried
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -90,7 +90,8 @@ check "show_status, connected: process, interface and uptime are still shown" ""
 
 # --- the saved external IP belongs to one connection (#444) ---
 IPT="$WORK/ip-cache"
-mkdir -p "$IPT/bin" "$IPT/cache"
+mkdir -p "$IPT/bin" "$IPT/cache" "$IPT/net/wlan0"
+echo 14 > "$IPT/net/wlan0/carrier_changes"
 CACHE_FILE="$IPT/cache/external_ip.cache"
 # Fake ip: route_line is the route traffic takes, links the interfaces
 cat > "$IPT/bin/ip" << 'EOF'
@@ -106,7 +107,10 @@ cat > "$IPT/bin/curl" << 'EOF'
 #!/bin/bash
 d=$(dirname "$0")/..
 echo x >> "$d/lookups"
+echo "$1" > "$d/first_option"
 cat "$d/answer"
+[[ ! -e $d/fails ]] || exit 28
+[[ ! -e $d/http_error || ${*%%--*} != *-sf* ]] || exit 22
 [[ ! -e $d/switch ]] || { cat "$d/switch" > "$d/route_line"; mv "$d/switch" "$d/switched"; }
 EOF
 chmod +x "$IPT/bin/ip" "$IPT/bin/curl"
@@ -120,11 +124,13 @@ on_route() {
     echo "$3" > "$IPT/answer"
 }
 lookup() {
-    env -i PATH="$IPT/bin:/usr/bin:/bin" CACHE_DIR="$IPT/cache" MANAGER="$MANAGER" "$BASH" -c '
+    env -i PATH="$IPT/bin:/usr/bin:/bin" CACHE_DIR="$IPT/cache" MANAGER="$MANAGER" \
+        VPN_SYS_NET="$IPT/net" AS_ROOT="${1:-}" "$BASH" -c '
         set -euo pipefail
         # shellcheck disable=SC1090
-        source <(sed -n "/^traffic_route() {\$/,/^}\$/p; /^get_cached_external_ip() {\$/,/^}\$/p" "$MANAGER")
-        root_for_user() { return 1; }
+        source <(sed -n "/^traffic_route() {\$/,/^}\$/p; /^is_ip_address() {\$/,/^}\$/p; /^lookup_external_ip() {\$/,/^}\$/p; /^get_cached_external_ip() {\$/,/^}\$/p" "$MANAGER")
+        source <(sed -n "/^is_ipv4() {\$/,/^}\$/p" "${MANAGER%/*}/vpn-utils")
+        root_for_user() { [[ -n $AS_ROOT ]]; }
         get_cached_external_ip
     ' 2>&1
 }
@@ -179,12 +185,6 @@ out=$(lookup)
 check "1.1.1.1 has its own route outside the VPN: a disconnect still counts" "out=$out" is "$out" 198.51.100.9
 
 fresh_start
-on_route "$OVPN" 40 $'{\n  "error": "rate limit"\n}'
-out="$(lookup)$(lookup)"
-check "an answer of several lines is saved and shown whole" "lookups=$(lookups)" \
-    is "$out $(lookups)" "$(cat "$IPT/answer")$(cat "$IPT/answer") 1"
-
-fresh_start
 on_route "$OVPN" 40 203.0.113.1
 lookup > /dev/null
 echo '1.1.1.1 via 10.96.0.1 dev tun0 src 10.96.0.12 uid 1000 \    cache expires 590sec mtu 1400 ' > "$IPT/route_line"
@@ -207,6 +207,62 @@ touch -d '40 seconds ago' "$CACHE_FILE"
 echo 203.0.113.4 > "$IPT/answer"
 out=$(lookup)
 check "after 30 seconds the IP is looked up again" "out=$out" is "$out" 203.0.113.4
+
+fresh_start
+on_route "$HOME_NET" 3 198.51.100.9
+lookup > /dev/null
+echo 16 > "$IPT/net/wlan0/carrier_changes"
+echo 198.51.100.77 > "$IPT/answer"
+out=$(lookup)
+check "another Wi-Fi with the same router and local address: looked up again (#446)" "out=$out" is "$out" 198.51.100.77
+
+echo -e "${T_BLUE}vpn status: only an IP address is shown as the external IP (#447)${T_NC}"
+for ip in 203.0.113.9 2001:db8::7 2001:db8:1:2:3:4:5:6 ::ffff:203.0.113.9; do
+    fresh_start
+    on_route "$OVPN" 40 "$ip"
+    out="$(lookup) $(lookup) $(lookups)"
+    check "$ip is shown and saved" "out=$out" is "$out" "$ip $ip 1"
+done
+for bad in '' '<html>Too many requests</html>' $'{\n  "status": 429\n}' $'203.0.113.9\e[31m' $'203.0.113.9\n203.0.113.10' \
+    1.2.3 1.2.3.4.5 999.1.1.1 dead beef: 12345::1 1:2:3::4:5:6:7:8 1:2:3:4:5:6:7 1::2::3 ::ffff:999.1.1.1 1:::2 :1::2 1::2: ..... :::::; do
+    fresh_start
+    on_route "$OVPN" 40 "$bad"
+    out="$(lookup)/$(lookup)/$(lookups)"
+    check "$(printf '%q' "$bad") is neither shown nor saved" "$(printf '%q' "$out")" \
+        is "$out" "Unable to determine/Unable to determine/2"
+    out=$(lookup root)
+    check "$(printf '%q' "$bad") isn't shown as root for a user either" "$(printf '%q' "$out")" is "$out" "Unable to determine"
+done
+fresh_start
+on_route "$OVPN" 40 203.0.113.2
+: > "$IPT/fails"
+out=$(lookup)
+check "an answer cut off by the timeout isn't shown" "out=$out" is "$out" "Unable to determine"
+mv "$IPT/fails" "$IPT/failed"
+echo 203.0.113.1 > "$IPT/answer"
+out=$(lookup)
+check "after a failed lookup the next one is tried at once" "out=$out" is "$out" 203.0.113.1
+fresh_start
+on_route "$OVPN" 40 203.0.113.5
+: > "$IPT/http_error"
+out=$(lookup)
+check "an HTTP error counts as a failed lookup, whatever its text" "out=$out" is "$out" "Unable to determine"
+mv "$IPT/http_error" "$IPT/had_http_error"
+check "curl's first option is -q: it doesn't read ~/.curlrc" "$(cat "$IPT/first_option")" is "$(cat "$IPT/first_option")" -q
+
+for body in $'\e[31mx' $'203.0.113.6\n203.0.113.7' ''; do
+    fresh_start
+    on_route "$OVPN" 40 203.0.113.5
+    lookup > /dev/null
+    printf '%s\n%s\n' "$(head -1 "$CACHE_FILE")" "$body" > "$CACHE_FILE"
+    out=$(lookup)
+    check "a saved $(printf '%q' "$body") isn't shown" "$(printf '%q' "$out")" is "$out $(lookups)" "203.0.113.5 2"
+done
+fresh_start
+lookup > /dev/null
+touch -d '1 hour' "$CACHE_FILE"
+lookup > /dev/null
+check "a saved IP dated in the future isn't used" "lookups=$(lookups)" is "$(lookups)" 2
 
 echo
 echo "Results: $TESTS_PASSED/$TESTS_RUN passed"
