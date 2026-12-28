@@ -15,7 +15,7 @@
 
 ## Overview
 
-Simple VPN Manager is a focused, lightweight VPN management tool for Artix/Arch Linux systems. It follows the Unix philosophy: **"Do one thing and do it right."**
+Simple VPN Manager is a focused, lightweight VPN management tool for Artix Linux, and other Arch-based systems without systemd. It follows the Unix philosophy: **"Do one thing and do it right."**
 
 ### What It Does
 
