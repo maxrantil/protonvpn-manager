@@ -384,6 +384,7 @@ kill-switch dns-guard on|vpn-kill-switch dns-guard on
 kill-switch dns-guard status|vpn-kill-switch dns-guard status
 kill-switch ipv6-guard off|vpn-kill-switch ipv6-guard off
 kill-switch off|vpn-kill-switch disable
+kill-switch is-enabled|vpn-kill-switch is-enabled
 kill-switch emergency|vpn-kill-switch emergency
 latency test se|best-vpn-profile test se
 latency test|best-vpn-profile test
@@ -392,10 +393,66 @@ F
 sed -i 's/"${RC:-0}"/3/' "$BIN/vpn-kill-switch"
 vpn kill-switch dns-guard status > /dev/null
 check "the exit code of a guard's status comes through" "" test $? -eq 3
+vpn kill-switch is-enabled > /dev/null
+check "and that of is-enabled" "" test $? -eq 3
+out=$(vpn kill-switch is-enable)
+rc=$?
+check "an unknown kill switch command doesn't answer 'off' (1) (#441)" "rc=$rc $out" bash -c '[[ $0 == 2 && $1 == *Usage*is-enabled* ]]' "$rc" "$out"
+mv "$BIN/vpn-kill-switch" "$WORK/away"
+vpn kill-switch is-enabled > /dev/null 2>&1
+rc=$?
+mv "$WORK/away" "$BIN/vpn-kill-switch"
+check "nor does an installation without its kill switch" "rc=$rc" test "$rc" -eq 2
+# The kill switch itself, with fake firewalls: each is what -S OUTPUT prints,
+# or "fails". Every other iptables command fails, as when sudo allows only some
+firewall() { # <name> <iptables' answer> <ip6tables' answer>
+    local dir="$WORK/fw-$1" tool answer
+    mkdir -p "$dir"
+    for tool in "iptables=$2" "ip6tables=$3"; do
+        answer=${tool#*=}
+        {
+            echo '#!/bin/bash'
+            [[ $answer == fails ]] || printf '[[ $* == "-S OUTPUT" ]] && echo "%s" && exit 0\n' "$answer"
+            echo 'echo "no permission" >&2; exit 4'
+        } > "$dir/${tool%%=*}"
+    done
+    printf '#!/bin/bash\n[[ $1 == -n ]] && shift\nexec "$@"\n' > "$dir/sudo"
+    chmod +x "$dir"/*
+}
+on4="-A OUTPUT -j VPN_KILL_SWITCH"
+on6="-A OUTPUT -j VPN_KILL_SWITCH_V6"
+none="-P OUTPUT ACCEPT"
+firewall on "$on4" "$on6"
+firewall off "$none" "$none"
+firewall other-rules "-A OUTPUT -j VPN_KILL_SWITCH_OTHER" "-A OUTPUT -j VPN_IPV6_GUARD"
+firewall ipv6-half "$none" "$on6"
+firewall ipv4-on-ipv6-unreadable "$on4" fails
+firewall unreadable fails fails
+cases="on=0 off=1 other-rules=1 ipv6-half=0 ipv4-on-ipv6-unreadable=0 unreadable=2"
+# Where the kernel has no IPv6, ip6tables' failure says nothing
+if [[ -e /proc/net/if_inet6 ]]; then
+    firewall ipv6-unreadable "$none" fails
+    cases+=" ipv6-unreadable=2"
+fi
+for want in $cases; do
+    name=${want%=*}
+    code=${want#*=}
+    out=$(env -i PATH="$WORK/fw-$name:/usr/bin:/bin" HOME="$ROOT/home" VPN_SESSION_DIR="$WORK/no-session" \
+        bash "$PROJECT_ROOT/src/vpn" kill-switch is-enabled 2> "$WORK/err")
+    rc=$?
+    check "firewall $name: is-enabled exits with $code, and prints nothing on stdout" "rc=$rc $out $(cat "$WORK/err")" \
+        test "$rc" = "$code" -a -z "$out"
+    check "firewall $name: a message only when it can't tell" "$(cat "$WORK/err")" \
+        bash -c '[[ $0 == 2 && -n $1 || $0 != 2 && -z $1 ]]' "$code" "$(cat "$WORK/err")"
+done
+out=$(env -i PATH="$WORK/fw-on:/usr/bin:/bin" HOME="$ROOT/home" VPN_INTERFACE='a b' bash "$PROJECT_ROOT/src/vpn" kill-switch is-enabled 2>&1)
+rc=$?
+check "an invalid VPN_INTERFACE doesn't answer 'off'" "rc=$rc $out" test "$rc" -eq 2
 out=$(vpn latency other)
 rc=$?
 check "vpn latency with something else: usage" "rc=$rc $out" bash -c '[[ $0 != 0 && $1 == *Usage* ]]' "$rc" "$out"
 out=$(vpn help)
+check "vpn help names is-enabled" "$out" has "$out" "is-enabled"
 check "vpn help names latency and setup's options" "$out" bash -c '[[ $0 == *"latency "* && $0 == *"setup "*status* ]]' "$out"
 if unshare -r true 2> /dev/null; then
     for form in "on|enable" "off|disable" "emergency|emergency"; do
@@ -403,7 +460,7 @@ if unshare -r true 2> /dev/null; then
         check "as root: vpn kill-switch ${form%|*}" "$out" grep -qE "^vpn-kill-switch ${form#*|} ?$" <<< "$out"
     done
 fi
-old='(^|[^/A-Za-z-])(vpn-kill-switch (enable|disable|on|off|status|emergency|refresh|dns-guard|ipv6-guard)|best-vpn-profile (test|clear|best|fresh))'
+old='(^|[^/A-Za-z-])(vpn-kill-switch (enable|disable|on|off|status|emergency|refresh|is-enabled|dns-guard|ipv6-guard)|best-vpn-profile (test|clear|best|fresh))'
 bad=$(cd "$PROJECT_ROOT" && grep -nE "$old" README.md docs/*.md | grep -v '^docs/VALIDATION-REPORT' | cut -c1-140)
 check "the documents use the vpn forms" "$bad" test -z "$bad"
 bad=$(cd "$PROJECT_ROOT" && grep -nE "$old" src/* | grep -vE '^[^:]*:[0-9]+:[[:space:]]*#' | cut -c1-140)

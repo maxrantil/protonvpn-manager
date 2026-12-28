@@ -260,6 +260,20 @@ recognised by their name and header, so your own changes to them go too. A hook
 or DNS setting you changed is named and kept. `/usr/bin/vpn doctor` warns while
 there is an old copy.
 
+**Your own scripts:** look for `/usr/local/bin/vpn-` and
+`/usr/local/bin/best-vpn-profile` in your scripts, menus, cron jobs and status
+bar before you remove the old copy. Those files are gone afterwards, and a
+script that asks whether the kill switch is on can take the error for "off" and
+leave it off. Use the `vpn` command instead (`vpn kill-switch`, `vpn latency`;
+`vpn help` lists them all). Add your shell's files and boot scripts to the
+search if you have any:
+
+```bash
+grep -rn '/usr/local/bin/\(vpn\|best-vpn\)' ~/.config ~/.local/bin
+crontab -l | grep /usr/local/bin
+vpn kill-switch is-enabled    # exit code 0 = on, 1 = off, 2 = can't tell
+```
+
 ### Directory Structure After Installation
 
 ```text

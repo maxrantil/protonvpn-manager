@@ -345,6 +345,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `vpn kill-switch is-enabled` answers scripts with its exit code: 0 is on, 1 is
+  off, 2 means it can't tell because the firewall can't be read, also when
+  only the IPv6 half can't. An unknown
+  `vpn kill-switch` command exits with 2, no longer with the code for "off".
+  `vpn setup --remove-old` says that your own scripts may still call the
+  programs it removed (#441).
 - `vpn doctor`, `vpn list`, `vpn profiles` and `best-vpn-profile test` work from
   a folder you can't read (#438). They stopped early, failed without a word,
   or wrongly said that no server was reachable.

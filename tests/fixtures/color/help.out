@@ -34,6 +34,8 @@
 
 [0;32m[1mSecurity:[0m
   kill-switch <cmd>   - Manage kill switch (on/off/status/refresh/emergency)
+  kill-switch is-enabled
+                      - For scripts: exit code 0 = on, 1 = off, 2 = can't tell
   kill-switch dns-guard|ipv6-guard {on|off|status}
                       - The guards against DNS and IPv6 leaks
 

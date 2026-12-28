@@ -116,12 +116,12 @@ test_kill_switch_has_is_enabled() {
         return
     fi
 
-    # is-enabled should return exit code only (0=enabled, 1=disabled)
+    # is-enabled should return exit code only (0=enabled, 1=disabled, 2=can't tell)
     "$KILL_SWITCH_SCRIPT" is-enabled 2>/dev/null
     local exit_code=$?
 
-    # Should return 0 or 1, not fail with usage error
-    if [[ $exit_code -eq 0 ]] || [[ $exit_code -eq 1 ]]; then
+    # Not a usage error. 2 where sudo can't read the firewall
+    if [[ $exit_code -le 2 ]]; then
         log_test "PASS" "$CURRENT_TEST: is-enabled returns valid exit code ($exit_code)"
         TESTS_PASSED=$((TESTS_PASSED + 1))
     else

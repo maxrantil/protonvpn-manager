@@ -1052,8 +1052,8 @@ test_kill_switch_refresh_without_tunnel() {
 	rm -f "${rules:?}"/*
 	# sudo runs the (stubbed) command; the kill switch chain reports as enabled
 	printf '#!/bin/bash\n[[ $1 == -n ]] && shift\nexec "$@"\n' > "$stubs/sudo"
-	printf '#!/bin/bash\nexit 0\n' > "$stubs/iptables"
-	printf '#!/bin/bash\nexit 0\n' > "$stubs/ip6tables"
+	printf '#!/bin/bash\n[[ $* != "-S OUTPUT" ]] || echo "-A OUTPUT -j VPN_KILL_SWITCH"\nexit 0\n' > "$stubs/iptables"
+	printf '#!/bin/bash\n[[ $* != "-S OUTPUT" ]] || echo "-A OUTPUT -j VPN_KILL_SWITCH_V6"\nexit 0\n' > "$stubs/ip6tables"
 	printf '#!/bin/bash\ncat > "%s/v4"\n' "$rules" > "$stubs/iptables-restore"
 	printf '#!/bin/bash\ncat > "%s/v6"\n' "$rules" > "$stubs/ip6tables-restore"
 	# No tun0, no tailscale0, no routes; no openvpn process
@@ -1130,8 +1130,8 @@ ks_setup() {
 	# the profile
 	printf '#!/bin/bash\n[[ $1 == -n ]] && shift\n[[ -e "%s/nocat" && $1 == cat && $* == *profile.ovpn ]] && exit 1\nexec "$@"\n' \
 		"$KS_RULES" > "$KS_STUBS/sudo"
-	printf '#!/bin/bash\nexit 0\n' > "$KS_STUBS/iptables"
-	printf '#!/bin/bash\nexit 0\n' > "$KS_STUBS/ip6tables"
+	printf '#!/bin/bash\n[[ $* != "-S OUTPUT" ]] || echo "-A OUTPUT -j VPN_KILL_SWITCH"\nexit 0\n' > "$KS_STUBS/iptables"
+	printf '#!/bin/bash\n[[ $* != "-S OUTPUT" ]] || echo "-A OUTPUT -j VPN_KILL_SWITCH_V6"\nexit 0\n' > "$KS_STUBS/ip6tables"
 	printf '#!/bin/bash\ncat > "%s/v4"\n' "$KS_RULES" > "$KS_STUBS/iptables-restore"
 	printf '#!/bin/bash\ncat > "%s/v6"\n' "$KS_RULES" > "$KS_STUBS/ip6tables-restore"
 	# tun0 exists only if $KS_RULES/tun0 does; a host route via wlan0 only

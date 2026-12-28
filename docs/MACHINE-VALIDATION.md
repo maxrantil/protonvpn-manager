@@ -998,7 +998,9 @@ how). Steps 2 to 4 need the VPN and the kill switch off.
 3. [ ] `/usr/bin/vpn doctor` warns about the old copies, and about a sudo rule
    that still names `/usr/local`, if you have one.
 4. [ ] `/usr/bin/vpn setup --remove-old`, then `hash -r`. `command -v vpn` is
-   `/usr/bin/vpn`, and `vpn setup --status` shows what was on in step 1.
+   `/usr/bin/vpn`, and `vpn setup --status` shows what was on in step 1. Your
+   own scripts that call `/usr/local/bin/vpn-...` need the `vpn` command
+   instead (README, "Moving from install.sh to the package").
 5. [ ] `vpn connect <country>` with OpenVPN. Then `vpn disconnect` and
    `vpn custom <WireGuard profile>`. Both times the external IP and DNS are the VPN's, `vpn doctor` finds no problem.
 6. [ ] With the VPN up, suspend and resume: the connection comes back (§11).

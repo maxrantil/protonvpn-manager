@@ -664,6 +664,9 @@ remove_old_copies() {
     if [[ -d ${watcher%/*} ]]; then
         sudo rmdir "${watcher%/*}" 2> /dev/null || true
     fi
+    if grep -q '^program ' <<< "$old"; then
+        log_warning "Your own scripts, menus or status bar may still call the removed $OLD_PREFIX/bin/vpn-... or best-vpn-profile. Use instead: vpn kill-switch is-enabled (or on, off, status), vpn latency, and vpn help for the others"
+    fi
     if ((SETUP_FAILED)); then
         log_error "Not everything is done: see the warnings above"
         return 1
