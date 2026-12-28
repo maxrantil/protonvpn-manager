@@ -138,6 +138,8 @@ show_help() {
     echo
     echo -e "${GREEN}${BOLD}Security:${NC}"
     echo "  kill-switch <cmd>   - Manage kill switch (on/off/status/refresh/emergency)"
+    echo "  kill-switch is-enabled"
+    echo "                      - For scripts: exit code 0 = on, 1 = off, 2 = can't tell"
     echo "  kill-switch dns-guard|ipv6-guard {on|off|status}"
     echo "                      - The guards against DNS and IPv6 leaks"
     echo ""
@@ -398,6 +400,9 @@ case "${1:-}" in
                 "refresh")
                     "$KILL_SWITCH_SCRIPT" refresh
                     ;;
+                "is-enabled")
+                    "$KILL_SWITCH_SCRIPT" is-enabled
+                    ;;
                 "dns-guard" | "ipv6-guard")
                     "$KILL_SWITCH_SCRIPT" "${@:2}"
                     ;;
@@ -405,12 +410,14 @@ case "${1:-}" in
                     "$KILL_SWITCH_SCRIPT" help
                     ;;
                 *)
-                    echo "Usage: vpn kill-switch {on|off|status|refresh|emergency|dns-guard|ipv6-guard|help}"
-                    exit 1
+                    echo "Usage: vpn kill-switch {on|off|status|is-enabled|refresh|emergency|dns-guard|ipv6-guard|help}" >&2
+                    # Not 1: that is is-enabled's "off" (#441)
+                    exit 2
                     ;;
             esac
         else
-            component_missing "$KILL_SWITCH_SCRIPT"
+            # In a subshell: its exit code is 1, is-enabled's "off"
+            (component_missing "$KILL_SWITCH_SCRIPT") || exit 2
         fi
         ;;
     "speedtest")

@@ -73,7 +73,7 @@ VPN_INTERFACE="${VPN_INTERFACE_FROM_ENV:-tun0}"
 # Security: the name ends up in firewall rules; accept only valid ifnames
 if [[ ! $VPN_INTERFACE =~ ^[a-zA-Z0-9_.-]{1,15}$ ]]; then
     echo -e "${RED}Error: Invalid VPN interface name: $VPN_INTERFACE${NC}" >&2
-    exit 1
+    exit 2 # Not 1: that is is-enabled's "off"
 fi
 
 # Ensure state directory exists (private, not a symlink, owned by the real user)
@@ -928,12 +928,25 @@ emergency_disable() {
 
 # Check if kill switch is enabled: either half blocks traffic on its own
 # (a leftover IPv6 jump without the IPv4 one still needs disabling)
+# Returns 0 when on, 1 when off, 2 when it can't tell: a failed read is never
+# "off", because a script may decide by it whether to turn it on again (#441)
 is_enabled() {
-    if chain_exists && run_iptables -C OUTPUT -j "$CHAIN_NAME" 2> /dev/null; then
+    local out unknown=0
+    if ! out=$(run_iptables -S OUTPUT 2> /dev/null); then
+        unknown=1
+    elif grep -qxF -- "-A OUTPUT -j $CHAIN_NAME" <<< "$out"; then
         return 0 # Enabled
     fi
-    if chain_exists_v6 && run_ip6tables -C OUTPUT -j "$CHAIN_NAME_V6" 2> /dev/null; then
-        return 0 # Enabled (IPv6 only)
+    # Where the kernel has no IPv6, ip6tables' failure says nothing
+    if command -v ip6tables &> /dev/null; then
+        if ! out=$(run_ip6tables -S OUTPUT 2> /dev/null); then
+            [[ ! -e /proc/net/if_inet6 ]] || unknown=1
+        elif grep -qxF -- "-A OUTPUT -j $CHAIN_NAME_V6" <<< "$out"; then
+            return 0 # Enabled (IPv6 only)
+        fi
+    fi
+    if ((unknown)); then
+        return 2
     fi
     return 1 # Disabled
 }
@@ -1021,7 +1034,7 @@ show_help() {
     echo "  refresh             - Update rules for current network (after WiFi change)"
     echo "  emergency           - Emergency disable (force remove all rules)"
     echo "  status              - Show current kill switch status"
-    echo "  is-enabled          - Check if enabled (exit code: 0=yes, 1=no)"
+    echo "  is-enabled          - Check if enabled (exit code: 0=on, 1=off, 2=can't tell)"
     echo "  ipv6-guard on|off|status - Block IPv6 outside the tunnel (used while connected)"
     echo "  dns-guard on|off|status  - Block DNS outside the tunnel (used while connected)"
     echo "  help                - Show this help message"
@@ -1100,8 +1113,12 @@ case "${1:-}" in
         exit $?
         ;;
     "is-enabled" | "check")
-        is_enabled
-        exit $?
+        rc=0
+        is_enabled || rc=$?
+        if ((rc == 2)); then
+            echo "Can't tell whether the kill switch is on: iptables is missing, or can't be run with sudo here" >&2
+        fi
+        exit "$rc"
         ;;
     "refresh" | "update")
         # Refresh kill switch rules with current network settings

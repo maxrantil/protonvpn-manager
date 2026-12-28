@@ -365,10 +365,13 @@ check "the old watcher is stopped before anything goes" "$(cat "$ROOT/calls")" b
 check "what was on stays on, as links" "$out" bash -c 'for f in "${@}"; do [[ -L $f && -e $f ]] || exit 1; done' _ \
     "$ROOT/$DISPATCHER/40-vpn-dns-repair" "$ROOT/$DISPATCHER/50-vpn-reconnect" "$ROOT/$DROPIN" "$ROOT/etc/elogind/system-sleep/50-vpn-sleep"
 check "the old 41 goes: the package's is active by itself" "" gone "$ROOT/$DISPATCHER/41-vpn-server-route"
+check "it says that the user's own scripts may call the removed programs, and what to use (#441)" "$out" \
+    bash -c '[[ $0 == *"$1/usr/local/bin/vpn-"* && $0 == *"vpn kill-switch is-enabled"* && $0 == *"vpn latency"* ]]' "$(grep -i 'own scripts' <<< "$out")" "$ROOT"
 check "it ends with hash -r" "$out" has "$(tail -1 <<< "$out")" "hash -r"
 rm "$ROOT/usr/local/bin/fix-ovpn-configs"
 out=$(vpn_setup --remove-old)
 check "a second run finds nothing" "$out" has "$out" "No old copies"
+check "and says nothing about scripts" "$out" hasnt "$out" "own scripts"
 begin old-in-use
 old_install
 echo "-N VPN_KILL_SWITCH" >> "$ROOT/out.iptables"
