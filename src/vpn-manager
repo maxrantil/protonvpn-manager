@@ -112,10 +112,11 @@ view_logs() {
 }
 
 # Print what identifies the route internet traffic takes now: the gateway,
-# device and source address, and the index of that device and of every VPN
-# link (WireGuard has the same name and address on every server, but each link
-# gets its own index). Only the kernel is asked, nothing is sent. Returns: 1
-# when it can't be told
+# device and source address, how often that device went up or down (another
+# network can have the same router and local address, #446), and the index of
+# that device and of every VPN link (WireGuard has the same name and address
+# on every server, but each link gets its own index). Only the kernel is
+# asked, nothing is sent. Returns: 1 when it can't be told
 traffic_route() {
     local line index name dev="" prev="" word route=""
     local -a fields
@@ -129,6 +130,8 @@ traffic_route() {
         prev=$word
     done
     [[ -n $dev ]] || return 1
+    line=$(cat "${VPN_SYS_NET:-/sys/class/net}/$dev/carrier_changes" 2> /dev/null) || line="?"
+    route+="carrier $line "
 
     line=$(ip -o link show 2> /dev/null) || return 1
     while read -r index name _; do
@@ -141,9 +144,44 @@ traffic_route() {
     echo "${route% }"
 }
 
-# Print the external IP (ipinfo.io, 5 s timeout), cached for 30 s in the
-# private cache directory (a symlinked cache file is removed, not read);
-# "Unable to determine" when the lookup fails. The cache file's first line
+# Is this text one IP address, IPv4 or IPv6?
+is_ip_address() {
+    local text=$1 group count=0
+    is_ipv4 "$text" && return 0
+
+    # An IPv4 address at the end of an IPv6 one stands for two groups
+    if [[ $text == *:*.* ]]; then
+        is_ipv4 "${text##*:}" || return 1
+        text="${text%:*}:0:0"
+    fi
+    # Groups of one to four digits, "::" at most once for the missing ones
+    [[ $text =~ ^[0-9a-fA-F:]+$ && $text == *:*:* ]] || return 1
+    [[ $text != *:::* && $text != *::*::* ]] || return 1
+    [[ $text != :[!:]* && $text != *[!:]: ]] || return 1
+    for group in ${text//:/ }; do
+        [[ ${#group} -le 4 ]] || return 1
+        count=$((count + 1))
+    done
+    if [[ $text == *::* ]]; then
+        [[ $count -le 7 ]]
+    else
+        [[ $count -eq 8 ]]
+    fi
+}
+
+# Ask ipinfo.io for the external IP (5 s timeout) and print it. Anything but
+# an IP address, an error page for example, is never printed (#447).
+# Returns: 1 when the lookup fails
+lookup_external_ip() {
+    local answer
+    answer=$(curl -sf --max-time 5 https://ipinfo.io/ip 2> /dev/null | tr -d '\0') || return 1
+    is_ip_address "$answer" || return 1
+    echo "$answer"
+}
+
+# Print the external IP, cached for 30 s in the private cache directory (a
+# symlinked cache file is removed, not read); "Unable to determine", never
+# cached, when the lookup fails. The cache file's first line
 # is the traffic_route the lookup used: another connection's IP is never
 # shown, also after a tunnel that died without a disconnect (#444)
 get_cached_external_ip() {
@@ -154,7 +192,7 @@ get_cached_external_ip() {
     # Root acting for a user (sudo) neither reads nor writes the user's
     # cache by name: a symlink swapped in there would redirect it (#372)
     if root_for_user; then
-        curl -s --max-time 5 https://ipinfo.io/ip 2> /dev/null || echo "Unable to determine"
+        lookup_external_ip || echo "Unable to determine"
         return 0
     fi
 
@@ -173,7 +211,8 @@ get_cached_external_ip() {
 
             local cached
             cached=$(cat "$cache_file" 2> /dev/null) || cached=""
-            if [[ $file_age -lt $cache_age && -n $route && $cached == "$route"$'\n'* ]]; then
+            if [[ $file_age -lt $cache_age && -n $route && $cached == "$route"$'\n'* ]] &&
+                is_ip_address "${cached#*$'\n'}"; then
                 echo "${cached#*$'\n'}"
                 return 0
             fi
@@ -182,7 +221,10 @@ get_cached_external_ip() {
 
     # Fetch fresh IP and cache it atomically
     local external_ip
-    external_ip=$(curl -s --max-time 5 https://ipinfo.io/ip 2> /dev/null || echo "Unable to determine")
+    if ! external_ip=$(lookup_external_ip); then
+        echo "Unable to determine"
+        return 0
+    fi
 
     # Atomic write: unique temp file then mv (prevents races and symlink games).
     # Not saved when the connection changed during the lookup: the IP may

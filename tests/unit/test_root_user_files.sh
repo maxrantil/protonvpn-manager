@@ -328,7 +328,7 @@ test_external_ip_cache_skipped_as_root() {
     echo 192.0.2.99 > "$VICTIM.ip"
     ln -s "$VICTIM.ip" "$cache"
     out=$(run_root "PATH='$stubs':\$PATH CACHE_DIR='$XDG_CACHE_HOME/vpn'
-        eval \"\$(sed -n '/^get_cached_external_ip() {/,/^}/p' '$SRC_DIR/vpn-manager')\"
+        eval \"\$(sed -n '/^is_ip_address() {/,/^}/p; /^lookup_external_ip() {/,/^}/p; /^get_cached_external_ip() {/,/^}/p' '$SRC_DIR/vpn-manager')\"
         get_cached_external_ip")
     [[ $out == 198.51.100.7 && $(cat "$VICTIM.ip") == 192.0.2.99 && -L $cache ]] &&
         [[ -z $(find "$XDG_CACHE_HOME/vpn" -name 'external_ip.cache.*') ]]
