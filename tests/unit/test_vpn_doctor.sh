@@ -74,6 +74,9 @@ EOF
 		printf '#!/bin/bash\necho "%s 2.6.0 stub"\n' "$cmd" > "$WORK/bin/$cmd"
 		chmod 755 "$WORK/bin/$cmd"
 	done
+	# curl: also records each call's arguments
+	printf '#!/bin/bash\necho "$*" >> "%s"\necho "curl 8.6.0 stub"\n' "$WORK/curl_calls" > "$WORK/bin/curl"
+	: > "$WORK/curl_calls"
 	# ip: a version for the dependency check; no tun0 and no VPN routes
 	# (FAKE_TUN0=1: a leftover tun0 with the VPN's 0/1 route), never the
 	# machine's own interfaces
@@ -330,6 +333,24 @@ if [[ $OUT == *"Found 1 .ovpn profile(s)"* ]]; then
 	test_pass "unreadable folder: the profiles are counted"
 else
 	test_fail "unreadable folder: the profiles are counted" "$(tail -8 <<< "$OUT")"
+fi
+
+echo ""
+echo -e "${T_BLUE}curl never reads the user's ~/.curlrc (#449)${T_NC}"
+setup_env
+run_doctor "4242" --verbose
+calls=$(cat "$WORK/curl_calls")
+# The network check isn't part of this run; test_root_user_files.sh checks
+# every curl call in the sources
+if [[ -n $calls ]] && ! grep -qv '^-q ' <<< "$calls"; then
+	test_pass "curl's first option is -q"
+else
+	test_fail "curl's first option is -q" "$calls"
+fi
+if [[ $OUT == *"curl (8.6.0)"* ]]; then
+	test_pass "curl's version is still shown"
+else
+	test_fail "curl's version is still shown" "$(grep curl <<< "$OUT")"
 fi
 
 echo ""

@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- `vpn status` and `vpn doctor` with `sudo` no longer follow your `~/.curlrc`
+  (#447, #449). That file can name files for curl to write, so a program
+  running as you could have made root overwrite any file.
 - Root acting for you (the sleep and network hooks, the dead-peer watcher,
   `sudo vpn`) no longer writes, creates or chmods files in your
   `~/.local/state/vpn`, `~/.cache/vpn` or credentials file by name (#372).
@@ -352,8 +355,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Wi-Fi counts as another route, also with the same router address (#446).
 - `vpn status` shows the external IP only when the answer is an IP address
   (#447). An error page is no longer shown as your IP, and a failed lookup
-  isn't kept for 30 seconds. As root for you, the lookup no longer follows
-  your `~/.curlrc`.
+  isn't kept for 30 seconds.
 - `vpn kill-switch is-enabled` answers scripts with its exit code: 0 is on, 1 is
   off, 2 means it can't tell because the firewall can't be read, also when
   only the IPv6 half can't. An unknown

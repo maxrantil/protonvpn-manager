@@ -350,6 +350,25 @@ test_no_append_by_name() {
     report $? "the connector's and the manager's log setup go through prepare_user_file"
 }
 
+# curl reads ~/.curlrc unless -q is its first option, and that file can name
+# files to write, also for `curl --version` (#449)
+curl_calls_without_q() {
+    grep -nE '(^|[^[:alnum:]_"./-])curl +[-"$]' "$@" | grep -vE '^([^:]*:)?[0-9]+:[[:space:]]*#' |
+        grep -vE 'curl (-q |"\$\{opts\[@\]\}")'
+}
+test_curl_ignores_curlrc() {
+    local hits sample="$WORK_DIR/curl-sample"
+    hits=$(curl_calls_without_q -r "$SRC_DIR" "$PROJECT_ROOT/etc" "$PROJECT_ROOT/packaging/package-steps")
+    [[ -z $hits ]]
+    report $? "every curl call starts with -q: root never follows the user's ~/.curlrc" "$hits"
+    [[ $(grep -c 'opts=(' "$SRC_DIR/vpn-speedtest") == 1 ]] && grep -q 'opts=(-q ' "$SRC_DIR/vpn-speedtest"
+    report $? "the speed test's curl options start with -q"
+    printf '%s\n' 'x=$(curl -s https://a.example)' 'timeout 3 curl --version' 'curl "$url"' \
+        'y=$(curl -q -s https://a.example)' '# curl -s in a comment' > "$sample"
+    [[ $(curl_calls_without_q "$sample" | wc -l) == 3 ]]
+    report $? "a new curl call without -q would be found" "$(curl_calls_without_q "$sample")"
+}
+
 called() { grep -qxF "$1" "$CALLS"; }
 
 echo -e "${T_BLUE}========================================${T_NC}"
@@ -367,6 +386,7 @@ test_error_log_as_root
 test_profile_cache_skipped_as_root
 test_external_ip_cache_skipped_as_root
 test_no_append_by_name
+test_curl_ignores_curlrc
 
 echo ""
 echo -e "${T_BLUE}Results: $TESTS_PASSED/$TESTS_RUN passed${T_NC}"

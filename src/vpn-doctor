@@ -178,7 +178,7 @@ check_dependencies() {
                     version=$(openvpn --version 2>&1 | head -1 | grep -oP '\d+\.\d+\.\d+' | head -1 || echo "unknown")
                     ;;
                 "curl")
-                    version=$(curl --version 2>&1 | head -1 | grep -oP '\d+\.\d+\.\d+' | head -1 || echo "unknown")
+                    version=$(curl -q --version 2>&1 | head -1 | grep -oP '\d+\.\d+\.\d+' | head -1 || echo "unknown")
                     ;;
                 "ip")
                     version="available"
@@ -333,8 +333,9 @@ check_network() {
         status="WARN"
     fi
 
-    # Check internet connectivity
-    if timeout "$timeout" curl -s --max-time 3 http://www.google.com &>/dev/null; then
+    # Check internet connectivity (-q: root must not follow the user's
+    # ~/.curlrc, which can name files to write, #449)
+    if timeout "$timeout" curl -q -s --max-time 3 http://www.google.com &>/dev/null; then
         checks+=("Internet connectivity confirmed")
     else
         issues+=("Internet connectivity test failed")
