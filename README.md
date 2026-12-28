@@ -3,9 +3,11 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Tests](https://github.com/maxrantil/protonvpn-manager/workflows/Run%20Tests/badge.svg)](https://github.com/maxrantil/protonvpn-manager/actions)
 [![Shell](https://img.shields.io/badge/Shell-Bash-green.svg)](https://www.gnu.org/software/bash/)
-[![Platform](https://img.shields.io/badge/Platform-Arch%20Linux%20%7C%20Artix-blue.svg)](https://archlinux.org/)
+[![Platform](https://img.shields.io/badge/Platform-Artix%20Linux-blue.svg)](https://artixlinux.org/)
 
-A focused, lightweight VPN management tool for Artix/Arch Linux systems. **Does one thing and does it right.**
+A focused, lightweight VPN management tool for Artix Linux, and other Arch-based systems without systemd. **Does one thing and does it right.**
+
+On Arch Linux with systemd it may work, but it isn't tested there. Proton's own app is probably the better choice.
 
 ## Philosophy
 
@@ -45,7 +47,7 @@ This project follows the Unix philosophy: **"Do one thing and do it right."** It
 
 ### From the AUR
 
-Not published yet (#167). Once it is, on Artix or Arch Linux, with your AUR
+Not published yet (#167). Once it is, on Artix Linux, with your AUR
 helper:
 
 ```bash
@@ -87,7 +89,7 @@ The rest of this section installs from a checkout.
 
 ### Prerequisites
 
-- **Operating System**: Artix Linux or Arch Linux
+- **Operating System**: Artix Linux, or another Arch-based system without systemd
 - **OpenVPN**: Install with `sudo pacman -S openvpn`
 - **ProtonVPN Account**: Free or paid account at [protonvpn.com](https://protonvpn.com)
 - **Basic Tools**: curl, grep, awk (usually pre-installed)
