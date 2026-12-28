@@ -225,10 +225,77 @@ check "the downloaded changelog tool is checked, and not unpacked over the check
     bash -c 'grep -q "03cbeedbd1317289295e75016fa0acd26baeb2fc7810ed287361dd9bd8bc33a8" "$0" && grep -qE "tar -xzf .*-C " "$0"' "$RELEASE_YML"
 check "the changelog template uses fields git-chglog has" "$(grep -n References "$PROJECT_ROOT/scripts/chglog-template.tpl")" \
     bash -c '! grep -q "\.References" "$0"' "$PROJECT_ROOT/scripts/chglog-template.tpl"
+check "the workflow stops without notes before it runs the tests" "$(grep -n 'release-notes.sh' "$RELEASE_YML")" \
+    bash -c 'grep -qxE " *run: \./scripts/release-notes\.sh \"\\\$RELEASE_VERSION\"" <<< "${0%%run_tests.sh*}"' "$(job run-tests)"
 loose=$(grep -E '^ *(- )?uses:' "$RELEASE_YML" | grep -vE '@[0-9a-f]{40}( |$)')
 check "outside actions are pinned by commit" "$loose" test -z "$loose"
 check "the local release test builds with build-archive.sh too" "" \
     bash -c 'grep -q "build-archive.sh" "$0" && ! grep -q "tar -c" "$0"' "$PROJECT_ROOT/scripts/test-release-workflow.sh"
+
+echo "The release notes"
+N="$WORK/notes"
+mkdir -p "$N/scripts" "$N/docs/releases"
+cp "$PROJECT_ROOT/scripts/release-notes.sh" "$N/scripts/" 2> /dev/null
+printf '# Changelog\n\n## [Unreleased]\n\n## [1.2.3] - 2026-01-02\n\n- a\n' > "$N/CHANGELOG.md"
+printf 'The summary.\n' > "$N/docs/releases/v1.2.3.md"
+printf 'No heading yet.\n' > "$N/docs/releases/v1.2.4.md"
+printf ' \n\n' > "$N/docs/releases/v1.2.5.md"
+# notes <version>: output and errors, then the exit code
+notes() {
+    "$N/scripts/release-notes.sh" "$1" 2>&1
+    echo "rc=$?"
+}
+out=$(notes 1.2.3)
+check "a release has its summary and a link to its own changelog" "$out" \
+    bash -c '[[ $0 == "The summary."* && $0 == *"/blob/v1.2.3/CHANGELOG.md"* && $0 == *rc=0 ]]' "$out"
+out=$(notes 1.2.4-rc.1)
+check "a prerelease uses the notes of its release, without a changelog heading" "$out" \
+    bash -c '[[ $0 == "No heading yet."* && $0 == *"/blob/v1.2.4-rc.1/CHANGELOG.md"* && $0 == *rc=0 ]]' "$out"
+out=$(notes 1.2.4)
+check "a release without its changelog heading is refused" "$out" bash -c '[[ $0 == *"CHANGELOG.md"*rc=1 && $0 != *"No heading yet"* ]]' "$out"
+printf '\n## [1.2.4]\n' >> "$N/CHANGELOG.md"
+out=$(notes 1.2.4)
+check "a heading without a date is refused" "$out" bash -c '[[ $0 == *"CHANGELOG.md"*rc=1 ]]' "$out"
+for v in 1.2.5 1.2.6 1.2.6-rc.1; do
+    out=$(notes "$v")
+    check "$v: empty or missing notes are refused, and the file is named" "$out" \
+        bash -c '[[ $0 == *"docs/releases/v${1%%-*}.md"*rc=1 ]]' "$out" "$v"
+done
+for v in "" 1.2 v1.2.3 1x2x3 ../1.2.3; do
+    out=$(notes "$v")
+    check "notes for version '$v' are refused" "$out" bash -c '[[ $0 == *"invalid version"*rc=1 ]]' "$out"
+done
+sed -i 's/1\.2\.3\]/1x2.3]/' "$N/CHANGELOG.md"
+out=$(notes 1.2.3)
+check "the version in the changelog heading is not a pattern" "$out" bash -c '[[ $0 == *rc=1 ]]' "$out"
+cp "$PROJECT_ROOT/scripts/create-release.sh" "$N/scripts/"
+out=$("$N/scripts/create-release.sh" 1.2.6 2>&1)
+rc=$?
+check "create-release.sh stops when there are no notes" "rc=$rc $out" \
+    bash -c '[[ $0 != 0 && ${1##*$'"'\\n'"'} == *"no release notes"* ]]' "$rc" "$out"
+
+# The workflow's own step, run here
+step=$(awk '
+    in_run && /[^ ]/ { match($0, /^ */); if (RLENGTH <= indent) exit }
+    in_run { print; next }
+    /- name: Prepare release notes/ { found = 1 }
+    found && /^ *run: \|/ { match($0, /^ */); indent = RLENGTH; in_run = 1 }
+' "$RELEASE_YML")
+mkdir "$N/release"
+echo "a commit message" > "$N/RELEASE_CHANGELOG.md"
+# prepare <version>: runs the step, prints what it wrote
+prepare() {
+    : > "$N/release/release-notes.md"
+    echo "the-sum  file" > "$N/release/protonvpn-manager-$1.tar.gz.sha256"
+    (cd "$N" && RELEASE_VERSION=$1 PRERELEASE=false bash -e -c "$step") > /dev/null 2>&1 || return 1
+    cat "$N/release/release-notes.md"
+}
+out=$(prepare 1.2.4-rc.1)
+check "the published notes have the summary, the installation and the checksum, and no commit messages" "$out" \
+    bash -c '[[ $0 == *"No heading yet."* && $0 == *"./install.sh"* && $0 == *the-sum* && $0 != *"commit message"* ]]' "$out"
+prepare 1.2.6 > /dev/null
+rc=$?
+check "the step that writes them fails without a summary" "rc=$rc" test "$rc" -ne 0
 
 echo ""
 echo "Results: $((TESTS_RUN - TESTS_FAILED))/$TESTS_RUN passed"

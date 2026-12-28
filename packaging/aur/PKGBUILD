@@ -1,5 +1,6 @@
 # ABOUTME: Builds the pacman package from the release archive; packaging/files in the archive says what goes where
 # ABOUTME: scripts/update-pkgbuild.sh sets the version and the checksum; 0.0.0 with SKIP is the test version, never published
+# Maintainer: Max Rantil <86000260+maxrantil@users.noreply.github.com>
 # shellcheck shell=bash disable=SC2034,SC2154  # makepkg reads the variables and sets srcdir and pkgdir
 
 pkgname=protonvpn-manager
