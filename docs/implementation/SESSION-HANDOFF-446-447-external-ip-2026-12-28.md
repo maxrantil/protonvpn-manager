@@ -21,14 +21,20 @@ function.
 
 ## Current Project State
 
-**Tests**: ✅ `test_status_output.sh` 65/65. `is_ip_address` agrees with
+**Tests**: ✅ `test_status_output.sh` 78/78. `is_ip_address` agrees with
 Python's `ipaddress` on 30,000 inputs, except that it accepts an IPv4 part
 with a leading zero. Not tried on a real change of Wi-Fi
 
 ### Agent Validation Status
 
-- [ ] code-quality-analyzer
-- [ ] security-validator
+- [x] code-quality-analyzer: 4
+- [x] security-validator: 4.5. Both scores are from before their findings were
+  fixed; not scored again
+
+Found in the security review, older than this change: as root for a user, curl
+follows the user's `~/.curlrc`, which can make root write any file. Fixed for
+this lookup (`curl -q`). `vpn doctor` and `vpn speedtest` still call curl
+without `-q`; no issue opened yet.
 
 ## Next Session Priorities
 
@@ -42,9 +48,10 @@ with a leading zero. Not tried on a real change of Wi-Fi
 Read CLAUDE.md to understand our workflow, then continue Doctor Hubert's queue
 in SESSION_HANDOVER.md, from the first item not done.
 
-**Immediate priority**: merge the PR for #446 and #447 if it is still open, then steps 6
-and 7 of the move (#167) with Doctor Hubert at the machine
-**Context**: the package is installed on Doctor Hubert's machine, without #446 and #447
+**Immediate priority**: merge the PR for #446 and #447 if it is still open, then
+steps 6 and 7 of the move (#167) with Doctor Hubert at the machine
+**Context**: the package is installed on Doctor Hubert's machine, without
+the fixes for #444, #446 and #447
 **Reference docs**: SESSION_HANDOVER.md, MACHINE-VALIDATION §18
 **Ready state**: VPN up (WireGuard) and kill switch on: no live connects
 without asking

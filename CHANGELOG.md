@@ -352,7 +352,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Wi-Fi counts as another route, also with the same router address (#446).
 - `vpn status` shows the external IP only when the answer is an IP address
   (#447). An error page is no longer shown as your IP, and a failed lookup
-  isn't kept for 30 seconds.
+  isn't kept for 30 seconds. As root for you, the lookup no longer follows
+  your `~/.curlrc`.
 - `vpn kill-switch is-enabled` answers scripts with its exit code: 0 is on, 1 is
   off, 2 means it can't tell because the firewall can't be read, also when
   only the IPv6 half can't. An unknown

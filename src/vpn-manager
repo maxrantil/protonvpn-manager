@@ -170,11 +170,11 @@ is_ip_address() {
 }
 
 # Ask ipinfo.io for the external IP (5 s timeout) and print it. Anything but
-# an IP address, an error page for example, is never printed (#447).
-# Returns: 1 when the lookup fails
+# an IP address, an error page for example, is never printed (#447). -q: root
+# acting for a user must not follow the user's ~/.curlrc. Returns: 1 when the lookup fails
 lookup_external_ip() {
     local answer
-    answer=$(curl -sf --max-time 5 https://ipinfo.io/ip 2> /dev/null | tr -d '\0') || return 1
+    answer=$(curl -q -sf --max-time 5 https://ipinfo.io/ip 2> /dev/null | tr -d '\0') || return 1
     is_ip_address "$answer" || return 1
     echo "$answer"
 }
@@ -211,7 +211,7 @@ get_cached_external_ip() {
 
             local cached
             cached=$(cat "$cache_file" 2> /dev/null) || cached=""
-            if [[ $file_age -lt $cache_age && -n $route && $cached == "$route"$'\n'* ]] &&
+            if [[ $file_age -ge 0 && $file_age -lt $cache_age && -n $route && $cached == "$route"$'\n'* ]] &&
                 is_ip_address "${cached#*$'\n'}"; then
                 echo "${cached#*$'\n'}"
                 return 0
