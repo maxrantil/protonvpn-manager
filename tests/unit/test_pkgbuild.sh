@@ -83,6 +83,8 @@ out=$(cd "$PROJECT_ROOT" && env -i PATH="$WORK/bin" HOME="$WORK" "$BASH" ./insta
 check "install.sh names packages, not programs" "$out" grep -q "sudo pacman -S curl iproute2 openvpn util-linux" <<< "$out"
 
 echo "The PKGBUILD and what goes with it"
+check "the PKGBUILD names one maintainer, with an address" "$(grep -n Maintainer "$AUR/PKGBUILD")" \
+    test "$(grep -cE '^# Maintainer: [^<>]+ <[^<>@ ]+@[^<>@ ]+>$' "$AUR/PKGBUILD")" = 1
 srcinfo=$(sed -n 's/^\t*//p' "$AUR/.SRCINFO" 2> /dev/null)
 bad=$(
     for list in depends optdepends sha256sums source arch license; do
@@ -161,6 +163,7 @@ sum=$(sha256sum < "$archive")
 check "the version, release number and checksum are set" "rc=$rc $out" bash -c 'grep -qx "pkgver=9.8.7" "$0" && grep -qx "pkgrel=1" "$0" && grep -qx "sha256sums=(.$1.)" "$0"' "$REPO/packaging/aur/PKGBUILD" "${sum%% *}"
 check "the package's files are the release's, not later ones" "" bash -c '! grep -q later "$0"' "$REPO/packaging/aur/PKGBUILD"
 check ".SRCINFO is written anew" "" grep -qx "pkgver = 9.8.7" "$REPO/packaging/aur/.SRCINFO"
+check "the maintainer line is still there" "" grep -q '^# Maintainer: ' "$REPO/packaging/aur/PKGBUILD"
 check "nothing else is changed" "$(git -C "$REPO" status --porcelain)" test "$(git -C "$REPO" status --porcelain | sort | tr -d '\n')" = " M packaging/aur/.SRCINFO M packaging/aur/PKGBUILD"
 
 echo ""
