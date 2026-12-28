@@ -111,9 +111,41 @@ view_logs() {
     done
 }
 
+# Print what identifies the route internet traffic takes now: the gateway,
+# device and source address, and the index of that device and of every VPN
+# link (WireGuard has the same name and address on every server, but each link
+# gets its own index). Only the kernel is asked, nothing is sent. Returns: 1
+# when it can't be told
+traffic_route() {
+    local line index name dev="" prev="" word route=""
+    local -a fields
+    line=$(ip -4 -o route get 1.1.1.1 2> /dev/null) || return 1
+    read -ra fields <<< "$line"
+    for word in "${fields[@]}"; do
+        case "$prev" in
+            dev) dev=$word route+="dev $word " ;;
+            via | src) route+="$prev $word " ;;
+        esac
+        prev=$word
+    done
+    [[ -n $dev ]] || return 1
+
+    line=$(ip -o link show 2> /dev/null) || return 1
+    while read -r index name _; do
+        name=${name%:}
+        name=${name%@*}
+        if [[ $name == "$dev" || $name == tun* || $name == wgproton0 ]]; then
+            route+="$name=${index%:} "
+        fi
+    done <<< "$line"
+    echo "${route% }"
+}
+
 # Print the external IP (ipinfo.io, 5 s timeout), cached for 30 s in the
 # private cache directory (a symlinked cache file is removed, not read);
-# "Unable to determine" when the lookup fails
+# "Unable to determine" when the lookup fails. The cache file's first line
+# is the traffic_route the lookup used: another connection's IP is never
+# shown, also after a tunnel that died without a disconnect (#444)
 get_cached_external_ip() {
     # Security: Use XDG cache directory with atomic writes (HIGH-3)
     local cache_file="$CACHE_DIR/external_ip.cache"
@@ -126,7 +158,10 @@ get_cached_external_ip() {
         return 0
     fi
 
-    # Use cache if it exists and is recent
+    local route
+    route=$(traffic_route) || route=""
+
+    # Use cache if it exists, is recent and belongs to this connection
     if [[ -f $cache_file ]]; then
         # Security: Detect symlink attacks
         if [[ -L $cache_file ]]; then
@@ -136,8 +171,11 @@ get_cached_external_ip() {
             cache_timestamp=$(stat -c %Y "$cache_file" 2> /dev/null || echo "0")
             file_age=$(($(date +%s) - cache_timestamp))
 
-            if [[ $file_age -lt $cache_age ]]; then
-                cat "$cache_file" 2> /dev/null && return
+            local cached
+            cached=$(cat "$cache_file" 2> /dev/null) || cached=""
+            if [[ $file_age -lt $cache_age && -n $route && $cached == "$route"$'\n'* ]]; then
+                echo "${cached#*$'\n'}"
+                return 0
             fi
         fi
     fi
@@ -146,10 +184,14 @@ get_cached_external_ip() {
     local external_ip
     external_ip=$(curl -s --max-time 5 https://ipinfo.io/ip 2> /dev/null || echo "Unable to determine")
 
-    # Atomic write: unique temp file then mv (prevents races and symlink games)
-    local tmp_cache
-    if tmp_cache=$(mktemp "${cache_file}.XXXXXX" 2> /dev/null); then
-        echo "$external_ip" > "$tmp_cache"
+    # Atomic write: unique temp file then mv (prevents races and symlink games).
+    # Not saved when the connection changed during the lookup: the IP may
+    # belong to either one
+    local tmp_cache route_after
+    route_after=$(traffic_route) || route_after=""
+    if [[ -n $route && $route_after == "$route" ]] &&
+        tmp_cache=$(mktemp "${cache_file}.XXXXXX" 2> /dev/null); then
+        printf '%s\n%s\n' "$route" "$external_ip" > "$tmp_cache"
         mv "$tmp_cache" "$cache_file" 2> /dev/null || rm -f "$tmp_cache"
     fi
 
