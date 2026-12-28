@@ -343,7 +343,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `vpn doctor`, `vpn list`, `vpn profiles` and `best-vpn-profile test` work from
-  a folder you can't read (#438). They stopped early, or failed without a word.
+  a folder you can't read (#438). They stopped early, failed without a word,
+  or wrongly said that no server was reachable.
 - The credentials file that the setup creates has only the two lines to fill
   in. The comment lines above them were read as the username and password.
   `vpn doctor` says when the example text is still there.

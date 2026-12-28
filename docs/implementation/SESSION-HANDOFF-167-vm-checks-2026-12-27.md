@@ -2,6 +2,7 @@
 
 **Date**: 2026-12-27
 **Issue**: #167 - AUR package (still open)
+**Branch**: none for the checks; this document is in PR #439
 **Tag**: `v1.1.0-rc.1` on `bd51da8`, a public pre-release on GitHub
 
 ## Completed Work
@@ -54,12 +55,38 @@ AUR.
   `kill -9` and left its interface behind. The tool kept trying meanwhile, and
   the second start worked.
 
+## Current Project State
+
+**Tests**: the release workflow ran the whole suite on the tagged commit: passed.
+
+### Agent Validation Status
+
+- No code changed in the checks. The fix they led to: #438's handoff.
+- [x] documentation-knowledge-manager: 3.8; its points are fixed.
+
 ## Next Session Priorities
 
-1. MACHINE-VALIDATION §18 on Doctor Hubert's machine (criterion 9).
-2. The `# Maintainer:` line, then the tag `v1.1.0` and the AUR: ask first.
+1. Merge PR #439 first: §18 builds the package from `master`.
+2. MACHINE-VALIDATION §18 on Doctor Hubert's machine (criterion 9).
+3. The `# Maintainer:` line, then the tag `v1.1.0` and the AUR: ask first.
 
 ## Startup Prompt for Next Session
 
 Read CLAUDE.md to understand our workflow, then continue Doctor Hubert's queue
 in SESSION_HANDOVER.md, from the first item not done.
+
+**Immediate priority**: merge PR #439 (#438) if it is still open, then #167's
+move on Doctor Hubert's own machine, when they say so
+**Context**: `v1.1.0-rc.1` is a pre-release; the machine checks passed; nothing
+is on the AUR
+**Reference docs**: SESSION_HANDOVER.md, MACHINE-VALIDATION §18
+**Ready state**: VPN up (WireGuard) and kill switch on: no live connects
+without asking
+
+**Expected scope**: the queue, with a handoff after each item
+
+## Key Reference Documents
+
+- `docs/implementation/PDR-AUR-PACKAGE-2026-12-27.md` (§8)
+- `docs/implementation/PRD-AUR-PACKAGE-2026-12-27.md` (criteria 7 to 9)
+- `docs/MACHINE-VALIDATION.md` (§18)
