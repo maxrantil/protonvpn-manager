@@ -329,7 +329,8 @@ cached_profile_paths() {
         rebuild_cache || {
             # Fallback: Direct find if cache rebuild fails
             root_for_user || echo -e "${BOLD_YELLOW}Cache unavailable, using direct scan${NC}" >&2
-            find "$LOCATIONS_DIR" -maxdepth 3 -xtype f \( -name "*.ovpn" -o -name "*.conf" \) 2> /dev/null | sort
+            # find fails from a folder the user can't read, after listing everything (#438)
+            { find "$LOCATIONS_DIR" -maxdepth 3 -xtype f \( -name "*.ovpn" -o -name "*.conf" \) 2> /dev/null || true; } | sort
             return 0
         }
     fi
@@ -341,7 +342,8 @@ cached_profile_paths() {
         rebuild_cache || {
             # Fallback: Direct find if cache rebuild fails
             root_for_user || echo -e "${BOLD_YELLOW}Cache metadata invalid, using direct scan${NC}" >&2
-            find "$LOCATIONS_DIR" -maxdepth 3 -xtype f \( -name "*.ovpn" -o -name "*.conf" \) 2> /dev/null | sort
+            # find fails from a folder the user can't read, after listing everything (#438)
+            { find "$LOCATIONS_DIR" -maxdepth 3 -xtype f \( -name "*.ovpn" -o -name "*.conf" \) 2> /dev/null || true; } | sort
             return 0
         }
     fi
