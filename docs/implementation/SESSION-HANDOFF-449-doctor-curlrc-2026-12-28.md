@@ -22,7 +22,8 @@ failed before the fix
 
 ### Agent Validation Status
 
-- [ ] security-validator
+- [x] security-validator: 4, from before its finding was fixed (the test missed
+  some ways to write a curl call); not scored again
 
 ## Next Session Priorities
 
