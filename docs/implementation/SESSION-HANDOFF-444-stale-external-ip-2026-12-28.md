@@ -9,8 +9,8 @@
 
 - `vpn status` uses the saved external IP only while traffic takes the route
   it was looked up over. `traffic_route` in `src/vpn-manager` identifies that
-  route: gateway, device, source address and the device's index. The index
-  tells two WireGuard servers apart, which have the same name and address here.
+  route: gateway, device, source address, and the index of that device and of
+  every VPN link. The index tells two WireGuard servers apart, which have the same name and address here.
 - An IP whose lookup was under way when the connection changed isn't saved.
   Without a known route the IP is looked up every time.
 - Clearing the file on connect and disconnect was considered. It misses a
@@ -21,14 +21,19 @@ OpenVPN with new credentials, then back to WireGuard.
 
 ## Current Project State
 
-**Tests**: ✅ `test_status_output.sh` 24/24, 6 of them failed before the fix.
+**Tests**: ✅ `test_status_output.sh` 26/26.
 The other scripts pass, some only when run alone. The smoke tests need an
 `install.sh` install, which this machine no longer has; CI runs them
 
 ### Agent Validation Status
 
-- [ ] code-quality-analyzer
-- [ ] security-validator
+- [x] code-quality-analyzer: 4
+- [x] security-validator: 4.5. Both scores are from before their findings were
+  fixed; not scored again
+
+Left as it was: two Wi-Fi networks with the same gateway and address count as
+one connection for 30 seconds (your own IP either way), and the answer from
+ipinfo.io isn't checked to be an IP address (older than this change).
 
 ## Next Session Priorities
 

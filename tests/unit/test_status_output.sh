@@ -92,13 +92,13 @@ check "show_status, connected: process, interface and uptime are still shown" ""
 IPT="$WORK/ip-cache"
 mkdir -p "$IPT/bin" "$IPT/cache"
 CACHE_FILE="$IPT/cache/external_ip.cache"
-# Fake ip: route_line and link_index describe the route traffic takes
+# Fake ip: route_line is the route traffic takes, links the interfaces
 cat > "$IPT/bin/ip" << 'EOF'
 #!/bin/bash
 d=$(dirname "$0")/..
 case " $* " in
     *" route get "*) [[ -s $d/route_line ]] || exit 2; cat "$d/route_line" ;;
-    *" link show "*) [[ -s $d/link_index ]] || exit 1; echo "$(cat "$d/link_index"): ${*: -1}: <UP> mtu 1420" ;;
+    *" link show "*) cat "$d/links" ;;
 esac
 EOF
 # Fake curl: counts lookups; "switch" makes the route change during one
@@ -114,7 +114,9 @@ chmod +x "$IPT/bin/ip" "$IPT/bin/curl"
 # on_route <route line> <interface index> <IP the lookup answers>
 on_route() {
     echo "$1" > "$IPT/route_line"
-    echo "$2" > "$IPT/link_index"
+    local dev=${1#* dev }
+    printf '%s: %s: <UP> mtu 1420\n' 1 lo 3 wlan0 7 veth1@if6 > "$IPT/links"
+    [[ $2 == 3 ]] || printf '%s: %s: <UP> mtu 1420\n' "$2" "${dev%% *}" >> "$IPT/links"
     echo "$3" > "$IPT/answer"
 }
 lookup() {
@@ -156,13 +158,31 @@ on_route "$HOME_NET" 3 198.51.100.9
 out=$(lookup)
 check "after a disconnect, or a tunnel that died: your own IP, not the VPN's" "out=$out" is "$out" 198.51.100.9
 
+# Connected during the lookup, then disconnected: the VPN's IP must not be
+# saved for the home network
 fresh_start
-on_route "$OVPN" 40 203.0.113.1
-echo "$HOME_NET" > "$IPT/switch"
+on_route "$HOME_NET" 3 203.0.113.2
+echo "$WG" > "$IPT/switch"
 lookup > /dev/null
-echo 198.51.100.9 > "$IPT/answer"
+on_route "$HOME_NET" 3 198.51.100.9
 out=$(lookup)
-check "a lookup during which the connection changed isn't saved" "out=$out" is "$out" 198.51.100.9
+check "a lookup during which the connection changed isn't saved" "out=$out" \
+    is "$out $([[ -e $IPT/switched ]] && echo switched)" "198.51.100.9 switched"
+
+# A fixed route for the probed address hides the change in the default route
+fresh_start
+on_route "$HOME_NET" 3 203.0.113.2
+echo '42: wgproton0: <UP> mtu 1420' >> "$IPT/links"
+lookup > /dev/null
+on_route "$HOME_NET" 3 198.51.100.9
+out=$(lookup)
+check "1.1.1.1 has its own route outside the VPN: a disconnect still counts" "out=$out" is "$out" 198.51.100.9
+
+fresh_start
+on_route "$OVPN" 40 $'{\n  "error": "rate limit"\n}'
+out="$(lookup)$(lookup)"
+check "an answer of several lines is saved and shown whole" "lookups=$(lookups)" \
+    is "$out $(lookups)" "$(cat "$IPT/answer")$(cat "$IPT/answer") 1"
 
 fresh_start
 on_route "$OVPN" 40 203.0.113.1
