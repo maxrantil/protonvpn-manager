@@ -101,6 +101,7 @@ W_KS_PASS=""         # the pass the kill switch state was read in
 W_KS=0               # that state (1 = on)
 TW_ARPING=""         # a trusted iputils arping, or empty (tw_find_arping)
 W_UPLINK_DOWN=0      # "down" seen since the last attempt started (#395)
+W_TRY_BY=0           # when the next try comes at the latest (tw_try_by)
 W_RETURN_SAID=0      # "the uplink works again" logged for this return
 W_LAST_ATTEMPT_AT=0  # uptime the last attempt (or the recovery) started
 W_LAST_ATTEMPT_END=0 # uptime the last attempt ended
@@ -248,6 +249,16 @@ tw_set_state() {
     fi
 }
 
+# W_TRY_BY: the uptime the next try comes at the latest. While the network
+# is down that is BACKOFF[-1] after the last attempt started, whatever the
+# backoff says (recover_attempt); it comes sooner when the network is back
+tw_try_by() {
+    W_TRY_BY=$W_NEXT_TRY
+    if ((W_RECOVERING)) && [[ $W_UPLINK_STATE == down ]] && ((W_LAST_ATTEMPT_AT + BACKOFF[-1] > W_TRY_BY)); then
+        W_TRY_BY=$((W_LAST_ATTEMPT_AT + BACKOFF[-1]))
+    fi
+}
+
 # The state vpn status reads (PDR D6), written with builtins only (a pass
 # that changes nothing starts no process). A short file in a root-only
 # directory: the reader takes it whole or reads it again.
@@ -255,7 +266,8 @@ tw_write_state() {
     [[ -n $W_STATE ]] || return 0
     local now next=""
     printf -v now '%(%s)T' -1
-    ((W_NEXT_TRY > W_NOW)) && next=$((now + W_NEXT_TRY - W_NOW))
+    tw_try_by
+    ((W_TRY_BY > W_NOW)) && next=$((now + W_TRY_BY - W_NOW))
     printf 'version=1\nstate=%s\nsince=%s\nattempt=%s\nnext=%s\nsession=%s\nupdated=%s\n' \
         "$W_STATE" "${W_SINCE:-$now}" "$W_ATTEMPT" "$next" "$W_STARTED" "$W_NOW" > "$STATE_FILE" 2> /dev/null || true
 }
@@ -821,13 +833,14 @@ recover_attempt() {
             ;;
         *)
             delay=${BACKOFF[W_BACKOFF_IDX]:-${BACKOFF[-1]}}
+            W_NEXT_TRY=$((W_NOW + delay))
             if [[ $post == down ]]; then
-                tw_log INFO "attempt $W_ATTEMPT failed with no network; next try in $delay s (the backoff is kept)"
+                tw_try_by
+                tw_log INFO "attempt $W_ATTEMPT failed with no network; next try when the network is back, at the latest in about $((W_TRY_BY - W_NOW)) s (the backoff is kept)"
             else
                 ((W_BACKOFF_IDX < ${#BACKOFF[@]} - 1)) && W_BACKOFF_IDX=$((W_BACKOFF_IDX + 1))
                 tw_log INFO "attempt $W_ATTEMPT failed; next try in $delay s"
             fi
-            W_NEXT_TRY=$((W_NOW + delay))
             ;;
     esac
     if [[ $ks == off && $W_ATTEMPT -eq 1 && $rc -ne 0 && $rc -ne 75 ]]; then
