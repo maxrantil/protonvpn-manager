@@ -13,13 +13,20 @@
   if the tag is made on another day.
 - #451: after an attempt that failed with no network, the watcher's log
   promised a try in 60 s. It now says that the next try comes when the network
-  is back, and at the latest after how many seconds. The timing is unchanged.
+  is back, and at the latest after about how many seconds. `vpn status`, which
+  showed the same 60 s with the kill switch off, now shows that latest time.
+  The timing of the tries is unchanged. PDR-UPLINK-RETRY keeps the old words.
   No changelog entry: the message is not in a full release yet.
 
 ## Current Project State
 
-**Tests**: `test_tunnel_watch.sh` passes; its two checks of the message failed
-before the fix. CI runs the whole suite.
+**Tests**: `test_tunnel_watch.sh` passes; its four checks of the message and of
+the time in `vpn status` failed before the fix. CI runs the whole suite.
+
+### Agent Validation Status
+
+- [x] code-quality-analyzer: 4, from before its findings were fixed (`vpn
+  status`, "about", a missing test); not scored again
 
 **Installed on Doctor Hubert's machine**: package `0.0.0-3` (`fb7e9c0`),
 without #451. The VPN (WireGuard SE-174) and the kill switch are on.
