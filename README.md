@@ -45,13 +45,15 @@ This project follows the Unix philosophy: **"Do one thing and do it right."** It
 
 ## Installation
 
-### From the AUR
+### As a Package
 
-Not published yet (#167). Once it is, on Artix Linux, with your AUR
-helper:
+The package isn't on the AUR yet (#167). Until it is, build it on Artix Linux
+from the published release, as your own user (needs `git` and `base-devel`):
 
 ```bash
-yay -S protonvpn-manager
+git clone https://github.com/maxrantil/protonvpn-manager.git
+cd protonvpn-manager/packaging/aur
+makepkg -si         # builds the package and installs it with pacman
 vpn setup           # DNS and the settings, as your own user
 ```
 
@@ -69,9 +71,9 @@ unzip ~/Downloads/<file>.zip -d ~/.config/vpn/locations/
 Put your OpenVPN / IKEv2 username on line 1 and password on line 2 of
 `~/.config/vpn/vpn-credentials.txt`. `vpn doctor` says what is still missing.
 
-- **Updating:** with your AUR helper (`yay -Syu`). A running VPN stays up.
-  `vpn` uses the new version at once; the watcher for lost connections from
-  the next connect.
+- **Updating:** run `git pull` and `makepkg -si` in `packaging/aur` again. A
+  running VPN stays up. `vpn` uses the new version at once; the watcher for
+  lost connections from the next connect.
 - **Optional hooks:** `vpn setup --enable reconnect` brings a lost VPN back
   (NetworkManager); `vpn setup --enable sleep` disconnects before a suspend
   (elogind). To reconnect, both need `vpn config auto-reconnect on` and the
@@ -247,8 +249,8 @@ vpn setup --disable reconnect  # and off again
 
 #### Moving from install.sh to the package
 
-There is no published package yet (#167). Once it is installed next to a copy
-from `install.sh`, plain `vpn` still runs that copy. With the VPN off, remove it
+Once the [package](#as-a-package) is installed next to a copy from
+`install.sh`, plain `vpn` still runs that copy. With the VPN off, remove it
 with the package's command:
 
 ```bash
