@@ -775,7 +775,7 @@ recover_attempt() {
         tw_log INFO "recovering after a server route restore; not reconnecting now"
         return 0
     fi
-    local ks=off rc=0 post="" delay
+    local ks=off rc=0 post="" delay latest
     local down_before=$W_UPLINK_DOWN at_before=$W_LAST_ATTEMPT_AT end_before=$W_LAST_ATTEMPT_END
     tw_uplink_note
     if [[ $W_UPLINK_STATE == down ]] && ((W_NOW - W_LAST_ATTEMPT_AT < BACKOFF[-1])); then
@@ -822,7 +822,10 @@ recover_attempt() {
         *)
             delay=${BACKOFF[W_BACKOFF_IDX]:-${BACKOFF[-1]}}
             if [[ $post == down ]]; then
-                tw_log INFO "attempt $W_ATTEMPT failed with no network; next try in $delay s (the backoff is kept)"
+                # While it stays down, the skip above holds the try until then
+                latest=$((W_LAST_ATTEMPT_AT + BACKOFF[-1] - W_NOW))
+                ((latest >= delay)) || latest=$delay
+                tw_log INFO "attempt $W_ATTEMPT failed with no network; next try when the network is back, at the latest in $latest s (the backoff is kept)"
             else
                 ((W_BACKOFF_IDX < ${#BACKOFF[@]} - 1)) && W_BACKOFF_IDX=$((W_BACKOFF_IDX + 1))
                 tw_log INFO "attempt $W_ATTEMPT failed; next try in $delay s"

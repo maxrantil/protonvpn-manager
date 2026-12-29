@@ -306,6 +306,8 @@ recover() {
             trace "reconnect state=$W_STATE"
             # The uplink changes during the attempt
             [[ ! -e $W/uplink_after ]] || command cp -f "$W/uplink_after" "$W/uplink"
+            # The clock when the attempt ends
+            [[ ! -e $W/uptime_after ]] || command cp -f "$W/uptime_after" "$W/uptime"
             return "$rc"
         }
         attempt() { echo "$1.00 0.00" > "$W/uptime"; tw_now; recover_attempt; echo "$1:$W_ACTION:$W_STATE:att=$W_ATTEMPT:next=$W_NEXT_TRY"; }
@@ -1007,7 +1009,14 @@ out=$(recover "$W" 'W_LAST_ATTEMPT_AT=100; attempt 100; attempt 385; attempt 400
 check "safety: while down, an attempt still runs once 300 s have passed since the last" "$out" \
     bash -c '[[ $0 == *"385:none:not-passing:att=0:"* && $0 == *"400:none:fallback:att=1:next=460"* ]]' "$out"
 check "safety: that attempt failing with no network keeps the backoff" "$out $(cat "$W/trace")" \
-    bash -c '[[ $0 == *"idx=0"* ]] && grep -q "attempt 1 failed with no network; next try in 60 s (the backoff is kept)" "$1"' "$out" "$W/trace"
+    bash -c '[[ $0 == *"idx=0"* ]] && grep -q "attempt 1 failed with no network; next try when the network is back, at the latest in 300 s (the backoff is kept)" "$1"' "$out" "$W/trace"
+
+W=$(new_world)
+echo down > "$W/uplink_after"
+echo "140.00 0.00" > "$W/uptime_after"
+out=$(recover "$W" 'attempt 100; rm -f "$W/uptime_after"; attempt 395; attempt 400')
+check "no-network failure: the time it names counts from the attempt's start, and is when the next one runs" "$out $(cat "$W/trace")" \
+    bash -c '[[ $0 == *"395:none:fallback:att=1:"* && $0 == *"400:none:fallback:att=2:"* ]] && grep -q "attempt 1 failed with no network; next try when the network is back, at the latest in 260 s" "$1"' "$out" "$W/trace"
 
 W=$(new_world)
 echo down > "$W/uplink_after"
