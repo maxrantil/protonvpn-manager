@@ -985,8 +985,8 @@ PRD-AUR-PACKAGE success criterion 9: moving from `install.sh` to the package.
 Do this after the checks in a virtual machine (criteria 7 and 8; PDR §8 says
 how). Steps 2 to 4 need the VPN and the kill switch off.
 
-1. [ ] Note what is on now: `vpn setup --status` and `vpn status`.
-2. [ ] `vpn disconnect`, then build and install the package:
+1. [x] Note what is on now: `vpn setup --status` and `vpn status`.
+2. [x] `vpn disconnect`, then build and install the package:
 
    ```bash
    git switch master && git pull
@@ -995,21 +995,38 @@ how). Steps 2 to 4 need the VPN and the kill switch off.
    ```
 
    It names the old copy in `/usr/local` and the command that removes it.
-3. [ ] `/usr/bin/vpn doctor` warns about the old copies, and about a sudo rule
+3. [x] `/usr/bin/vpn doctor` warns about the old copies, and about a sudo rule
    that still names `/usr/local`, if you have one.
-4. [ ] `/usr/bin/vpn setup --remove-old`, then `hash -r`. `command -v vpn` is
+4. [x] `/usr/bin/vpn setup --remove-old`, then `hash -r`. `command -v vpn` is
    `/usr/bin/vpn`, and `vpn setup --status` shows what was on in step 1. Your
    own scripts that call `/usr/local/bin/vpn-...` need the `vpn` command
    instead (README, "Moving from install.sh to the package").
-5. [ ] `vpn connect <country>` with OpenVPN. Then `vpn disconnect` and
+5. [x] `vpn connect <country>` with OpenVPN. Then `vpn disconnect` and
    `vpn custom <WireGuard profile>`. Both times the external IP and DNS are the VPN's, `vpn doctor` finds no problem.
-6. [ ] With the VPN up, suspend and resume: the connection comes back (§11).
-7. [ ] With the VPN and the kill switch on, `sudo pacman -R protonvpn-manager`
+6. [x] With the VPN up, suspend and resume: the connection comes back (§11).
+7. [x] With the VPN and the kill switch on, `sudo pacman -R protonvpn-manager`
    refuses and names what to run; the VPN stays up. After `vpn disconnect` it
    works, and the internet and DNS are your network's own.
 8. [ ] `./install.sh` puts the checkout's version back, if you want that. The
    reconnect and sleep hooks are gone then: install the ones step 1 showed as
    on again by hand.
+
+> **2026-12-28 and 2026-12-29** (Artix, elogind, phone hotspot): steps 1 to 7
+> passed; step 8 was not run.
+>
+> - Steps 1 to 4: all 25 old files handled, the setup as before. Two of the
+>   user's own scripts called the removed `/usr/local/bin/vpn-kill-switch`;
+>   they use `vpn kill-switch is-enabled` now (#441).
+> - Step 5: OpenVPN se-45, then WireGuard SE-174. `vpn status` could show the
+>   previous connection's external IP: fixed (#444).
+> - Step 6: after a 12-hour suspend with the kill switch on, WireGuard was
+>   back about 10 s after the resume, with no command typed. A timed 90 s
+>   suspend the same morning proved nothing: the hotspot was gone for
+>   18 minutes, and the VPN was then connected by hand.
+> - Step 7: refused with the VPN and the kill switch on, and the VPN stayed
+>   up. It worked after `vpn disconnect`: the network's own internet and DNS,
+>   nothing left in `/etc`, the files in `~/.config/vpn` unchanged. Installed
+>   again, `vpn setup --status` was as before.
 
 ## Running the test suite on this machine
 
