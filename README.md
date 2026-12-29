@@ -72,8 +72,8 @@ Put your OpenVPN / IKEv2 username on line 1 and password on line 2 of
 `~/.config/vpn/vpn-credentials.txt`. `vpn doctor` says what is still missing.
 
 - **Updating:** run `git pull` and `makepkg -si` in `packaging/aur` again. A
-  running VPN stays up. `vpn` uses the new version at once; the watcher for lost connections from
-  the next connect.
+  running VPN stays up. `vpn` uses the new version at once; the watcher for
+  lost connections from the next connect.
 - **Optional hooks:** `vpn setup --enable reconnect` brings a lost VPN back
   (NetworkManager); `vpn setup --enable sleep` disconnects before a suspend
   (elogind). To reconnect, both need `vpn config auto-reconnect on` and the
@@ -249,7 +249,8 @@ vpn setup --disable reconnect  # and off again
 
 #### Moving from install.sh to the package
 
-Once the [package](#as-a-package) is installed next to a copy from `install.sh`, plain `vpn` still runs that copy. With the VPN off, remove it
+Once the [package](#as-a-package) is installed next to a copy from
+`install.sh`, plain `vpn` still runs that copy. With the VPN off, remove it
 with the package's command:
 
 ```bash
