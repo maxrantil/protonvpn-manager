@@ -448,7 +448,9 @@ show_watch_state() {
         fi
         return 0
     fi
+    # 0: none of the watcher's own yet (another reconnect holds the lock)
     attempt=${WATCH_STATE[attempt]:-0}
+    [[ $attempt != 0 ]] || attempt=""
     [[ -n ${WATCH_STATE[since]:-} ]] && printf -v since '%(%H:%M)T' "${WATCH_STATE[since]}"
     [[ -n ${WATCH_STATE[next]:-} ]] && printf -v next '%(%H:%M)T' "${WATCH_STATE[next]}"
     case ${WATCH_STATE[state]:-} in
@@ -464,17 +466,17 @@ show_watch_state() {
             ;;
         reconnecting)
             if [[ $mode == accessible ]]; then
-                echo "  Status: reconnecting, attempt $attempt. The kill switch blocks all traffic until the VPN is back."
+                echo "  Status: reconnecting${attempt:+, attempt $attempt}. The kill switch blocks all traffic until the VPN is back."
             else
-                echo -e "${YELLOW}${BOLD}[WARN]${NC} ${YELLOW}⚠ VPN Status: RECONNECTING (attempt $attempt; the kill switch blocks traffic until the VPN is back)${NC}"
+                echo -e "${YELLOW}${BOLD}[WARN]${NC} ${YELLOW}⚠ VPN Status: RECONNECTING (${attempt:+attempt $attempt; }the kill switch blocks traffic until the VPN is back)${NC}"
             fi
             ;;
         fallback)
             uplink=$(uplink_device)
             if [[ $mode == accessible ]]; then
-                echo "  Warning: the VPN is not connected and your traffic is NOT protected. It bypasses the VPN through ${uplink:-the network connection}. Reconnecting, attempt $attempt${next:+; next try at $next}."
+                echo "  Warning: the VPN is not connected and your traffic is NOT protected. It bypasses the VPN through ${uplink:-the network connection}. Reconnecting${attempt:+, attempt $attempt}${next:+; next try at $next}."
             else
-                echo -e "${RED}${BOLD}[ERROR]${NC} ${RED}✗ VPN Status: NOT CONNECTED, traffic NOT protected: it bypasses the VPN through ${uplink:-the network connection} (reconnecting, attempt $attempt${next:+, next try at $next})${NC}"
+                echo -e "${RED}${BOLD}[ERROR]${NC} ${RED}✗ VPN Status: NOT CONNECTED, traffic NOT protected: it bypasses the VPN through ${uplink:-the network connection} (reconnecting${attempt:+, attempt $attempt}${next:+, next try at $next})${NC}"
             fi
             ;;
     esac

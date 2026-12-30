@@ -800,6 +800,10 @@ recover_attempt() {
         ((down_before == 0)) || tw_uplink_returned
         W_UPLINK_DOWN=0
     fi
+    # Counted before the state is written: vpn status reads it while the
+    # attempt runs (#455)
+    W_ATTEMPT=$((W_ATTEMPT + 1))
+    W_LAST_ATTEMPT_AT=$W_NOW
     if tw_kill_switch_enabled; then
         ks=on
         tw_kill_switch_refresh || tw_log WARN "the kill switch refresh failed; reconnecting anyway"
@@ -807,8 +811,7 @@ recover_attempt() {
     else
         tw_set_state fallback
     fi
-    W_ATTEMPT=$((W_ATTEMPT + 1))
-    W_LAST_ATTEMPT_AT=$W_NOW
+    tw_write_state # Also when the state is the same as before
     tw_reconnect || rc=$?
     # Right after a failure, before the clock moves on: did the network go?
     if [[ $rc != 0 && $rc != 75 ]]; then

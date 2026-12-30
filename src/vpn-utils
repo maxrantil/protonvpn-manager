@@ -567,6 +567,15 @@ vpn_dns_state() {
         esac
     fi
 
+    # Reconnecting behind the kill switch: nothing gets out, and the reconnect
+    # turns the guard on itself. "vpn cleanup" would end the reconnect and
+    # turn the kill switch off (#455)
+    if declare -F watch_state_current > /dev/null && watch_state_current &&
+        [[ ${WATCH_STATE[state]:-} == reconnecting ]] &&
+        "$kill_switch" is-enabled > /dev/null 2>&1; then
+        return 0
+    fi
+
     if [[ $running != yes ]]; then
         # OpenVPN died without cleaning up (kill -9, a crash). With
         # persist-tun its tunnel, and often its 0/1 + 128/1 routes, stay:
@@ -1331,6 +1340,10 @@ WATCH_PID_FILE="${VPN_TUNNEL_WATCH_PID:-/run/protonvpn-manager-watch/pid}"
 # A watcher refreshes `updated` every pass (15 s): older than this, it is
 # not running
 WATCH_STALE_AFTER=45
+# ...except during a reconnect attempt, which takes minutes and writes
+# nothing (#455): then its process must run, and this is the limit (the
+# watcher's TAKEOVER_WINDOW)
+WATCH_ATTEMPT_MAX=600
 declare -gA WATCH_STATE=()
 
 # Read the state file into WATCH_STATE. It counts only when it is a
@@ -1381,20 +1394,25 @@ watch_state_parse() {
 
 # Is the watcher's state current? Loads it, then: not "stopped" or "off"
 # (a watcher that ended; "off" is shown from the user's setting), refreshed
-# within WATCH_STALE_AFTER seconds of /proc/uptime, and, given a session
+# within WATCH_STALE_AFTER seconds of /proc/uptime (WATCH_ATTEMPT_MAX while
+# recovering, if the watcher's process runs), and, given a session
 # (its record's started= value), for that session. While the watcher is
 # recovering (reconnecting, fallback) its state is about the session it is
 # replacing: the reconnect's new session is not compared (#383).
 # Args: $1 = the current session's started value, or "" (no session)
 watch_state_current() {
-    local started=${1:-} up=""
+    local started=${1:-} up="" limit=$WATCH_STALE_AFTER recovering=""
     watch_state_load || return 1
+    [[ ${WATCH_STATE[state]} != reconnecting && ${WATCH_STATE[state]} != fallback ]] || recovering=1
     [[ ${WATCH_STATE[state]} != stopped && ${WATCH_STATE[state]} != off ]] || return 1
     read -r up _ < "$WATCH_UPTIME_FILE" 2> /dev/null || return 1
     up=${up%.*}
     [[ $up =~ ^[0-9]+$ ]] || return 1
-    ((up - WATCH_STATE[updated] <= WATCH_STALE_AFTER && WATCH_STATE[updated] <= up + 5)) || return 1
-    [[ -z $started || ${WATCH_STATE[state]} == reconnecting || ${WATCH_STATE[state]} == fallback ||
+    if [[ -n $recovering ]] && ((up - WATCH_STATE[updated] > WATCH_STALE_AFTER)) && watch_running; then
+        limit=$WATCH_ATTEMPT_MAX
+    fi
+    ((up - WATCH_STATE[updated] <= limit && WATCH_STATE[updated] <= up + 5)) || return 1
+    [[ -z $started || -n $recovering ||
         ${WATCH_STATE[session]:-} == "$started" ]]
 }
 

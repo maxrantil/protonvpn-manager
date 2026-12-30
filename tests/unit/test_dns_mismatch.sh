@@ -84,10 +84,12 @@ cat > "$FAKES/sudo" << 'EOF'
 echo "sudo:$*" >> "$CALLS"
 exit 1
 EOF
-# The kill switch's `dns-guard status`: prints $RC/guard_out, exits $RC/guard_rc
+# The kill switch's `dns-guard status`: prints $RC/guard_out, exits
+# $RC/guard_rc; `is-enabled` exits $RC/ks_rc
 cat > "$KS_DIR/vpn-kill-switch" << 'EOF'
 #!/bin/bash
 echo "kill-switch:$*" >> "$CALLS"
+[[ "$*" != is-enabled ]] || exit "$(cat "$RC/ks_rc")"
 [[ "$*" == "dns-guard status" ]] || exit 1
 cat "$RC/guard_out"
 exit "$(cat "$RC/guard_rc")"
@@ -132,6 +134,7 @@ guard() {
 in_sandbox() {
     env -i HOME="$WORK_DIR/home" PATH="$SANDBOX_PATH" RC="$RC" CALLS="$CALLS" \
         VPN_RESOLV_CONF="$RESOLV" VPN_CONFIG_DIR="$CONF_DIR" VPN_DIR="$KS_DIR" \
+        VPN_WATCH_STATE_FILE="$RC/no-watch-state" VPN_TUNNEL_WATCH_PID="$RC/no-watch.pid" \
         "$BASH" -c 'set -euo pipefail; source "$1"; shift; eval "$1"' _ "$SRC_DIR/vpn-utils" "$1"
 }
 
@@ -393,6 +396,49 @@ test_state_disconnected_ok() {
     report $? "disconnected, guard off: no warnings (the mismatch is not checked)" "rc=$RC_ out=$OUT"
 }
 
+# The dead-peer watcher reconnects behind the kill switch (#455): nothing
+# gets out, and the reconnect sets DNS up itself.
+# reconnect_state <yes|no running> <watcher state> <is-enabled exit code>
+reconnect_state() {
+    echo "$3" > "$RC/ks_rc"
+    OUT=$(in_sandbox "watch_state_current() { WATCH_STATE=([state]=$2); }
+        vpn_dns_state $1; echo \"guard=\$VPN_DNS_GUARD\"; for w in \"\${VPN_DNS_WARNINGS[@]}\"; do echo \"warn=\$w\"; done" 2>&1) && RC_=0 || RC_=$?
+}
+
+test_state_reconnecting() {
+    reset_dns
+    guard off 1
+    reconnect_state yes reconnecting 0
+    [[ $RC_ -eq 0 && $OUT == "guard=off" ]]
+    report $? "reconnecting, kill switch on, guard off: no advice" "rc=$RC_ out=$OUT"
+    guard "on (IPv4 only)" 2
+    reconnect_state yes reconnecting 0
+    [[ $OUT == "guard=on (IPv4 only)" ]]
+    report $? "reconnecting, kill switch on, guard incomplete: no advice" "$OUT"
+    touch "$RC/tun0" "$RC/vpn_routes"
+    reconnect_state no reconnecting 0
+    [[ $OUT != *"vpn cleanup"* ]]
+    report $? "reconnecting, kill switch on, old tunnel: no 'vpn cleanup' (it would end the reconnect)" "$OUT"
+    rm -f "$RC/tun0" "$RC/vpn_routes"
+    guard on 0
+    reconnect_state no reconnecting 0
+    [[ $OUT == "guard=on" ]]
+    report $? "reconnecting, kill switch on, old guard: no 'vpn cleanup'" "$OUT"
+    guard off 1
+    local rc
+    for rc in 1 2; do
+        reconnect_state yes reconnecting "$rc"
+        [[ $OUT == *"warn=DNS guard is off while connected"* ]]
+        report $? "reconnecting, kill switch not known to be on (is-enabled $rc): warns" "$OUT"
+    done
+    local st
+    for st in connected not-passing fallback; do
+        reconnect_state yes "$st" 0
+        [[ $OUT == *"warn=DNS guard is off while connected"* ]]
+        report $? "watcher state $st, guard off: warns" "$OUT"
+    done
+}
+
 # ---------------------------------------------------------------------------
 # vpn status: the lines it prints (show_dns_state, extracted from vpn-manager)
 # ---------------------------------------------------------------------------
@@ -454,6 +500,7 @@ test_state_unknown
 test_state_leftover
 test_state_crashed_tunnel
 test_state_disconnected_ok
+test_state_reconnecting
 test_status_lines
 
 echo ""
