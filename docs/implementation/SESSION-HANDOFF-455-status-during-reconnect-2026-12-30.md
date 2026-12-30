@@ -38,6 +38,9 @@ tried on a live connection. CI runs the whole suite.
 - [x] security-validator: 3 (the kill switch turned off meanwhile, LAN DNS, one
   half on, a password prompt); all fixed.
   Second review 3.5 (the DNS exception not named, only the jump checked); fixed
+  Third review 4, low findings only, left as they are: a rule someone adds by
+  hand inside the kill switch's own chain isn't noticed; a VPN server on port 53
+  is described as "DNS to your router"
 - [x] code-quality-analyzer: 3.5 (the password prompt, a next try shown during
   an attempt); fixed, not scored again
 
