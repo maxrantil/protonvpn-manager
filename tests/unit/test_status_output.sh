@@ -54,6 +54,7 @@ run_status() {
         get_vpn_gateway() { echo 10.96.0.1; }
         get_cached_external_ip() { echo 203.0.113.7; }
         show_dns_state() { echo "  DNS guard: on"; }
+        show_watch_state() { :; }
         count_tunnels() { echo 1; }
         log_message() { :; }
         notify_event() { echo "NOTIFY: $*" >> "$WORK/notify"; }

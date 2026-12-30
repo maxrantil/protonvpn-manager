@@ -424,8 +424,10 @@ show_dns_state() {
 # older than the watcher, nothing is shown.
 # Args: $1 = plain | accessible, $2 = yes when this tool's VPN (OpenVPN or
 # WireGuard) runs
+# Returns 1 when the watcher says that the tunnel passes no traffic: its line
+# then replaces "connected" (#457)
 show_watch_state() {
-    local mode=$1 openvpn=$2 started="" since="" next="" uplink attempt blocks=0 except=""
+    local mode=$1 openvpn=$2 started="" since="" next="" uplink attempt blocks=0 except="" lead
     declare -F watch_state_current > /dev/null || return 0
     if [[ $openvpn == yes ]]; then
         if [[ $(get_config_value DEAD_PEER_RECOVERY true) == false ]]; then
@@ -459,9 +461,9 @@ show_watch_state() {
             ;;
         not-passing)
             if [[ $mode == accessible ]]; then
-                echo "  Warning: connected, but the tunnel has passed no traffic since $since. If this goes on, the VPN is reconnected."
+                echo "  Status: the VPN tunnel has passed no traffic since $since. If this goes on, the VPN is reconnected."
             else
-                echo -e "${YELLOW}${BOLD}[WARN]${NC} ${YELLOW}⚠ VPN Status: CONNECTED, NOT PASSING TRAFFIC (since $since)${NC}"
+                echo -e "${YELLOW}${BOLD}[WARN]${NC} ${YELLOW}⚠ VPN Status: NOT PASSING TRAFFIC (since $since)${NC}"
             fi
             ;;
         reconnecting)
@@ -473,7 +475,7 @@ show_watch_state() {
                 except=", except DNS to your router,"
             fi
             if [[ $blocks == 1 && $mode == accessible ]]; then
-                echo "  Warning: your traffic is NOT protected: the kill switch doesn't block all traffic. Reconnecting${attempt:+, attempt $attempt}."
+                echo "  Status: reconnecting${attempt:+, attempt $attempt}. Your traffic is NOT protected: the kill switch doesn't block all traffic."
             elif [[ $blocks == 1 ]]; then
                 echo -e "${RED}${BOLD}[ERROR]${NC} ${RED}✗ VPN Status: RECONNECTING, traffic NOT protected: the kill switch doesn't block all traffic${attempt:+ (attempt $attempt)}${NC}"
             elif [[ $blocks != 0 && $mode == accessible ]]; then
@@ -489,12 +491,15 @@ show_watch_state() {
         fallback)
             uplink=$(uplink_device)
             if [[ $mode == accessible ]]; then
-                echo "  Warning: the VPN is not connected and your traffic is NOT protected. It bypasses the VPN through ${uplink:-the network connection}. Reconnecting${attempt:+, attempt $attempt}${next:+; next try at $next}."
+                # With no VPN running, "Status: Disconnected" is above it
+                [[ $openvpn == yes ]] && lead="Status: not connected, and" || lead="Warning:"
+                echo "  $lead your traffic is NOT protected. It bypasses the VPN through ${uplink:-the network connection}. Reconnecting${attempt:+, attempt $attempt}${next:+; next try at $next}."
             else
                 echo -e "${RED}${BOLD}[ERROR]${NC} ${RED}✗ VPN Status: NOT CONNECTED, traffic NOT protected: it bypasses the VPN through ${uplink:-the network connection} (reconnecting${attempt:+, attempt $attempt}${next:+, next try at $next})${NC}"
             fi
             ;;
     esac
+    [[ ${WATCH_STATE[state]:-} == connected ]]
 }
 
 # `vpn status`: connection, interface, addresses, DNS state, kill switch
@@ -522,11 +527,17 @@ show_status() {
         echo
     fi
 
-    local running=no
+    # dead: the VPN runs, but the watcher says it passes no traffic
+    local running=no dead="" watch=""
     if wireguard_session_up; then
         running=yes
-        show_wireguard_status
-        show_watch_state plain yes
+        watch=$(show_watch_state plain yes) || dead=yes
+        if [[ -n $dead ]]; then
+            show_wireguard_status "$watch"
+        else
+            show_wireguard_status
+            [[ -z $watch ]] || printf '%s\n' "$watch"
+        fi
     elif is_vpn_running; then
         running=yes
         local pid interface external_ip
@@ -536,7 +547,11 @@ show_status() {
         # Log credential status for audit (helps with credential validation testing)
         log_message "Connection status check: credential auth validated" "$VPN_LOG_FILE"
 
-        if [[ -n $interface ]]; then
+        watch=$(show_watch_state plain yes) || dead=yes
+        if [[ -n $interface && -n $dead ]]; then
+            printf '%s\n' "$watch"
+            watch=""
+        elif [[ -n $interface ]]; then
             echo -e "${GREEN}${BOLD}[OK]${NC} ${GREEN}✓ VPN Status: CONNECTED${NC}"
         else
             echo -e "${YELLOW}${BOLD}[WARN]${NC} ${YELLOW}⚠ VPN Status: NO TUNNEL${NC}"
@@ -563,7 +578,7 @@ show_status() {
         if [[ -n $uptime ]]; then
             echo -e "  Uptime: $uptime"
         fi
-        show_watch_state plain yes
+        [[ -z $watch ]] || printf '%s\n' "$watch"
     else
         echo -e "${RED}${BOLD}[ERROR]${NC} ${RED}✗ VPN Status: DISCONNECTED${NC}"
 
@@ -571,7 +586,7 @@ show_status() {
             echo -e "${YELLOW}  Warning: Stale PID file exists${NC}"
         fi
         # A dead peer being recovered: no OpenVPN runs while it retries
-        show_watch_state plain no
+        show_watch_state plain no || true
     fi
 
     echo
@@ -592,7 +607,9 @@ show_status() {
     echo -n "  External IP: "
     external_ip=$(get_cached_external_ip)
     echo "$external_ip"
-    if [[ $running == yes ]]; then
+    if [[ -n $dead ]]; then
+        notify_event "status_check" "NO TRAFFIC THROUGH THE VPN" "$external_ip"
+    elif [[ $running == yes ]]; then
         notify_event "connection_established" "VPN" "$external_ip"
     else
         notify_event "status_check" "DISCONNECTED" "$external_ip"
@@ -608,9 +625,14 @@ wireguard_session_up() {
 
 # The WireGuard lines of `vpn status`: interface, address, server and the
 # last handshake (read as root; none yet means no traffic got through)
+# Args: $1 = the status line to show instead of "connected" (optional)
 show_wireguard_status() {
     local ip age
-    echo -e "${GREEN}${BOLD}[OK]${NC} ${GREEN}✓ VPN Status: CONNECTED (WireGuard)${NC}"
+    if [[ -n ${1:-} ]]; then
+        printf '%s\n' "$1"
+    else
+        echo -e "${GREEN}${BOLD}[OK]${NC} ${GREEN}✓ VPN Status: CONNECTED (WireGuard)${NC}"
+    fi
     echo -e "  Interface: wgproton0"
     ip=$(get_interface_ip wgproton0)
     [[ -n $ip ]] && echo -e "  VPN IP: $ip"
@@ -1216,11 +1238,18 @@ show_status_accessible() {
     echo
     echo "Connection Information:"
 
-    local running=no
+    # dead: the VPN runs, but the watcher says it passes no traffic
+    local running=no dead="" watch=""
     if wireguard_session_up; then
         running=yes
         local wg_ip wg_age
-        echo "  Status: Connected (WireGuard)"
+        watch=$(show_watch_state accessible yes) || dead=yes
+        if [[ -n $dead ]]; then
+            printf '%s\n' "$watch"
+            watch=""
+        else
+            echo "  Status: Connected (WireGuard)"
+        fi
         echo "  Network Interface: wgproton0"
         wg_ip=$(get_interface_ip wgproton0)
         [[ -n $wg_ip ]] && echo "  VPN IP Address: $wg_ip"
@@ -1231,14 +1260,18 @@ show_status_accessible() {
         else
             echo "  Last handshake: none. No traffic got through: the key may be expired, or UDP blocked."
         fi
-        show_watch_state accessible yes
+        [[ -z $watch ]] || printf '%s\n' "$watch"
     elif is_vpn_running; then
         running=yes
         local pid interface vpn_ip uptime
         pid=$(get_vpn_pid)
         interface=$(get_vpn_interface)
 
-        if [[ -n $interface ]]; then
+        watch=$(show_watch_state accessible yes) || dead=yes
+        if [[ -n $interface && -n $dead ]]; then
+            printf '%s\n' "$watch"
+            watch=""
+        elif [[ -n $interface ]]; then
             echo "  Status: Connected"
         else
             echo "  Status: No tunnel"
@@ -1255,10 +1288,10 @@ show_status_accessible() {
 
         uptime=$(ps -o etime= -p "$pid" 2> /dev/null | tr -d ' ' || true)
         [[ -n $uptime ]] && echo "  Connection Duration: $uptime"
-        show_watch_state accessible yes
+        [[ -z $watch ]] || printf '%s\n' "$watch"
     else
         echo "  Status: Disconnected"
-        show_watch_state accessible no
+        show_watch_state accessible no || true
     fi
 
     echo

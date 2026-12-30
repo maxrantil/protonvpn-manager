@@ -1391,10 +1391,11 @@ session (#390). It is on by default and needs no kill switch and no
   notification when a session bus is available.
 - **Kill switch on:** traffic stays blocked until the VPN is back.
 
-`vpn status` shows the watcher's state under the connection lines:
+`vpn status` shows the watcher's state. When the tunnel passes no traffic, this
+is the status line, in place of `CONNECTED`:
 
 - `Dead-peer recovery: watching`
-- `CONNECTED, NOT PASSING TRAFFIC (since 14:02)`
+- `NOT PASSING TRAFFIC (since 14:02)`
 - `RECONNECTING (attempt 2; the kill switch blocks traffic until the VPN is back)`
 - `RECONNECTING, traffic NOT protected: the kill switch doesn't block all traffic (attempt 2)`,
   when it was turned off meanwhile
