@@ -911,12 +911,14 @@ ipv6_guard_is_on() {
 emergency_disable() {
     echo -e "${RED}Emergency kill switch disable...${NC}"
 
-    # Try to disable without privilege check (best effort)
-    sudo iptables -D OUTPUT -j "$CHAIN_NAME" 2> /dev/null || true
+    # Try to disable without privilege check (best effort). Every jump goes:
+    # an interrupted run can leave duplicates, and the chain cannot be deleted
+    # while one remains
+    remove_output_jumps run_iptables "$CHAIN_NAME" 2> /dev/null || true
     sudo iptables -F "$CHAIN_NAME" 2> /dev/null || true
     sudo iptables -X "$CHAIN_NAME" 2> /dev/null || true
 
-    sudo ip6tables -D OUTPUT -j "$CHAIN_NAME_V6" 2> /dev/null || true
+    remove_output_jumps run_ip6tables "$CHAIN_NAME_V6" 2> /dev/null || true
     sudo ip6tables -F "$CHAIN_NAME_V6" 2> /dev/null || true
     sudo ip6tables -X "$CHAIN_NAME_V6" 2> /dev/null || true
 
@@ -958,10 +960,35 @@ is_enabled() {
 # Does the kill switch block traffic now, IPv4 and IPv6? For vpn status
 # during a reconnect (#455). Stricter than is_enabled: both halves, by their
 # rules and not only the jump to them; and it never asks for a password.
-# Returns 0 yes, 1 no, 2 can't tell (unreadable, or another program's rule
-# comes first), 3 all but DNS to the router (KILL_SWITCH_ALLOW_LAN_DNS)
+# Returns 0 yes, 1 no, 2 can't tell (unreadable, or a rule that isn't the kill
+# switch's comes first), 3 all but DNS to the router (KILL_SWITCH_ALLOW_LAN_DNS)
 is_blocking() {
-    local rc worst=0
+    local rc worst=0 ip proto ports port iface router
+    # The rules that let the VPN server and the tunnel through, from root's
+    # record of what was allowed (save_server_record), as iptables -S prints
+    # them, and those for DNS to the router
+    local -A server_rules=(["-o $VPN_INTERFACE -j ACCEPT"]=1) router_rules=()
+    router=$(get_default_gateway) || router=""
+    if [[ -n $router ]]; then
+        router_rules["-d $router -p udp -m udp --dport 53 -j ACCEPT"]=1
+        router_rules["-d $router -p tcp -m tcp --dport 53 -j ACCEPT"]=1
+        # As enable_kill_switch writes them
+        router_rules["-d $router -p udp --dport 53 -j ACCEPT"]=1
+        router_rules["-d $router -p tcp --dport 53 -j ACCEPT"]=1
+    fi
+    if session_file_trusted "${SERVER_RECORD##*/}"; then
+        while read -r ip proto ports iface; do
+            [[ -n $ip ]] || continue
+            [[ -z $iface ]] || server_rules["-o $iface -j ACCEPT"]=1
+            if [[ $proto == any ]]; then
+                server_rules["-d $ip -j ACCEPT"]=1
+                continue
+            fi
+            for port in ${ports//,/ }; do
+                server_rules["-d $ip -p $proto -m $proto --dport $port -j ACCEPT"]=1
+            done
+        done < <(read_session_file "${SERVER_RECORD##*/}")
+    fi
     family_is_blocking iptables "$CHAIN_NAME" || worst=$?
     [[ $worst -ne 1 ]] || return 1
     # Where the kernel has no IPv6, there is nothing to block
@@ -974,10 +1001,45 @@ is_blocking() {
     return "$worst"
 }
 
-# One family of is_blocking, with its return codes.
+# What a rule in the kill switch's own chain does, for family_is_blocking
+# (server_rules and router_rules are is_blocking's): "own" for one that
+# enable_kill_switch writes, "blocks", "all" for the final DROP, "lan-dns",
+# or "foreign" for one that somebody else added and that may let traffic out.
+# Args: $1 = the rule, without "-A <chain> "
+own_chain_rule() {
+    local rule=${1/\/32 / } # iptables prints an address as <ip>/32
+    if [[ -n ${server_rules[$rule]:-} ]]; then
+        echo own
+        return 0
+    fi
+    if [[ -n ${router_rules[$rule]:-} ]]; then
+        echo lan-dns
+        return 0
+    fi
+    case $rule in
+        "-j DROP") echo all ;;
+        *" -j DROP" | *" -j REJECT") echo blocks ;;
+        "-o lo -j ACCEPT" | "-i lo -j ACCEPT" | "-o tailscale0 -j ACCEPT") echo own ;;
+        "-m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT") echo own ;;
+        "-m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT") echo own ;;
+        "-d 192.168.122.0/24 -j ACCEPT") echo own ;;
+        "-p udp --sport 68 --dport 67 -j ACCEPT") echo own ;;
+        "-p udp -m udp --sport 68 --dport 67 -j ACCEPT") echo own ;;
+        *)
+            if [[ $rule =~ \ -j\ REJECT\ --reject-with\ [a-z0-9-]+$ ]]; then
+                echo blocks
+            else
+                echo foreign
+            fi
+            ;;
+    esac
+}
+
+# One family of is_blocking, with its return codes. A rule after the chain's
+# final DROP is never reached.
 # Args: $1 = iptables | ip6tables, $2 = the kill switch's chain
 family_is_blocking() {
-    local rules line jumped="" foreign="" last="" lan_dns=""
+    local rules line jumped="" foreign="" drops="" lan_dns=""
     if [[ $EUID -eq 0 ]]; then
         rules=$("$1" -S 2> /dev/null) || return 2
     else
@@ -991,12 +1053,16 @@ family_is_blocking() {
             "-A OUTPUT "*"-j DROP" | "-A OUTPUT "*"-j REJECT"*) ;;
             "-A OUTPUT "*) [[ -n $jumped ]] || foreign=1 ;;
             "-A $2 "*)
-                last=$line
-                [[ $line != *" --dport 53 -j ACCEPT" ]] || lan_dns=1
+                [[ -z $drops ]] || continue
+                case $(own_chain_rule "${line#"-A $2 "}") in
+                    all) drops=1 ;;
+                    lan-dns) lan_dns=1 ;;
+                    foreign) foreign=1 ;;
+                esac
                 ;;
         esac
     done <<< "$rules"
-    [[ -n $jumped && $last == "-A $2 -j DROP" ]] || return 1
+    [[ -n $jumped && -n $drops ]] || return 1
     [[ -z $foreign ]] || return 2
     [[ -z $lan_dns ]] || return 3
 }
