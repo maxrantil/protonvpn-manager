@@ -6,7 +6,8 @@
 #   off   with the kill switch off: expect "not passing traffic", then the
 #         fallback (traffic NOT protected, through the uplink) within 240 s
 #   on    with the kill switch on (turned on for the run, back off after):
-#         expect "reconnecting" and nothing leaving outside the tunnel
+#         expect "reconnecting" and nothing leaving outside the tunnel, and
+#         vpn status naming the fault for the whole time (#455, #457)
 #   idle  10 minutes on a healthy session, nothing dropped: the watcher must
 #         never report a problem; for WireGuard, the largest handshake age
 #         seen must stay under the watcher's 150 s
@@ -77,6 +78,10 @@ FALLBACK_DEADLINE=240
 # After the drop is removed: the next try may be 5 minutes away, and a
 # connect takes up to about 2 minutes
 RECOVER_DEADLINE=480
+# on: how long to keep reading vpn status while it reconnects, and how long
+# one OpenVPN attempt has to be shown (its line once vanished after 45 s)
+STATUS_WATCH=150
+STATUS_LONG=60
 # During the fallback: how long the uplink may take to carry traffic
 UPLINK_SETTLE=30
 # During the fallback: how long a reconnect attempt may hold tunnel routes
@@ -95,6 +100,22 @@ info() { printf '  \033[1;33mINFO\033[0m %s\n' "$1"; }
 watch_state() {
     sed -n 's/^state=//p' "$STATE_FILE" 2> /dev/null | head -1
 }
+watch_attempt() {
+    sed -n 's/^attempt=//p' "$STATE_FILE" 2> /dev/null | head -1
+}
+# What is wrong with a vpn status report while the tunnel is dead; nothing
+# when it is right. Args: $1 = the watcher's state, $2 = the report
+status_problem() {
+    if [[ $2 == *"Status: CONNECTED"* ]]; then
+        echo "says CONNECTED while $1"
+    elif [[ $1 == not-passing && $2 != *"NOT PASSING TRAFFIC"* ]]; then
+        echo "doesn't say that no traffic passes"
+    elif [[ $1 == reconnecting && $2 != *"RECONNECTING"* ]]; then
+        echo "doesn't say that it reconnects"
+    elif [[ $1 == reconnecting && $2 == *"attempt 0"* ]]; then
+        echo "says attempt 0"
+    fi
+}
 watch_session() {
     sed -n 's/^session=//p' "$STATE_FILE" 2> /dev/null | head -1
 }
@@ -110,15 +131,22 @@ case $CASE in
     uplink-*) WATCHDOG_SECONDS=1200 ;;
 esac
 VPN=$(command -v vpn) || {
-    echo "vpn is not installed (run ./install.sh)" >&2
+    echo "vpn is not installed (the package, or ./install.sh)" >&2
     exit 2
 }
 # Root runs only installed, root-owned programs, never ones found through
 # PATH in a checkout or a user-writable directory
-KILL_SWITCH=/usr/local/bin/vpn-kill-switch
-for prog in "$KILL_SWITCH" /usr/local/lib/protonvpn-manager/vpn-tunnel-watch; do
+# The package's programs, or install.sh's
+PROGRAMS=/usr/lib/protonvpn-manager
+WATCH=$PROGRAMS/vpn-tunnel-watch
+if [[ ! -e $WATCH ]]; then
+    PROGRAMS=/usr/local/bin
+    WATCH=/usr/local/lib/protonvpn-manager/vpn-tunnel-watch
+fi
+KILL_SWITCH=$PROGRAMS/vpn-kill-switch
+for prog in "$KILL_SWITCH" "$WATCH"; do
     if [[ ! -f $prog || -L $prog || $(stat -c '%u %A' "$prog" 2> /dev/null) != 0\ -????-??-?* ]]; then
-        echo "$prog is missing or not root-owned and private: run ./install.sh" >&2
+        echo "$prog is missing or not root-owned and private: install the package, or run ./install.sh" >&2
         exit 2
     fi
 done
@@ -274,7 +302,7 @@ fi
 if [[ $proto == wireguard ]]; then
     # The record's endpoint, only as a public IPv4 address (vpn-utils)
     # shellcheck source=src/vpn-utils
-    source /usr/local/bin/vpn-utils
+    source "$PROGRAMS/vpn-utils"
     endpoint=$(sed -n 's/^endpoint=//p' "$RECORD" 2> /dev/null | head -1)
     if ! ipv4_public "$endpoint"; then
         echo "The session record's endpoint is not a public IPv4 address" >&2
@@ -661,6 +689,55 @@ if [[ $CASE == resume* ]]; then
     exit $?
 fi
 
+# Read vpn status once and check it (on, #455 and #457). It counts only when
+# the watcher's state was the same before and after
+status_bad="" status_good=0 dead_good=0
+sample_status() {
+    local st=$1 report problem
+    [[ $st == not-passing || $st == reconnecting ]] || return 0
+    report=$(NO_COLOR=1 timeout 30 "$VPN" status 2> /dev/null)
+    [[ $(watch_state) == "$st" ]] || return 0
+    problem=$(status_problem "$st" "$report")
+    if [[ -n $problem ]]; then
+        [[ -n $status_bad ]] || status_bad="+$((SECONDS - t0)) s: it $problem"
+    elif [[ $st == reconnecting ]]; then
+        status_good=$((status_good + 1))
+    else
+        dead_good=$((dead_good + 1))
+    fi
+}
+
+# Keep reading vpn status for STATUS_WATCH seconds of reconnecting. The
+# time one attempt was shown includes the wait for the next one
+watch_status() {
+    local start=$SECONDS st attempt last_attempt="" since=$SECONDS longest=0
+    while ((SECONDS - start < STATUS_WATCH)); do
+        st=$(watch_state)
+        attempt=$(watch_attempt)
+        if [[ $attempt != "$last_attempt" ]]; then
+            info "+$((SECONDS - t0)) s: attempt $attempt"
+            last_attempt=$attempt
+            since=$SECONDS
+        fi
+        sample_status "$st"
+        ((SECONDS - since > longest)) && longest=$((SECONDS - since))
+        sleep 3
+    done
+    if [[ -n $status_bad ]]; then
+        fail "vpn status was wrong at $status_bad"
+    elif ((status_good == 0)); then
+        fail "vpn status could not be read while reconnecting"
+    else
+        pass "vpn status was right in every report: $dead_good while not passing traffic, $status_good while reconnecting"
+    fi
+    ((dead_good > 0)) || info "no report was read in the 'not passing traffic' phase (it is short)"
+    if [[ $proto == openvpn ]] && ((longest < STATUS_LONG)); then
+        fail "no attempt was shown for ${STATUS_LONG} s (longest: ${longest} s): the case of #455 was not seen, run it again"
+    else
+        info "one attempt was shown for up to ${longest} s"
+    fi
+}
+
 # With the kill switch on and reconnecting: nothing leaves outside the tunnel
 leak_checks() {
     if timeout 5 ping -c 1 -W 3 1.1.1.1 > /dev/null 2>&1; then
@@ -853,6 +930,7 @@ while ((SECONDS - t0 < FALLBACK_DEADLINE)); do
         last=$st
     fi
     [[ $st == "$want" ]] && break
+    [[ $CASE != on ]] || sample_status "$st"
     sleep 3
 done
 if [[ -n ${first_seen["not-passing"]:-} ]]; then
@@ -938,11 +1016,7 @@ else
     if [[ -n ${first_seen["reconnecting"]:-} ]]; then
         pass "reconnecting after ${first_seen["reconnecting"]} s, kill switch on"
         leak_checks
-        if [[ $("$VPN" status 2> /dev/null) == *"RECONNECTING"* ]]; then
-            pass "vpn status says RECONNECTING"
-        else
-            fail "vpn status does not show reconnecting"
-        fi
+        watch_status
     else
         fail "never reported 'reconnecting' within ${FALLBACK_DEADLINE} s"
     fi

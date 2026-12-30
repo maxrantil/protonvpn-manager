@@ -2003,6 +2003,27 @@ GATE="$PROJECT_ROOT/tests/live/dead-peer-gate.sh"
 check "the gate exists, is executable and has two ABOUTME lines" "" \
     bash -c '[[ -x $0 && $(grep -c "^# ABOUTME:" "$0") -eq 2 ]]' "$GATE"
 check "the gate parses (bash -n)" "" bash -n "$GATE"
+# Installed by the package or by install.sh: the live gates find either
+for gate in "$GATE" "${GATE%/*}/wireguard-gate.sh"; do
+    check "${gate##*/} looks for the package first, then for install.sh's copy" "" \
+        bash -c 'grep -q "^PROGRAMS=/usr/lib/protonvpn-manager$" "$0" && grep -q "PROGRAMS=/usr/local/bin" "$0" && [[ $(grep -c "/usr/local/bin" "$0") == 1 ]]' "$gate"
+done
+# status_problem: what the gate says about a line of vpn status
+status_problem() {
+    "$BASH" -c 'eval "$(sed -n "/^status_problem() {\$/,/^}\$/p" "$0")"; status_problem "$@"' "$GATE" "$@"
+}
+check "status during a reconnect: RECONNECTING with its attempt is right" "" \
+    test -z "$(status_problem reconnecting $'x\n⚠ VPN Status: RECONNECTING (attempt 2; the kill switch blocks traffic until the VPN is back)')"
+check "status during a reconnect: CONNECTED is a problem" "" \
+    test -n "$(status_problem reconnecting $'✓ VPN Status: CONNECTED (WireGuard)\n⚠ VPN Status: RECONNECTING (attempt 2; the')"
+check "status during a reconnect: attempt 0 is a problem" "" \
+    test -n "$(status_problem reconnecting '⚠ VPN Status: RECONNECTING (attempt 0; the kill switch blocks')"
+check "status during a reconnect: no line about it is a problem" "" \
+    test -n "$(status_problem reconnecting '✗ VPN Status: DISCONNECTED')"
+check "status on a dead tunnel: NOT PASSING TRAFFIC is right" "" \
+    test -z "$(status_problem not-passing '⚠ VPN Status: NOT PASSING TRAFFIC (since 10:00)')"
+check "status on a dead tunnel: CONNECTED is a problem" "" \
+    test -n "$(status_problem not-passing '✓ VPN Status: CONNECTED')"
 watch_line=$(grep -n 'setsid' "$GATE" | head -1 | cut -d: -f1)
 trap_line=$(grep -n '^trap restore' "$GATE" | head -1 | cut -d: -f1)
 drop_line=$(grep -n 'iptables -I ' "$GATE" | head -1 | cut -d: -f1)
