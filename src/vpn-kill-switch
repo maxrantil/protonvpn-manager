@@ -951,6 +951,52 @@ is_enabled() {
     return 1 # Disabled
 }
 
+# Does the kill switch block traffic now, IPv4 and IPv6? For vpn status
+# during a reconnect (#455). Stricter than is_enabled: both halves, by their
+# rules and not only the jump to them; and it never asks for a password.
+# Returns 0 yes, 1 no, 2 can't tell (unreadable, or another program's rule
+# comes first), 3 all but DNS to the router (KILL_SWITCH_ALLOW_LAN_DNS)
+is_blocking() {
+    local rc worst=0
+    family_is_blocking iptables "$CHAIN_NAME" || worst=$?
+    [[ $worst -ne 1 ]] || return 1
+    # Where the kernel has no IPv6, there is nothing to block
+    if [[ -e /proc/net/if_inet6 ]]; then
+        rc=0
+        family_is_blocking ip6tables "$CHAIN_NAME_V6" || rc=$?
+        [[ $rc -ne 1 ]] || return 1
+        [[ $rc -eq 0 || $worst -eq 2 ]] || worst=$rc
+    fi
+    return "$worst"
+}
+
+# One family of is_blocking, with its return codes.
+# Args: $1 = iptables | ip6tables, $2 = the kill switch's chain
+family_is_blocking() {
+    local rules line jumped="" foreign="" last="" lan_dns=""
+    if [[ $EUID -eq 0 ]]; then
+        rules=$("$1" -S 2> /dev/null) || return 2
+    else
+        rules=$(sudo -n "$1" -S 2> /dev/null) || return 2
+    fi
+    while IFS= read -r line; do
+        case $line in
+            "-A OUTPUT -j $2") jumped=1 ;;
+            # The guards hand back or refuse; what blocks can't let through
+            "-A OUTPUT -j $DNS_GUARD_CHAIN" | "-A OUTPUT -j $IPV6_GUARD_CHAIN") ;;
+            "-A OUTPUT "*"-j DROP" | "-A OUTPUT "*"-j REJECT"*) ;;
+            "-A OUTPUT "*) [[ -n $jumped ]] || foreign=1 ;;
+            "-A $2 "*)
+                last=$line
+                [[ $line != *" --dport 53 -j ACCEPT" ]] || lan_dns=1
+                ;;
+        esac
+    done <<< "$rules"
+    [[ -n $jumped && $last == "-A $2 -j DROP" ]] || return 1
+    [[ -z $foreign ]] || return 2
+    [[ -z $lan_dns ]] || return 3
+}
+
 # Save state to file
 save_state() {
     local status="$1"
@@ -1119,6 +1165,10 @@ case "${1:-}" in
             echo "Can't tell whether the kill switch is on: iptables is missing, or can't be run with sudo here" >&2
         fi
         exit "$rc"
+        ;;
+    "is-blocking") # For vpn status; not in the help
+        is_blocking
+        exit $?
         ;;
     "refresh" | "update")
         # Refresh kill switch rules with current network settings

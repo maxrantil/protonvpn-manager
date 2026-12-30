@@ -1396,6 +1396,8 @@ session (#390). It is on by default and needs no kill switch and no
 - `Dead-peer recovery: watching`
 - `CONNECTED, NOT PASSING TRAFFIC (since 14:02)`
 - `RECONNECTING (attempt 2; the kill switch blocks traffic until the VPN is back)`
+- `RECONNECTING, traffic NOT protected: the kill switch doesn't block all traffic (attempt 2)`,
+  when it was turned off meanwhile
 - `NOT CONNECTED, traffic NOT protected: it bypasses the VPN through wlan0 (reconnecting, attempt 2, next try at 14:05)`
 - `Dead-peer recovery: off (...)`
 

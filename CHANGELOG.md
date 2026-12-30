@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `vpn status` while the VPN is being reconnected (#455):
+  - It shows the number of the attempt that is running, not "attempt 0".
+  - It keeps saying that it is reconnecting for as long as an attempt lasts.
+    After 45 s the line disappeared, and with the kill switch off the
+    "traffic NOT protected" warning with it.
+  - It reads the kill switch each time: when it was turned off during an
+    attempt, `vpn status` says that traffic is NOT protected.
+  - With the kill switch on, it no longer advises turning the DNS guard on or
+    running `vpn cleanup`, which would end the reconnect. Nor does
+    `vpn doctor`.
+
 ## [1.1.0] - 2026-12-29
 
 ### Security

@@ -100,6 +100,7 @@ W_UPLINK_STATE=""    # the last uplink check: up | down | unknown (#395)
 W_KS_PASS=""         # the pass the kill switch state was read in
 W_KS=0               # that state (1 = on)
 TW_ARPING=""         # a trusted iputils arping, or empty (tw_find_arping)
+W_ATTEMPTING=0       # an attempt is running: no next try to show (#455)
 W_UPLINK_DOWN=0      # "down" seen since the last attempt started (#395)
 W_TRY_BY=0           # when the next try comes at the latest (tw_try_by)
 W_RETURN_SAID=0      # "the uplink works again" logged for this return
@@ -267,7 +268,7 @@ tw_write_state() {
     local now next=""
     printf -v now '%(%s)T' -1
     tw_try_by
-    ((W_TRY_BY > W_NOW)) && next=$((now + W_TRY_BY - W_NOW))
+    ((W_TRY_BY > W_NOW && W_ATTEMPTING == 0)) && next=$((now + W_TRY_BY - W_NOW))
     printf 'version=1\nstate=%s\nsince=%s\nattempt=%s\nnext=%s\nsession=%s\nupdated=%s\n' \
         "$W_STATE" "${W_SINCE:-$now}" "$W_ATTEMPT" "$next" "$W_STARTED" "$W_NOW" > "$STATE_FILE" 2> /dev/null || true
 }
@@ -800,6 +801,11 @@ recover_attempt() {
         ((down_before == 0)) || tw_uplink_returned
         W_UPLINK_DOWN=0
     fi
+    # Counted before the state is written: vpn status reads it while the
+    # attempt runs (#455)
+    W_ATTEMPT=$((W_ATTEMPT + 1))
+    W_LAST_ATTEMPT_AT=$W_NOW
+    W_ATTEMPTING=1
     if tw_kill_switch_enabled; then
         ks=on
         tw_kill_switch_refresh || tw_log WARN "the kill switch refresh failed; reconnecting anyway"
@@ -807,9 +813,9 @@ recover_attempt() {
     else
         tw_set_state fallback
     fi
-    W_ATTEMPT=$((W_ATTEMPT + 1))
-    W_LAST_ATTEMPT_AT=$W_NOW
+    tw_write_state # Also when the state is the same as before
     tw_reconnect || rc=$?
+    W_ATTEMPTING=0
     # Right after a failure, before the clock moves on: did the network go?
     if [[ $rc != 0 && $rc != 75 ]]; then
         tw_uplink_note
