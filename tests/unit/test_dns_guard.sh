@@ -524,6 +524,37 @@ test_dns_guard_status_never_prompts() {
     rm -f "$FW/sudo_needs_password"
 }
 
+# ---------------------------------------------------------------------------
+# is-blocking: what vpn status says during a reconnect (#455)
+# ---------------------------------------------------------------------------
+# blocking <expected exit code> <name>
+blocking() {
+    local rc=0 out
+    out=$(ks is-blocking 2>&1) || rc=$?
+    [[ $rc -eq $1 && -z $out ]]
+    report $? "is-blocking, $2: exit $1, no output" "rc=$rc out=$out"
+}
+
+test_is_blocking() {
+    reset_fw
+    blocking 1 "kill switch off"
+    ks enable --force 192.0.2.1 > /dev/null 2>&1
+    blocking 0 "kill switch on"
+    touch "$FW/sudo_needs_password"
+    : > "$CALLS"
+    blocking 2 "no sudo credentials"
+    ! grep -q '^sudo-prompt:' "$CALLS"
+    report $? "is-blocking never runs sudo in a way that prompts" "$(cat "$CALLS")"
+    rm -f "$FW/sudo_needs_password"
+    fake iptables -D OUTPUT -j VPN_KILL_SWITCH
+    blocking 1 "only the IPv6 half on"
+    ks enable --force 192.0.2.1 > /dev/null 2>&1
+    fake ip6tables -D OUTPUT -j VPN_KILL_SWITCH_V6
+    blocking 1 "only the IPv4 half on"
+    ks disable > /dev/null 2>&1
+    blocking 1 "turned off again"
+}
+
 echo -e "${T_BLUE}========================================${T_NC}"
 echo -e "${T_BLUE}Guard Chain Test Suite${T_NC}"
 echo -e "${T_BLUE}========================================${T_NC}"
@@ -552,6 +583,7 @@ test_kill_switch_failure_messages
 test_dns_guard_off_failures
 test_dns_guard_status_unreadable
 test_dns_guard_status_never_prompts
+test_is_blocking
 
 echo ""
 echo -e "${T_BLUE}Results: $TESTS_PASSED/$TESTS_RUN passed${T_NC}"

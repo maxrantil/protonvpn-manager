@@ -9,14 +9,18 @@
 
 - **The attempt's number**: the watcher counts the attempt and writes its state
   before the attempt starts, so `vpn status` shows the one that is running.
-  When another reconnect holds the lock, the watcher has no attempt of its own
-  and no number is shown.
+  Before the watcher's first own attempt (another reconnect holds the lock) no
+  number is shown.
 - **The state stays**: an attempt takes up to minutes and the watcher writes
   nothing meanwhile. While it is recovering and its process runs, the state now
   counts for up to 600 s (`WATCH_ATTEMPT_MAX`), otherwise 45 s as before. The
   45 s had also hidden "traffic NOT protected" with the kill switch off.
-- **DNS advice**: none while the watcher reconnects and the kill switch is known
-  to be on. The guard's state is still shown. `vpn doctor` uses the same code.
+- **The kill switch** is read each time (`vpn-kill-switch is-blocking`: both
+  halves, never a password prompt). Turned off during an attempt, status says
+  that traffic is NOT protected; unreadable, it says that it can't tell.
+- **DNS advice**: none while the watcher reconnects and the kill switch blocks
+  traffic. With `KILL_SWITCH_ALLOW_LAN_DNS=true` only the `vpn cleanup` advice is
+  left out. The guard's state is still shown. `vpn doctor` uses the same code.
 
 ## Decisions
 
@@ -31,7 +35,10 @@ tried on a live connection. CI runs the whole suite.
 
 ### Agent Validation Status
 
-- Pending
+- [x] security-validator: 3 (the kill switch turned off meanwhile, LAN DNS, one
+  half on, a password prompt); all fixed, not scored again
+- [x] code-quality-analyzer: 3.5 (the password prompt, a next try shown during
+  an attempt); fixed, not scored again
 
 ## Next Session Priorities
 

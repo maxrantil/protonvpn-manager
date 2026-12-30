@@ -951,6 +951,28 @@ is_enabled() {
     return 1 # Disabled
 }
 
+# Does the kill switch block traffic now, IPv4 and IPv6? For vpn status
+# during a reconnect (#455): stricter than is_enabled (one half is not
+# enough) and it never asks for a password.
+# Returns 0 yes, 1 no, 2 when it can't tell
+is_blocking() {
+    local out unknown=0
+    if ! out=$(read_output_chain v4 2> /dev/null); then
+        unknown=1
+    elif ! grep -qxF -- "-A OUTPUT -j $CHAIN_NAME" <<< "$out"; then
+        return 1
+    fi
+    # Where the kernel has no IPv6, there is nothing to block
+    if [[ -e /proc/net/if_inet6 ]]; then
+        if ! out=$(read_output_chain v6 2> /dev/null); then
+            unknown=1
+        elif ! grep -qxF -- "-A OUTPUT -j $CHAIN_NAME_V6" <<< "$out"; then
+            return 1
+        fi
+    fi
+    ((unknown == 0)) || return 2
+}
+
 # Save state to file
 save_state() {
     local status="$1"
@@ -1119,6 +1141,10 @@ case "${1:-}" in
             echo "Can't tell whether the kill switch is on: iptables is missing, or can't be run with sudo here" >&2
         fi
         exit "$rc"
+        ;;
+    "is-blocking") # For vpn status; not in the help
+        is_blocking
+        exit $?
         ;;
     "refresh" | "update")
         # Refresh kill switch rules with current network settings

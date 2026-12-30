@@ -85,11 +85,11 @@ echo "sudo:$*" >> "$CALLS"
 exit 1
 EOF
 # The kill switch's `dns-guard status`: prints $RC/guard_out, exits
-# $RC/guard_rc; `is-enabled` exits $RC/ks_rc
+# $RC/guard_rc; `is-blocking` exits $RC/ks_rc
 cat > "$KS_DIR/vpn-kill-switch" << 'EOF'
 #!/bin/bash
 echo "kill-switch:$*" >> "$CALLS"
-[[ "$*" != is-enabled ]] || exit "$(cat "$RC/ks_rc")"
+[[ "$*" != is-blocking ]] || exit "$(cat "$RC/ks_rc")"
 [[ "$*" == "dns-guard status" ]] || exit 1
 cat "$RC/guard_out"
 exit "$(cat "$RC/guard_rc")"
@@ -398,7 +398,7 @@ test_state_disconnected_ok() {
 
 # The dead-peer watcher reconnects behind the kill switch (#455): nothing
 # gets out, and the reconnect sets DNS up itself.
-# reconnect_state <yes|no running> <watcher state> <is-enabled exit code>
+# reconnect_state <yes|no running> <watcher state> <is-blocking exit code>
 reconnect_state() {
     echo "$3" > "$RC/ks_rc"
     OUT=$(in_sandbox "watch_state_current() { WATCH_STATE=([state]=$2); }
@@ -429,8 +429,18 @@ test_state_reconnecting() {
     for rc in 1 2; do
         reconnect_state yes reconnecting "$rc"
         [[ $OUT == *"warn=DNS guard is off while connected"* ]]
-        report $? "reconnecting, kill switch not known to be on (is-enabled $rc): warns" "$OUT"
+        report $? "reconnecting, kill switch not known to block everything (is-blocking $rc): warns" "$OUT"
     done
+    # KILL_SWITCH_ALLOW_LAN_DNS lets DNS to the router through
+    echo KILL_SWITCH_ALLOW_LAN_DNS=true > "$CONF_DIR/config"
+    reconnect_state yes reconnecting 0
+    [[ $OUT == *"warn=DNS guard is off while connected"* ]]
+    report $? "reconnecting, kill switch on, LAN DNS allowed: warns" "$OUT"
+    touch "$RC/tun0" "$RC/vpn_routes"
+    reconnect_state no reconnecting 0
+    [[ $OUT != *"vpn cleanup"* ]]
+    report $? "reconnecting, LAN DNS allowed, old tunnel: still no 'vpn cleanup'" "$OUT"
+    rm -f "$RC/tun0" "$RC/vpn_routes" "$CONF_DIR/config"
     local st
     for st in connected not-passing fallback; do
         reconnect_state yes "$st" 0

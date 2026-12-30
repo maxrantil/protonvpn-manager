@@ -347,6 +347,20 @@ for ks in on off; do
         bash -c '[[ $(grep "^during" <<< "$0" | tail -1) == "during: attempt=2 next= " ]]' "$out"
 done
 
+# The safety attempt while the network looks down: the 300 s only count
+# once it has failed
+W=$(new_world)
+echo down > "$W/uplink"
+out=$(recover "$W" '
+    STATE_FILE=$W/watch/state
+    tw_reconnect() { echo "during: $(grep "^next=" "$STATE_FILE")"; return 1; }
+    W_LAST_ATTEMPT_AT=-1000; attempt 100; tw_write_state; echo "after: $(grep "^next=" "$STATE_FILE")"')
+check "network down: no next try while the attempt runs, one after it" "$out" \
+    bash -c 'grep -qx "during: next=" <<< "$0" && grep -qE "^after: next=[0-9]+$" <<< "$0"' "$out"
+W=$(new_world)
+out=$(recover "$W" 'STATE_FILE=$W/watch/state; echo 75 > "$W/reconnect_rc"; attempt 100; tw_write_state; cat "$STATE_FILE"')
+check "another reconnect holds the lock: the state file goes back to attempt 0" "$out" grep -qx "attempt=0" <(echo "$out")
+
 W=$(new_world)
 out=$(recover "$W" 'attempt 100; attempt 120; attempt 160; attempt 280; attempt 580; attempt 880')
 check "too early for the next try: nothing happens" "$out" has "$out" "120:none:fallback:att=1:next=160"
@@ -1654,11 +1668,11 @@ check "a file caught mid-write is read again: current" "$out" test "$out" = "cur
 
 echo -e "${T_BLUE}vpn status lines (#381, PDR D6)${T_NC}"
 MANAGER="$PROJECT_ROOT/src/vpn-manager"
-# status_says <plain|accessible> <openvpn yes|no> <state|none|stale> [setting] [attempt]
+# status_says <plain|accessible> <openvpn yes|no> <state|none|stale> [setting] [attempt] [is-blocking exit code]
 status_says() {
     env -i PATH=/usr/bin:/bin MANAGER="$MANAGER" UTILS="$UTILS" MODE="$1" OPENVPN="$2" ST="$3" \
         VPN_TUNNEL_WATCH_PID="$WORK/no-watch.pid" \
-        SETTING="${4:-true}" ATTEMPT="${5:-2}" "$BASH" -c '
+        SETTING="${4:-true}" ATTEMPT="${5:-2}" KS="${6:-0}" "$BASH" -c '
         # shellcheck disable=SC1090
         source "$UTILS"
         # shellcheck disable=SC1090
@@ -1667,6 +1681,7 @@ status_says() {
         get_config_value() { [[ $1 == DEAD_PEER_RECOVERY ]] && echo "$SETTING" || echo "$2"; }
         vpn_session_started() { echo 1797300000; }
         uplink_device() { echo wlan0; }
+        kill_switch_blocks() { return "$KS"; }
         watch_state_current() {
             [[ $ST != none && $ST != stale ]] || return 1
             declare -gA WATCH_STATE=([version]=1 [state]=$ST [since]=1797400000 [attempt]=$ATTEMPT [next]=1797400300 [session]=1797300000 [updated]=1)
@@ -1706,6 +1721,15 @@ for st in not-passing reconnecting fallback; do
         fallback) want="Warning: the VPN is not connected and your traffic is NOT protected. It bypasses the VPN through wlan0. Reconnecting, attempt 2; next try at" ;;
     esac
     check "accessible status, $st: the sentence says what it means" "$out" has "$out" "$want"
+done
+# The kill switch as it is now, not as it was when the attempt began (#455)
+for m in plain accessible; do
+    out=$(status_says "$m" yes reconnecting true 2 1)
+    check "$m, reconnecting, the kill switch turned off meanwhile: NOT protected" "$out" \
+        bash -c '[[ $0 == *"NOT protected"*"attempt 2"* && $0 != *"until the VPN is back"* ]]' "$out"
+    out=$(status_says "$m" yes reconnecting true 2 2)
+    check "$m, reconnecting, the kill switch can't be read: says so" "$out" \
+        bash -c '[[ $0 == *"attempt 2"*"an'"'"'t tell whether the kill switch blocks traffic"* && $0 != *"until the VPN is back"* ]]' "$out"
 done
 # No attempt of the watcher's own yet (another reconnect holds the lock)
 out="$(for m in plain accessible; do for st in reconnecting fallback; do status_says "$m" yes "$st" true 0; done; done)"
@@ -1775,7 +1799,7 @@ check "accessible vpn status, VPN down and in fallback: says traffic is NOT prot
 mkdir -p "$E2E/fakewatch"
 printf '#!/bin/bash\nsleep 30\n' > "$E2E/fakewatch/vpn-tunnel-watch"
 chmod +x "$E2E/fakewatch/vpn-tunnel-watch"
-"$BASH" "$E2E/fakewatch/vpn-tunnel-watch" run &
+"$BASH" "$E2E/fakewatch/vpn-tunnel-watch" run > /dev/null 2>&1 &
 fake_watch=$!
 echo "$fake_watch" > "$E2E/watch.pid"
 printf 'version=1\nstate=fallback\nsince=1797400000\nattempt=1\nnext=\nsession=1797300000\nupdated=%s\n' "$((up - 100))" > "$E2E/state"
@@ -1897,14 +1921,15 @@ check "no caller uses the old name openvpn_session_started" "" \
 C="$WORK/cfg"
 mkdir -p "$C"
 config_says() {
-    env -i PATH=/usr/bin:/bin MANAGER="$MANAGER" UTILS="$UTILS" CONFIG_FILE="$C/config" "$BASH" -c '
+    env -i PATH=/usr/bin:/bin MANAGER="$MANAGER" UTILS="$UTILS" CONFIG_FILE="$C/config" KS="${KS:-}" "$BASH" -c '
         # shellcheck disable=SC1090
         source "$UTILS"
         # shellcheck disable=SC1090
         source <(sed -n "/^get_config_value() {\$/,/^}\$/p; /^set_config_value() {\$/,/^}\$/p; /^handle_config_dead_peer_recovery() {\$/,/^}\$/p; /^handle_config() {\$/,/^}\$/p" "$MANAGER")
         print_title() { echo "$*"; }
         vpn_session_started() { :; }
-        watch_state_current() { return 1; }
+        watch_state_current() { [[ -n $KS ]] && WATCH_STATE=([state]=reconnecting); }
+        kill_switch_blocks() { return "$KS"; }
         handle_config "$@"
     ' _ "$@" 2>&1
 }
@@ -1916,6 +1941,10 @@ out=$(config_says dead-peer-recovery on)
 check "vpn config dead-peer-recovery on: DEAD_PEER_RECOVERY=true" "$out" grep -qx "DEAD_PEER_RECOVERY=true" "$C/config"
 out=$(config_says dead-peer-recovery status)
 check "vpn config dead-peer-recovery status: on" "$out" bash -c 'plain=$(sed "s/\x1b\[[0-9;]*m//g" <<< "$0"); [[ ${plain,,} == *"dead-peer recovery: on"* ]]' "$out"
+for want in "0:the kill switch blocks traffic" "1:NOT protected" "2:can't tell whether the kill switch blocks traffic"; do
+    out=$(KS=${want%%:*} config_says dead-peer-recovery status)
+    check "vpn config dead-peer-recovery status, reconnecting, is-blocking ${want%%:*}: ${want#*:}" "$out" has "$out" "${want#*:}"
+done
 out=$(config_says show)
 check "vpn config lists dead-peer-recovery" "$out" has "$out" "vpn config dead-peer-recovery"
 out=$(config_says dpr status)
