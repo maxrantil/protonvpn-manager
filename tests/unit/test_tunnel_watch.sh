@@ -1765,13 +1765,14 @@ real_status() {
         # shellcheck disable=SC1090
         source "$UTILS"
         # shellcheck disable=SC1090
-        source <(sed -n "/^show_status() {\$/,/^}\$/p; /^show_status_accessible() {\$/,/^}\$/p; /^show_watch_state() {\$/,/^}\$/p; /^get_config_value() {\$/,/^}\$/p" "$MANAGER")
+        source <(sed -n "/^show_status() {\$/,/^}\$/p; /^show_status_accessible() {\$/,/^}\$/p; /^show_watch_state() {\$/,/^}\$/p; /^show_wireguard_status() {\$/,/^}\$/p; /^get_config_value() {\$/,/^}\$/p" "$MANAGER")
         CONFIG_FILE=$E2E/config
         VPN_PID_FILE=$E2E/none.pid
         VPN_LOG_FILE=$E2E/none.log
         check_process_health() { return 2; }
         wireguard_session_up() { [[ $RUNNING == wg ]] && session_record_load; }
-        show_wireguard_status() { echo "[OK] ✓ VPN Status: CONNECTED (WireGuard)"; }
+        wg_handshake_age() { echo 184; }
+        kill_switch_blocks() { return 0; }
         is_vpn_running() { [[ $RUNNING == yes ]]; }
         get_vpn_pid() { echo 4242; }
         get_vpn_interface() { echo tun0; }
@@ -1781,7 +1782,7 @@ real_status() {
         show_dns_state() { :; }
         count_tunnels() { echo 1; }
         log_message() { :; }
-        notify_event() { :; }
+        notify_event() { echo "NOTIFY: $*"; }
         uplink_device() { echo wlan0; }
         session_record_load() {
             [[ -e $E2E/session/up ]] || return 1
@@ -1861,6 +1862,32 @@ check "accessible vpn status, a watched WireGuard session: recovery is watching"
 printf 'version=1\nstate=connected\nsince=1797400000\nattempt=0\nnext=\nsession=1797300000\nupdated=%s\n' "$(($(cut -d. -f1 /proc/uptime) - 60))" > "$E2E/state"
 out=$(real_status show_status wg)
 check "vpn status, a WireGuard session with no current watcher: recovery is not running" "$out" has "$out" "Dead-peer recovery is not running"
+# A tunnel that passes no traffic is never called connected and fine: the
+# watcher's line is the status line (#457, seen live)
+for run in wg yes; do
+    for st in not-passing reconnecting fallback; do
+        printf 'version=1\nstate=%s\nsince=1797400000\nattempt=1\nnext=\nsession=1797300000\nupdated=%s\n' \
+            "$st" "$(cut -d. -f1 /proc/uptime)" > "$E2E/state"
+        case $st in
+            not-passing) want="NOT PASSING TRAFFIC" say="passed no traffic" ;;
+            reconnecting) want="RECONNECTING (attempt 1" say="Status: reconnecting, attempt 1" ;;
+            fallback) want="traffic NOT protected" say="NOT protected" ;;
+        esac
+        out=$(real_status show_status "$run")
+        first=$(grep -m1 "VPN Status:" <<< "$out")
+        check "vpn status ($run), $st: its line is the first and only status line, no green one" "$out" \
+            bash -c '[[ $0 == *"$2"* && $(grep -c "VPN Status:" <<< "$1") == 1 && $1 != *"[OK]"* && $1 != *"✓"* ]]' "$first" "$out" "$want"
+        check "vpn status ($run), $st: the details stay, the event isn't 'connection_established'" "$out" \
+            bash -c '[[ $0 == *"Interface: "* && $0 == *"VPN IP: "* && $0 == *"NOTIFY: status_check"* && $0 != *connection_established* ]]' "$out"
+        out=$(real_status show_status_accessible "$run")
+        check "accessible vpn status ($run), $st: says so instead of 'Status: Connected'" "$out" \
+            bash -c '[[ $0 != *"Status: Connected"* && $(grep -c "$1" <<< "$0") == 1 && $0 == *"$1"*"Network Interface: "* ]]' "$out" "$say"
+    done
+    printf 'version=1\nstate=connected\nsince=1797400000\nattempt=0\nnext=\nsession=1797300000\nupdated=%s\n' "$(cut -d. -f1 /proc/uptime)" > "$E2E/state"
+    out=$(real_status show_status "$run")
+    check "vpn status ($run), traffic passing: CONNECTED first, then the watcher" "$out" \
+        bash -c '[[ $0 == *"✓ VPN Status: CONNECTED"*"Dead-peer recovery: watching"*"NOTIFY: connection_established"* ]]' "$out"
+done
 # Right after a connect the watcher runs but has not written its state yet
 # (#390, seen live): "starting", not "not running"
 mkdir -p "$E2E/fakewatch"

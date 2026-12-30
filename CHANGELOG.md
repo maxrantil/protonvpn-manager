@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - With the kill switch on, it no longer advises turning the DNS guard on or
     running `vpn cleanup`, which would end the reconnect. Nor does
     `vpn doctor`.
+- `vpn status` no longer says CONNECTED in green when the tunnel passes no
+  traffic (#457): "NOT PASSING TRAFFIC", "RECONNECTING" or "traffic NOT
+  protected" is then the status line itself, not a line below it.
 
 ## [1.1.0] - 2026-12-29
 
