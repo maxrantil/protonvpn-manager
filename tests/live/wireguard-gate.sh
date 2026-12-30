@@ -33,7 +33,9 @@ VPN=$(command -v vpn) || {
 }
 # Root runs only the installed, root-owned vpn-manager, never one found
 # through PATH in a checkout or a user-writable directory
-VPN_MANAGER=/usr/local/bin/vpn-manager
+PROGRAMS=/usr/lib/protonvpn-manager
+[[ -e $PROGRAMS/vpn-manager ]] || PROGRAMS=/usr/local/bin
+VPN_MANAGER=$PROGRAMS/vpn-manager
 if [[ ! -f $VPN_MANAGER || -L $VPN_MANAGER || $(stat -c '%u %A' "$VPN_MANAGER" 2> /dev/null) != 0\ -????-??-?* ]]; then
     echo "$VPN_MANAGER is missing or not root-owned and private: run ./install.sh" >&2
     exit 2
@@ -127,7 +129,7 @@ else
 fi
 # IPv6 is blocked by the IPv6 guard (ip6tables), not by routes: the uplink
 # keeps its IPv6 default route, the guard rejects what would use it
-if sudo /usr/local/bin/vpn-kill-switch ipv6-guard status > /dev/null 2>&1; then
+if sudo "$PROGRAMS/vpn-kill-switch" ipv6-guard status > /dev/null 2>&1; then
     pass "the IPv6 guard is on"
 else
     fail "the IPv6 guard is off while connected"
