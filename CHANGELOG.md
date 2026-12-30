@@ -32,6 +32,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `status` does. It used its default, and with a space after `true` did nothing.
   - `status` never asks for a password. When it can't read the firewall, it says
     that the kill switch is UNKNOWN, not DISABLED.
+- The kill switch (#460):
+  - During a reconnect, `vpn status` no longer says that the kill switch blocks
+    traffic when somebody added a rule to its chain that may let traffic out:
+    it says that it can't tell. Only DNS to your router counts as such, not
+    DNS to a VPN server on port 53.
+  - `vpn kill-switch emergency` removes every jump to its rules. After an
+    interrupted run one could stay.
 
 ## [1.1.0] - 2026-12-29
 
