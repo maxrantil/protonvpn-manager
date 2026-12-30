@@ -1731,6 +1731,12 @@ for m in plain accessible; do
     check "$m, reconnecting, the kill switch can't be read: says so" "$out" \
         bash -c '[[ $0 == *"attempt 2"*"an'"'"'t tell whether the kill switch blocks traffic"* && $0 != *"until the VPN is back"* ]]' "$out"
 done
+out=$(status_says plain yes reconnecting true 2 3)
+check "plain, reconnecting, LAN DNS allowed: says that DNS to the router gets out" "$out" \
+    has "$out" "RECONNECTING (attempt 2; the kill switch blocks traffic, except DNS to your router, until the VPN is back)"
+out=$(status_says accessible yes reconnecting true 2 3)
+check "accessible, reconnecting, LAN DNS allowed: says that DNS to the router gets out" "$out" \
+    has "$out" "reconnecting, attempt 2. The kill switch blocks all traffic, except DNS to your router, until the VPN is back."
 # No attempt of the watcher's own yet (another reconnect holds the lock)
 out="$(for m in plain accessible; do for st in reconnecting fallback; do status_says "$m" yes "$st" true 0; done; done)"
 check "no attempt counted yet: never 'attempt 0'" "$out" bash -c '[[ $0 != *attempt* ]]' "$out"
@@ -1941,7 +1947,8 @@ out=$(config_says dead-peer-recovery on)
 check "vpn config dead-peer-recovery on: DEAD_PEER_RECOVERY=true" "$out" grep -qx "DEAD_PEER_RECOVERY=true" "$C/config"
 out=$(config_says dead-peer-recovery status)
 check "vpn config dead-peer-recovery status: on" "$out" bash -c 'plain=$(sed "s/\x1b\[[0-9;]*m//g" <<< "$0"); [[ ${plain,,} == *"dead-peer recovery: on"* ]]' "$out"
-for want in "0:the kill switch blocks traffic" "1:NOT protected" "2:can't tell whether the kill switch blocks traffic"; do
+for want in "0:the kill switch blocks traffic" "1:NOT protected" "2:can't tell whether the kill switch blocks traffic" \
+    "3:the kill switch blocks traffic, except DNS to your router"; do
     out=$(KS=${want%%:*} config_says dead-peer-recovery status)
     check "vpn config dead-peer-recovery status, reconnecting, is-blocking ${want%%:*}: ${want#*:}" "$out" has "$out" "${want#*:}"
 done

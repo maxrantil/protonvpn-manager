@@ -548,7 +548,8 @@ vpn_dns_mismatch() {
 
 # Does the kill switch block traffic at this moment? Read without a password
 # prompt. Uses $VPN_DIR of the calling script.
-# Returns 0 yes, 1 no (off, or only one of IPv4 and IPv6), 2 can't tell
+# Returns 0 yes, 1 no (off, or only one of IPv4 and IPv6), 2 can't tell,
+# 3 all but DNS to the router (KILL_SWITCH_ALLOW_LAN_DNS)
 kill_switch_blocks() {
     local kill_switch="${VPN_DIR:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")}/vpn-kill-switch"
     [[ -x $kill_switch ]] || return 2
@@ -578,12 +579,13 @@ vpn_dns_state() {
 
     # Reconnecting behind the kill switch: nothing gets out, and the reconnect
     # turns the guard on itself. "vpn cleanup" would end the reconnect and
-    # turn the kill switch off (#455). With KILL_SWITCH_ALLOW_LAN_DNS, DNS to
-    # the router does get out: then only the cleanup advice is left out
+    # turn the kill switch off (#455). When DNS to the router does get out,
+    # or the kill switch can't be read, only the cleanup advice is left out
     if declare -F watch_state_current > /dev/null && watch_state_current &&
-        [[ ${WATCH_STATE[state]:-} == reconnecting ]] &&
-        kill_switch_blocks; then
-        if [[ $running != yes || "$(vpn_config_value KILL_SWITCH_ALLOW_LAN_DNS false)" != true ]]; then
+        [[ ${WATCH_STATE[state]:-} == reconnecting ]]; then
+        rc=0
+        kill_switch_blocks || rc=$?
+        if [[ $rc -eq 0 ]] || [[ $rc -ne 1 && $running != yes ]]; then
             return 0
         fi
     fi

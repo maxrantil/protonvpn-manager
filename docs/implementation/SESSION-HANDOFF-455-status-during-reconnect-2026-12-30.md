@@ -16,11 +16,11 @@
   counts for up to 600 s (`WATCH_ATTEMPT_MAX`), otherwise 45 s as before. The
   45 s had also hidden "traffic NOT protected" with the kill switch off.
 - **The kill switch** is read each time (`vpn-kill-switch is-blocking`: both
-  halves, never a password prompt). Turned off during an attempt, status says
+  halves by their rules, never a password prompt). Turned off during an attempt, status says
   that traffic is NOT protected; unreadable, it says that it can't tell.
 - **DNS advice**: none while the watcher reconnects and the kill switch blocks
-  traffic. With `KILL_SWITCH_ALLOW_LAN_DNS=true` only the `vpn cleanup` advice is
-  left out. The guard's state is still shown. `vpn doctor` uses the same code.
+  traffic. With `KILL_SWITCH_ALLOW_LAN_DNS=true`, or when it can't be read, only
+  the `vpn cleanup` advice is left out; status names the DNS exception. The guard's state is still shown. `vpn doctor` uses the same code.
 
 ## Decisions
 
@@ -36,7 +36,8 @@ tried on a live connection. CI runs the whole suite.
 ### Agent Validation Status
 
 - [x] security-validator: 3 (the kill switch turned off meanwhile, LAN DNS, one
-  half on, a password prompt); all fixed, not scored again
+  half on, a password prompt); all fixed.
+  Second review 3.5 (the DNS exception not named, only the jump checked); fixed
 - [x] code-quality-analyzer: 3.5 (the password prompt, a next try shown during
   an attempt); fixed, not scored again
 

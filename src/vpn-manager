@@ -425,7 +425,7 @@ show_dns_state() {
 # Args: $1 = plain | accessible, $2 = yes when this tool's VPN (OpenVPN or
 # WireGuard) runs
 show_watch_state() {
-    local mode=$1 openvpn=$2 started="" since="" next="" uplink attempt blocks=0
+    local mode=$1 openvpn=$2 started="" since="" next="" uplink attempt blocks=0 except=""
     declare -F watch_state_current > /dev/null || return 0
     if [[ $openvpn == yes ]]; then
         if [[ $(get_config_value DEAD_PEER_RECOVERY true) == false ]]; then
@@ -468,6 +468,10 @@ show_watch_state() {
             # The kill switch as it is now: the state was written when the
             # attempt began, minutes ago perhaps (#455)
             kill_switch_blocks || blocks=$?
+            if [[ $blocks == 3 ]]; then
+                blocks=0
+                except=", except DNS to your router,"
+            fi
             if [[ $blocks == 1 && $mode == accessible ]]; then
                 echo "  Warning: your traffic is NOT protected: the kill switch doesn't block all traffic. Reconnecting${attempt:+, attempt $attempt}."
             elif [[ $blocks == 1 ]]; then
@@ -477,9 +481,9 @@ show_watch_state() {
             elif [[ $blocks != 0 ]]; then
                 echo -e "${YELLOW}${BOLD}[WARN]${NC} ${YELLOW}⚠ VPN Status: RECONNECTING (${attempt:+attempt $attempt; }can't tell whether the kill switch blocks traffic)${NC}"
             elif [[ $mode == accessible ]]; then
-                echo "  Status: reconnecting${attempt:+, attempt $attempt}. The kill switch blocks all traffic until the VPN is back."
+                echo "  Status: reconnecting${attempt:+, attempt $attempt}. The kill switch blocks all traffic$except until the VPN is back."
             else
-                echo -e "${YELLOW}${BOLD}[WARN]${NC} ${YELLOW}⚠ VPN Status: RECONNECTING (${attempt:+attempt $attempt; }the kill switch blocks traffic until the VPN is back)${NC}"
+                echo -e "${YELLOW}${BOLD}[WARN]${NC} ${YELLOW}⚠ VPN Status: RECONNECTING (${attempt:+attempt $attempt; }the kill switch blocks traffic$except until the VPN is back)${NC}"
             fi
             ;;
         fallback)
@@ -1428,6 +1432,7 @@ handle_config_dead_peer_recovery() {
                             kill_switch_blocks || blocks=$?
                             case $blocks in
                                 0) words="running, reconnecting (the kill switch blocks traffic)" ;;
+                                3) words="running, reconnecting (the kill switch blocks traffic, except DNS to your router)" ;;
                                 1) words="running, reconnecting; traffic is NOT protected meanwhile" ;;
                                 *) words="running, reconnecting (can't tell whether the kill switch blocks traffic)" ;;
                             esac

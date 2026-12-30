@@ -553,6 +553,23 @@ test_is_blocking() {
     blocking 1 "only the IPv4 half on"
     ks disable > /dev/null 2>&1
     blocking 1 "turned off again"
+    # The jump alone proves nothing: the rules count
+    ks dns-guard on > /dev/null 2>&1
+    ks ipv6-guard on > /dev/null 2>&1
+    ks enable --force 192.0.2.1 > /dev/null 2>&1
+    blocking 0 "on, with both guards ahead of it"
+    fake iptables -I OUTPUT 1 -j ACCEPT
+    blocking 2 "another program's rule ahead of it"
+    fake iptables -D OUTPUT -j ACCEPT
+    blocking 0 "that rule gone"
+    fake iptables -F VPN_KILL_SWITCH
+    blocking 1 "its IPv4 chain emptied"
+    ks enable --force 192.0.2.1 > /dev/null 2>&1
+    fake ip6tables -F VPN_KILL_SWITCH_V6
+    blocking 1 "its IPv6 chain emptied"
+    ks enable --force 192.0.2.1 > /dev/null 2>&1
+    fake iptables -I VPN_KILL_SWITCH 1 -d 192.168.1.1 -p udp -m udp --dport 53 -j ACCEPT
+    blocking 3 "DNS to the router let through (KILL_SWITCH_ALLOW_LAN_DNS)"
 }
 
 echo -e "${T_BLUE}========================================${T_NC}"

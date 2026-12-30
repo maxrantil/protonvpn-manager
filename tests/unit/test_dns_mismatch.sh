@@ -431,16 +431,20 @@ test_state_reconnecting() {
         [[ $OUT == *"warn=DNS guard is off while connected"* ]]
         report $? "reconnecting, kill switch not known to block everything (is-blocking $rc): warns" "$OUT"
     done
-    # KILL_SWITCH_ALLOW_LAN_DNS lets DNS to the router through
-    echo KILL_SWITCH_ALLOW_LAN_DNS=true > "$CONF_DIR/config"
-    reconnect_state yes reconnecting 0
+    # 3: KILL_SWITCH_ALLOW_LAN_DNS lets DNS to the router through
+    reconnect_state yes reconnecting 3
     [[ $OUT == *"warn=DNS guard is off while connected"* ]]
     report $? "reconnecting, kill switch on, LAN DNS allowed: warns" "$OUT"
     touch "$RC/tun0" "$RC/vpn_routes"
-    reconnect_state no reconnecting 0
-    [[ $OUT != *"vpn cleanup"* ]]
-    report $? "reconnecting, LAN DNS allowed, old tunnel: still no 'vpn cleanup'" "$OUT"
-    rm -f "$RC/tun0" "$RC/vpn_routes" "$CONF_DIR/config"
+    for rc in 2 3; do
+        reconnect_state no reconnecting "$rc"
+        [[ $OUT != *"vpn cleanup"* ]]
+        report $? "reconnecting, is-blocking $rc, old tunnel: still no 'vpn cleanup'" "$OUT"
+    done
+    reconnect_state no reconnecting 1
+    [[ $OUT == *"vpn cleanup"* ]]
+    report $? "reconnecting, kill switch off, old tunnel: 'vpn cleanup' is advised" "$OUT"
+    rm -f "$RC/tun0" "$RC/vpn_routes"
     local st
     for st in connected not-passing fallback; do
         reconnect_state yes "$st" 0
