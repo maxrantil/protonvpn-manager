@@ -74,6 +74,8 @@ fi
 [[ $1 == -n ]] && shift
 case "$1" in
     true | iptables | ip6tables | iptables-restore | ip6tables-restore) exec "$@" ;;
+    # The kill switch's record of its server, in the sandbox's session directory
+    mktemp | tee | mv | cat | rm) [[ "$*" != *"$VPN_SESSION_DIR"* ]] || exec "$@" ;;
 esac
 echo "sudo:$*" >> "$CALLS"
 exit 1
@@ -84,9 +86,20 @@ if [[ $1 == link && $2 == show ]]; then
     [[ -e $LINKS/$3 ]]
     exit
 fi
+[[ "$*" != "route show default" ]] || echo "default via 192.168.1.1 dev wlan0 proto dhcp"
 exit 0
 EOF
-chmod +x "$FAKES/sudo" "$FAKES/ip"
+# stat: the session directory and its files are root's, as on a real machine
+cat > "$FAKES/stat" << 'EOF'
+#!/bin/bash
+if [[ "$1 $2 $3" == "-c %u %a --" && $4 == "$VPN_SESSION_DIR"* && -e $4 ]]; then
+    echo "0 $(/usr/bin/stat -c %a -- "$4")"
+    exit
+fi
+exec /usr/bin/stat "$@"
+EOF
+chmod +x "$FAKES/sudo" "$FAKES/ip" "$FAKES/stat"
+chmod 700 "$WORK_DIR/session"
 SANDBOX_PATH="$FAKES:$SYSBIN"
 
 reset_fw() {
@@ -606,6 +619,78 @@ test_reconnect_status_never_prompts() {
     rm -f "$FW/sudo_needs_password" "$WORK_DIR/home/.config/vpn/config"
 }
 
+# Rules in the kill switch's own chains that it didn't write (#460)
+# own_chain <v4|v6> <exit code> <position> <rule> <name>
+own_chain() {
+    local tool=iptables chain=VPN_KILL_SWITCH
+    [[ $1 == v4 ]] || { tool=ip6tables chain=VPN_KILL_SWITCH_V6; }
+    ks enable --force 192.0.2.1 > /dev/null 2>&1
+    # shellcheck disable=SC2086  # position and rule are words
+    fake "$tool" -I "$chain" $3 $4
+    blocking "$2" "$5"
+}
+
+test_is_blocking_own_chain() {
+    reset_fw
+    own_chain v4 2 1 "-d 198.51.100.9 -j ACCEPT" "another address let through by hand"
+    own_chain v4 2 1 "-j ACCEPT" "everything let through by hand"
+    own_chain v4 2 1 "-j RETURN" "everything handed back by hand"
+    own_chain v4 2 1 "-o wlan0 -j ACCEPT" "another interface let through by hand"
+    own_chain v4 2 1 "-p tcp -m tcp --dport 443 -j ACCEPT" "a port let through by hand"
+    own_chain v4 2 1 "-p udp -m udp --dport 53 -j ACCEPT" "DNS to anywhere let through by hand"
+    own_chain v4 2 1 "-d 198.51.100.9 -p udp -m udp --dport 53 -j ACCEPT" "DNS to an address that isn't the router"
+    own_chain v4 2 1 "-d 0.0.0.0/1 -p udp -m udp --dport 53 -j ACCEPT" "DNS to half the internet"
+    own_chain v4 3 1 "-d 192.168.1.1/32 -p tcp -m tcp --dport 53 -j ACCEPT" "DNS by TCP to the router"
+    own_chain v4 2 1 "-o tun7 -j ACCEPT" "another program's tunnel let through by hand"
+    own_chain v4 2 1 "-m comment --comment \"-j REJECT\" -j ACCEPT" "a comment that looks like a refusal"
+    own_chain v6 2 1 "-d 2001:db8::1 -p udp -m udp --dport 53 -j ACCEPT" "IPv6 DNS let through by hand"
+    own_chain v6 2 1 "-d 2001:db8::9 -j ACCEPT" "another IPv6 address let through by hand"
+    own_chain v4 0 1 "-d 198.51.100.9 -j DROP" "one more address blocked by hand"
+    own_chain v4 0 "" "-p tcp -m tcp --dport 25 -j REJECT --reject-with tcp-reset" "a port refused by hand"
+    # The last rule drops all: what comes after it is never reached
+    ks enable --force 192.0.2.1 > /dev/null 2>&1
+    fake iptables -A VPN_KILL_SWITCH -j ACCEPT
+    blocking 0 "a rule by hand after the final DROP"
+    # As the real iptables prints them
+    ks enable --force 192.0.2.1 > /dev/null 2>&1
+    sed -i 's|^-d 192.0.2.1 |-d 192.0.2.1/32 |; s/ESTABLISHED,RELATED/RELATED,ESTABLISHED/; s/^-p udp --sport/-p udp -m udp --sport/' "$FW/v4/VPN_KILL_SWITCH"
+    blocking 0 "its rules in iptables' own form"
+    touch "$LINKS/tailscale0"
+    ks enable --force 192.0.2.1 > /dev/null 2>&1
+    blocking 0 "on, with Tailscale"
+    # A VPN server on port 53 is not the router
+    local record="$WORK_DIR/session/kill_switch.server"
+    printf 'client\nproto udp\nremote 192.0.2.1 53\nremote 192.0.2.2 1194\n' > "$WORK_DIR/session/profile.ovpn"
+    ks enable --force 192.0.2.1 > /dev/null 2>&1
+    grep -q '^192.0.2.1 udp 53 ' "$record" && fw_rules v4 | grep -q -- '-d 192.0.2.1 -p udp -m udp --dport 53 -j ACCEPT'
+    report $? "a VPN server on port 53 is allowed and recorded" "$(cat "$record"; fw_rules v4)"
+    blocking 0 "a VPN server on port 53"
+    fake iptables -I VPN_KILL_SWITCH 1 -d 192.0.2.1 -p tcp -m tcp --dport 53 -j ACCEPT
+    blocking 2 "DNS by TCP to it, which the kill switch doesn't allow"
+    # Without the record nothing says which server is the VPN's
+    printf 'client\nproto udp\nremote 192.0.2.1 1194\n' > "$WORK_DIR/session/profile.ovpn"
+    ks enable --force 192.0.2.1 > /dev/null 2>&1
+    rm -f "$record"
+    blocking 2 "its record of the server gone"
+    rm -f "$WORK_DIR/session/profile.ovpn"
+    ks disable > /dev/null 2>&1
+}
+
+# An interrupted run can leave a jump twice: emergency removes them all
+test_emergency_removes_duplicate_jumps() {
+    reset_fw
+    ks enable --force 192.0.2.1 > /dev/null 2>&1
+    fake iptables -A OUTPUT -j VPN_KILL_SWITCH
+    fake ip6tables -A OUTPUT -j VPN_KILL_SWITCH_V6
+    fake ip6tables -A OUTPUT -j VPN_KILL_SWITCH_V6
+    ks emergency > /dev/null 2>&1
+    report $? "emergency with duplicate jumps succeeds"
+    ! fw_rules v4 | grep -q VPN_KILL_SWITCH && ! fw_rules v6 | grep -q VPN_KILL_SWITCH
+    report $? "emergency removes every kill switch jump and both chains" "$(fw_rules v4; fw_rules v6)"
+    ks emergency > /dev/null 2>&1
+    report $? "emergency with nothing left to remove succeeds"
+}
+
 echo -e "${T_BLUE}========================================${T_NC}"
 echo -e "${T_BLUE}Guard Chain Test Suite${T_NC}"
 echo -e "${T_BLUE}========================================${T_NC}"
@@ -636,6 +721,8 @@ test_dns_guard_status_unreadable
 test_dns_guard_status_never_prompts
 test_is_blocking
 test_reconnect_status_never_prompts
+test_is_blocking_own_chain
+test_emergency_removes_duplicate_jumps
 
 echo ""
 echo -e "${T_BLUE}Results: $TESTS_PASSED/$TESTS_RUN passed${T_NC}"
