@@ -92,12 +92,16 @@ check_privileges() {
     return 1
 }
 
+# sudo as run_iptables and run_ip6tables use it; `is-enabled --no-password`
+# makes it fail where it would ask for a password
+SUDO=(sudo)
+
 # Run iptables command with appropriate privileges
 run_iptables() {
     if [[ $EUID -eq 0 ]]; then
         iptables "$@"
     else
-        sudo iptables "$@"
+        "${SUDO[@]}" iptables "$@"
     fi
 }
 
@@ -106,7 +110,7 @@ run_ip6tables() {
     if [[ $EUID -eq 0 ]]; then
         ip6tables "$@"
     else
-        sudo ip6tables "$@"
+        "${SUDO[@]}" ip6tables "$@"
     fi
 }
 
@@ -1159,6 +1163,7 @@ case "${1:-}" in
         exit $?
         ;;
     "is-enabled" | "check")
+        [[ ${2:-} != --no-password ]] || SUDO=(sudo -n)
         rc=0
         is_enabled || rc=$?
         if ((rc == 2)); then

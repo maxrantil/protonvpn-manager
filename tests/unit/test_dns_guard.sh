@@ -572,6 +572,40 @@ test_is_blocking() {
     blocking 3 "DNS to the router let through (KILL_SWITCH_ALLOW_LAN_DNS)"
 }
 
+# ---------------------------------------------------------------------------
+# vpn config auto-reconnect status: the kill switch, without a prompt (#459)
+# ---------------------------------------------------------------------------
+# reconnect_status <expected text> <name>
+reconnect_status() {
+    local out
+    out=$(env -i HOME="$WORK_DIR/home" PATH="$SANDBOX_PATH" FAKE_FW_DIR="$FW" CALLS="$CALLS" \
+        LINKS="$LINKS" NO_COLOR=1 XDG_RUNTIME_DIR="$WORK_DIR/run" VPN_SESSION_DIR="$WORK_DIR/session" \
+        "$BASH" "$SRC_DIR/vpn-manager" config auto-reconnect status 2>&1)
+    [[ $out == *"Auto-reconnect: ENABLED"* && $out == *"$1"* ]]
+    report $? "auto-reconnect status, $2: $1" "$out"
+}
+
+test_reconnect_status_never_prompts() {
+    reset_fw
+    mkdir -p "$WORK_DIR/home/.config/vpn"
+    echo "AUTO_RECONNECT=true" > "$WORK_DIR/home/.config/vpn/config"
+    reconnect_status "Kill switch: DISABLED" "kill switch off"
+    ks enable --force 192.0.2.1 > /dev/null 2>&1
+    reconnect_status "Kill switch: ENABLED" "kill switch on"
+    touch "$FW/sudo_needs_password"
+    : > "$CALLS"
+    reconnect_status "Kill switch: UNKNOWN" "no sudo credentials"
+    ks is-enabled --no-password > /dev/null 2>&1
+    [[ $? -eq 2 ]]
+    report $? "is-enabled --no-password without sudo credentials: exit 2"
+    ! grep -q '^sudo-prompt:' "$CALLS"
+    report $? "neither runs sudo in a way that prompts" "$(cat "$CALLS")"
+    ks is-enabled > /dev/null 2>&1
+    grep -q '^sudo-prompt:' "$CALLS"
+    report $? "is-enabled alone may still ask, as before" "$(cat "$CALLS")"
+    rm -f "$FW/sudo_needs_password" "$WORK_DIR/home/.config/vpn/config"
+}
+
 echo -e "${T_BLUE}========================================${T_NC}"
 echo -e "${T_BLUE}Guard Chain Test Suite${T_NC}"
 echo -e "${T_BLUE}========================================${T_NC}"
@@ -601,6 +635,7 @@ test_dns_guard_off_failures
 test_dns_guard_status_unreadable
 test_dns_guard_status_never_prompts
 test_is_blocking
+test_reconnect_status_never_prompts
 
 echo ""
 echo -e "${T_BLUE}Results: $TESTS_PASSED/$TESTS_RUN passed${T_NC}"

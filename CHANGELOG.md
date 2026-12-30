@@ -22,6 +22,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `vpn status` no longer says CONNECTED in green when the tunnel passes no
   traffic (#457): "NOT PASSING TRAFFIC", "RECONNECTING" or "traffic NOT
   protected" is then the status line itself, not a line below it.
+- `vpn config auto-reconnect` (#459):
+  - `cooldown` (0 to 999999) and `max-attempts` (0 to 9999) refuse a number that
+    the reconnect hook would ignore for its default, with exit code 1. They said
+    that it was set.
+  - `status` shows the numbers the hook uses, and says so when that is the
+    default because the config file's value can't be used.
+  - The hook reads a value with a space or a Windows line ending after it, as
+    `status` does. It used its default, and with a space after `true` did nothing.
+  - `status` never asks for a password. When it can't read the firewall, it says
+    that the kill switch is UNKNOWN, not DISABLED.
 
 ## [1.1.0] - 2026-12-29
 

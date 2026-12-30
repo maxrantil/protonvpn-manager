@@ -30,6 +30,8 @@ check() {
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 export HOME="$WORK/home" XDG_RUNTIME_DIR="$WORK/run" XDG_STATE_HOME="$WORK/home/.local/state"
+# vpn-manager writes its settings below XDG_CONFIG_HOME: never the real one
+export XDG_CONFIG_HOME="$HOME/.config"
 export VPN_CONFIG_DIR="$HOME/.config/vpn" LOCATIONS_DIR="$HOME/.config/vpn/locations" NO_COLOR=1 VPN_ACCESSIBLE_MODE=0
 # In this locale [0-9] matches a superscript 2 as well; not in C.UTF-8. Where
 # it isn't installed, the checks with 1² prove less
@@ -181,6 +183,58 @@ export SHOW=GRACE
 check "grace 45 is 45" 45 "$(hook AUTO_RECONNECT_GRACE=45 60 1)"
 check "grace 045: the default" 0 "$(hook AUTO_RECONNECT_GRACE=045 60 1)"
 check "grace 1²: the default" 0 "$(hook AUTO_RECONNECT_GRACE="1²" 60 1)"
+
+echo -e "${T_BLUE}vpn config auto-reconnect: only numbers the hook uses${T_NC}"
+# AUTO_RECONNECT stays off here: status then doesn't ask the kill switch
+config() { "$BASH" "$SRC/vpn-manager" config auto-reconnect "$@" 2>&1; }
+# sets <cooldown|max-attempts> <value>: the exit code and the file after it
+sets() {
+    local rc=0
+    printf 'AUTO_RECONNECT=false\n' > "$CONFIG"
+    config "$1" "$2" > /dev/null || rc=$?
+    echo "$rc $(sed -n 's/^AUTO_RECONNECT_[A-Z_]*=//p' "$CONFIG")"
+}
+# used_by_hook <COOLDOWN|MAX_ATTEMPTS> <value>: what the hook makes of it
+used_by_hook() { SHOW=$1 hook "AUTO_RECONNECT_$1=$2" 60 1; }
+check "cooldown 60 is set" "0 60" "$(sets cooldown 60)"
+check "cooldown 090 is set as 90" "0 90" "$(sets cooldown 090)"
+check "cooldown 999999 is set" "0 999999" "$(sets cooldown 999999)"
+check "the hook uses 999999" 999999 "$(used_by_hook COOLDOWN 999999)"
+check "max-attempts 9999 is set" "0 9999" "$(sets max-attempts 9999)"
+check "the hook uses 9999" 9999 "$(used_by_hook MAX_ATTEMPTS 9999)"
+check "cooldown 1000000: refused, nothing written" "1 " "$(sets cooldown 1000000)"
+check "the hook would use its default" 30 "$(used_by_hook COOLDOWN 1000000)"
+check "max-attempts 10000: refused, nothing written" "1 " "$(sets max-attempts 10000)"
+check "the hook would use its default" 3 "$(used_by_hook MAX_ATTEMPTS 10000)"
+for bad in $HUGE "1²" -5 abc "1 2"; do
+    check "cooldown $bad: refused, nothing written" "1 " "$(sets cooldown "$bad")"
+    check "max-attempts $bad: refused, nothing written" "1 " "$(sets max-attempts "$bad")"
+done
+check "a refusal names the limit" "Error: the cooldown is a number of seconds from 0 to 999999" \
+    "$(config cooldown 1000000 | head -1)"
+check "a refusal names the limit" "Error: the maximum is a number of attempts from 0 to 9999" \
+    "$(config max-attempts 10000 | head -1)"
+check "no value: the usage and the current one" "Usage: vpn config auto-reconnect cooldown <seconds>|Current: 30s" \
+    "$(: > "$CONFIG"; config cooldown | paste -sd'|')"
+# The same line gives the same number in the hook and in status
+for line in 'COOLDOWN=120 ' $'COOLDOWN=120\r' 'COOLDOWN="120" ' "COOLDOWN='120'" 'COOLDOWN=12 0' 'COOLDOWN='; do
+    want=$(used_by_hook "${line%%=*}" "${line#*=}")
+    printf 'AUTO_RECONNECT_%s\n' "$line" > "$CONFIG"
+    check "$(printf '%q' "$line"): status shows $want, as the hook uses" "$want" "$(config status | sed -n 's/^Cooldown: \([0-9]*\)s.*/\1/p')"
+done
+check "'COOLDOWN=120 ' is 120, not the default" 120 "$(used_by_hook COOLDOWN '120 ')"
+check "'AUTO_RECONNECT=true ' is on in the hook, as status says" true \
+    "$(SHOW=AUTO_RECONNECT hook 'AUTO_RECONNECT=true ' 60 1)"
+# shown <settings line>...: the two lines of status
+shown() {
+    printf '%s\n' "$@" > "$CONFIG"
+    config status | grep -E '^(Cooldown|Max)' | paste -sd'|'
+}
+check "status shows what is set" "Cooldown: 60s between attempts|Max attempts: 8 per 5-minute window" \
+    "$(shown AUTO_RECONNECT_COOLDOWN=60 AUTO_RECONNECT_MAX_ATTEMPTS=08)"
+check "status shows the default the hook uses, and why" \
+    "Cooldown: 30s between attempts (the default: the config file's value can't be used)|Max attempts: 3 per 5-minute window (the default: the config file's value can't be used)" \
+    "$(shown AUTO_RECONNECT_COOLDOWN=1000000 AUTO_RECONNECT_MAX_ATTEMPTS=many)"
 
 echo ""
 echo -e "${T_BLUE}Results: $TESTS_PASSED/$TESTS_RUN passed${T_NC}"
