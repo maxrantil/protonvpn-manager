@@ -624,7 +624,6 @@ Needs `wireguard-tools` and a fresh Proton WireGuard config (`.conf`, with
 NetShield off or on, IPv4 endpoint), saved as mode 600. Disconnect first.
 
 ```bash
-./install.sh
 tests/live/wireguard-gate.sh ~/.config/vpn/locations/<profile>.conf
 ```
 
@@ -658,10 +657,12 @@ no server address. To keep the session for the checks below, `touch
 Needs an OpenVPN or WireGuard session of this tool with the dead-peer
 watcher running (`vpn status` shows `Dead-peer recovery: watching`; a fresh
 connect starts it). Run each case in a terminal of its own: the "on" case
-blocks all traffic, this session's too, until the VPN is back.
+blocks all traffic, this session's too, until the VPN is back. The scripts use
+the installed programs: the package's, or those of `./install.sh`. The "on" case
+also reads `vpn status` for 150 s while it reconnects (#455, #457).
 
 ```bash
-./install.sh && vpn reconnect      # or: vpn custom <WireGuard profile>
+vpn reconnect                      # or: vpn custom <WireGuard profile>
 tests/live/dead-peer-gate.sh off   # the kill switch must be off
 tests/live/dead-peer-gate.sh on    # turns the kill switch on for the run
 tests/live/dead-peer-gate.sh idle  # 10 min, nothing dropped: no false alarm
