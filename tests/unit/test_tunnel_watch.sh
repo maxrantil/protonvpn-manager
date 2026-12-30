@@ -1690,8 +1690,8 @@ status_says() {
     ' 2>&1
 }
 out=$(status_says plain yes not-passing)
-check "not-passing: CONNECTED, NOT PASSING TRAFFIC since the local time it started" "$out" \
-    has "$out" "⚠ VPN Status: CONNECTED, NOT PASSING TRAFFIC (since $(TZ=UTC date -d @1797400000 +%H:%M))"
+check "not-passing: NOT PASSING TRAFFIC since the local time it started" "$out" \
+    has "$out" "⚠ VPN Status: NOT PASSING TRAFFIC (since $(TZ=UTC date -d @1797400000 +%H:%M))"
 out=$(status_says plain yes reconnecting)
 check "reconnecting: the attempt, and traffic blocked by the kill switch" "$out" \
     has "$out" "⚠ VPN Status: RECONNECTING (attempt 2; the kill switch blocks traffic until the VPN is back)"
@@ -1716,9 +1716,9 @@ check "accessible fallback says traffic is NOT protected and names the uplink" "
 for st in not-passing reconnecting fallback; do
     out=$(status_says accessible yes "$st")
     case $st in
-        not-passing) want="Warning: connected, but the tunnel has passed no traffic since" ;;
+        not-passing) want="Status: the VPN tunnel has passed no traffic since" ;;
         reconnecting) want="Status: reconnecting, attempt 2. The kill switch blocks all traffic until the VPN is back." ;;
-        fallback) want="Warning: the VPN is not connected and your traffic is NOT protected. It bypasses the VPN through wlan0. Reconnecting, attempt 2; next try at" ;;
+        fallback) want="Status: not connected, and your traffic is NOT protected. It bypasses the VPN through wlan0. Reconnecting, attempt 2; next try at" ;;
     esac
     check "accessible status, $st: the sentence says what it means" "$out" has "$out" "$want"
 done
@@ -1726,7 +1726,7 @@ done
 for m in plain accessible; do
     out=$(status_says "$m" yes reconnecting true 2 1)
     check "$m, reconnecting, the kill switch turned off meanwhile: NOT protected" "$out" \
-        bash -c '[[ $0 == *"NOT protected"*"attempt 2"* && $0 != *"until the VPN is back"* ]]' "$out"
+        bash -c '[[ $0 == *"NOT protected"* && $0 == *"attempt 2"* && $0 == *"Status: "* && $0 != *"until the VPN is back"* ]]' "$out"
     out=$(status_says "$m" yes reconnecting true 2 2)
     check "$m, reconnecting, the kill switch can't be read: says so" "$out" \
         bash -c '[[ $0 == *"attempt 2"*"an'"'"'t tell whether the kill switch blocks traffic"* && $0 != *"until the VPN is back"* ]]' "$out"
@@ -1773,9 +1773,9 @@ real_status() {
         wireguard_session_up() { [[ $RUNNING == wg ]] && session_record_load; }
         wg_handshake_age() { echo 184; }
         kill_switch_blocks() { return 0; }
-        is_vpn_running() { [[ $RUNNING == yes ]]; }
+        is_vpn_running() { [[ $RUNNING == yes || $RUNNING == notun ]]; }
         get_vpn_pid() { echo 4242; }
-        get_vpn_interface() { echo tun0; }
+        get_vpn_interface() { [[ $RUNNING == notun ]] || echo tun0; }
         get_interface_ip() { echo 10.96.0.26; }
         get_vpn_gateway() { echo 10.96.0.1; }
         get_cached_external_ip() { echo 203.0.113.7; }
@@ -1791,7 +1791,10 @@ real_status() {
             declare -gA SESSION_RECORD=([protocol]=$proto [started]=1797300000 [endpoint]=192.0.2.10 [port]=51820)
         }
         ps() { echo " 01:02"; }
+        # As vpn-manager runs
+        set -euo pipefail
         "$1"
+        echo "END rc=0"
     ' _ "$1" 2>&1
 }
 up=$(cut -d. -f1 /proc/uptime)
@@ -1802,6 +1805,7 @@ check "vpn status, VPN down and the watcher in fallback: DISCONNECTED, then NOT 
 check "vpn status under NO_COLOR has no escape codes" "$(cat -v <<< "$out" | head -5)" bash -c '! grep -q $'"'"'\e'"'"' <<< "$0"' "$out"
 out=$(real_status show_status_accessible no)
 check "accessible vpn status, VPN down and in fallback: says traffic is NOT protected" "$out" has "$out" "your traffic is NOT protected"
+check "...and the report goes on to its end" "$out" has "$out" "END rc=0"
 # 100 s into an attempt, the watcher's process still running (#455)
 mkdir -p "$E2E/fakewatch"
 printf '#!/bin/bash\nsleep 30\n' > "$E2E/fakewatch/vpn-tunnel-watch"
@@ -1864,7 +1868,7 @@ out=$(real_status show_status wg)
 check "vpn status, a WireGuard session with no current watcher: recovery is not running" "$out" has "$out" "Dead-peer recovery is not running"
 # A tunnel that passes no traffic is never called connected and fine: the
 # watcher's line is the status line (#457, seen live)
-for run in wg yes; do
+for run in wg yes notun; do
     for st in not-passing reconnecting fallback; do
         printf 'version=1\nstate=%s\nsince=1797400000\nattempt=1\nnext=\nsession=1797300000\nupdated=%s\n' \
             "$st" "$(cut -d. -f1 /proc/uptime)" > "$E2E/state"
@@ -1874,6 +1878,11 @@ for run in wg yes; do
             fallback) want="traffic NOT protected" say="NOT protected" ;;
         esac
         out=$(real_status show_status "$run")
+        if [[ $run == notun ]]; then
+            check "vpn status, OpenVPN still connecting, $st: NO TUNNEL, then the watcher's line, once" "$out" \
+                bash -c '[[ $0 == *"NO TUNNEL"*"$1"* && $(grep -c "$2" <<< "$0") == 1 && $0 != *"✓"* ]]' "$out" "$want" "${want%% (*}"
+            continue
+        fi
         first=$(grep -m1 "VPN Status:" <<< "$out")
         check "vpn status ($run), $st: its line is the first and only status line, no green one" "$out" \
             bash -c '[[ $0 == *"$2"* && $(grep -c "VPN Status:" <<< "$1") == 1 && $1 != *"[OK]"* && $1 != *"✓"* ]]' "$first" "$out" "$want"
@@ -1881,8 +1890,9 @@ for run in wg yes; do
             bash -c '[[ $0 == *"Interface: "* && $0 == *"VPN IP: "* && $0 == *"NOTIFY: status_check"* && $0 != *connection_established* ]]' "$out"
         out=$(real_status show_status_accessible "$run")
         check "accessible vpn status ($run), $st: says so instead of 'Status: Connected'" "$out" \
-            bash -c '[[ $0 != *"Status: Connected"* && $(grep -c "$1" <<< "$0") == 1 && $0 == *"$1"*"Network Interface: "* ]]' "$out" "$say"
+            bash -c '[[ $0 != *[Cc]"onnected ("* && $(grep -c "  Status: " <<< "$0") == 1 && $(grep -c "$1" <<< "$0") == 1 && $0 == *"$1"*"Network Interface: "* ]]' "$out" "$say"
     done
+    [[ $run != notun ]] || continue
     printf 'version=1\nstate=connected\nsince=1797400000\nattempt=0\nnext=\nsession=1797300000\nupdated=%s\n' "$(cut -d. -f1 /proc/uptime)" > "$E2E/state"
     out=$(real_status show_status "$run")
     check "vpn status ($run), traffic passing: CONNECTED first, then the watcher" "$out" \

@@ -28,7 +28,9 @@ dead tunnel. CI runs the whole suite.
 
 ### Agent Validation Status
 
-- Pending
+- [x] code-quality-analyzer: 4.5, low findings only; fixed: the line no longer
+  starts with "connected", accessible mode always has a "Status:" line, the
+  README, and tests for "NO TUNNEL" and `set -e`
 
 ## Next Session Priorities
 

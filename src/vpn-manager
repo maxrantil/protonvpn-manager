@@ -427,7 +427,7 @@ show_dns_state() {
 # Returns 1 when the watcher says that the tunnel passes no traffic: its line
 # then replaces "connected" (#457)
 show_watch_state() {
-    local mode=$1 openvpn=$2 started="" since="" next="" uplink attempt blocks=0 except=""
+    local mode=$1 openvpn=$2 started="" since="" next="" uplink attempt blocks=0 except="" lead
     declare -F watch_state_current > /dev/null || return 0
     if [[ $openvpn == yes ]]; then
         if [[ $(get_config_value DEAD_PEER_RECOVERY true) == false ]]; then
@@ -461,9 +461,9 @@ show_watch_state() {
             ;;
         not-passing)
             if [[ $mode == accessible ]]; then
-                echo "  Warning: connected, but the tunnel has passed no traffic since $since. If this goes on, the VPN is reconnected."
+                echo "  Status: the VPN tunnel has passed no traffic since $since. If this goes on, the VPN is reconnected."
             else
-                echo -e "${YELLOW}${BOLD}[WARN]${NC} ${YELLOW}⚠ VPN Status: CONNECTED, NOT PASSING TRAFFIC (since $since)${NC}"
+                echo -e "${YELLOW}${BOLD}[WARN]${NC} ${YELLOW}⚠ VPN Status: NOT PASSING TRAFFIC (since $since)${NC}"
             fi
             ;;
         reconnecting)
@@ -475,7 +475,7 @@ show_watch_state() {
                 except=", except DNS to your router,"
             fi
             if [[ $blocks == 1 && $mode == accessible ]]; then
-                echo "  Warning: your traffic is NOT protected: the kill switch doesn't block all traffic. Reconnecting${attempt:+, attempt $attempt}."
+                echo "  Status: reconnecting${attempt:+, attempt $attempt}. Your traffic is NOT protected: the kill switch doesn't block all traffic."
             elif [[ $blocks == 1 ]]; then
                 echo -e "${RED}${BOLD}[ERROR]${NC} ${RED}✗ VPN Status: RECONNECTING, traffic NOT protected: the kill switch doesn't block all traffic${attempt:+ (attempt $attempt)}${NC}"
             elif [[ $blocks != 0 && $mode == accessible ]]; then
@@ -491,7 +491,9 @@ show_watch_state() {
         fallback)
             uplink=$(uplink_device)
             if [[ $mode == accessible ]]; then
-                echo "  Warning: the VPN is not connected and your traffic is NOT protected. It bypasses the VPN through ${uplink:-the network connection}. Reconnecting${attempt:+, attempt $attempt}${next:+; next try at $next}."
+                # With no VPN running, "Status: Disconnected" is above it
+                [[ $openvpn == yes ]] && lead="Status: not connected, and" || lead="Warning:"
+                echo "  $lead your traffic is NOT protected. It bypasses the VPN through ${uplink:-the network connection}. Reconnecting${attempt:+, attempt $attempt}${next:+; next try at $next}."
             else
                 echo -e "${RED}${BOLD}[ERROR]${NC} ${RED}✗ VPN Status: NOT CONNECTED, traffic NOT protected: it bypasses the VPN through ${uplink:-the network connection} (reconnecting${attempt:+, attempt $attempt}${next:+, next try at $next})${NC}"
             fi
@@ -606,7 +608,7 @@ show_status() {
     external_ip=$(get_cached_external_ip)
     echo "$external_ip"
     if [[ -n $dead ]]; then
-        notify_event "status_check" "NOT PASSING TRAFFIC" "$external_ip"
+        notify_event "status_check" "NO TRAFFIC THROUGH THE VPN" "$external_ip"
     elif [[ $running == yes ]]; then
         notify_event "connection_established" "VPN" "$external_ip"
     else
