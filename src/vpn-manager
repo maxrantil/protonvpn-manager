@@ -1359,6 +1359,27 @@ set_config_value() {
     fi
 }
 
+# A number as the reconnect hook takes it (50-vpn-reconnect, load_config):
+# printed as decimal (010 is 10). Fails for a value the hook would ignore for
+# its default. The digits are spelled out: in some locales [0-9] matches more
+# Args: value, most digits
+reconnect_number() {
+    [[ $1 =~ ^[0123456789]+$ && ${#1} -le $2 ]] || return 1
+    echo "$((10#$1))"
+}
+
+# A number setting for status, as the hook uses it
+# Args: key, default, most digits, text after the number
+show_reconnect_number() {
+    local value number
+    value=$(get_config_value "$1" "$2")
+    if number=$(reconnect_number "$value" "$3"); then
+        echo "${number}$4"
+    else
+        echo "${2}$4 (the default: the config file's value can't be used)"
+    fi
+}
+
 # Handle config auto-reconnect subcommand
 handle_config_auto_reconnect() {
     local action="${1:-status}"
@@ -1381,42 +1402,56 @@ handle_config_auto_reconnect() {
                 echo -e "Auto-reconnect: ${BOLD_GREEN}ENABLED${NC}"
 
                 # Check if kill switch is enabled (required)
-                local kill_switch="$VPN_DIR/vpn-kill-switch"
-                if [[ -x "$kill_switch" ]] && "$kill_switch" is-enabled 2> /dev/null; then
-                    echo -e "Kill switch: ${BOLD_GREEN}ENABLED${NC} (required for auto-reconnect)"
-                else
-                    echo -e "Kill switch: ${BOLD_RED}DISABLED${NC}"
-                    echo -e "  ${BOLD_YELLOW}${MARK_WARN} Auto-reconnect will not work without kill switch enabled${NC}"
+                local kill_switch="$VPN_DIR/vpn-kill-switch" enabled=1
+                if [[ -x $kill_switch ]]; then
+                    enabled=0
+                    "$kill_switch" is-enabled --no-password > /dev/null 2>&1 || enabled=$?
                 fi
+                case $enabled in
+                    0) echo -e "Kill switch: ${BOLD_GREEN}ENABLED${NC} (required for auto-reconnect)" ;;
+                    1)
+                        echo -e "Kill switch: ${BOLD_RED}DISABLED${NC}"
+                        echo -e "  ${BOLD_YELLOW}${MARK_WARN} Auto-reconnect will not work without kill switch enabled${NC}"
+                        ;;
+                    *)
+                        echo -e "Kill switch: ${BOLD_YELLOW}UNKNOWN${NC} (can't read the firewall)"
+                        echo "  Auto-reconnect needs it. To check: vpn kill-switch status"
+                        ;;
+                esac
             else
                 echo -e "Auto-reconnect: ${BOLD_YELLOW}DISABLED${NC}"
             fi
 
             # Show other config values
-            local cooldown max_attempts
-            cooldown=$(get_config_value "AUTO_RECONNECT_COOLDOWN" "30")
-            max_attempts=$(get_config_value "AUTO_RECONNECT_MAX_ATTEMPTS" "3")
-            echo "Cooldown: ${cooldown}s between attempts"
-            echo "Max attempts: ${max_attempts} per 5-minute window"
+            echo "Cooldown: $(show_reconnect_number AUTO_RECONNECT_COOLDOWN 30 6 "s between attempts")"
+            echo "Max attempts: $(show_reconnect_number AUTO_RECONNECT_MAX_ATTEMPTS 3 4 " per 5-minute window")"
             ;;
         cooldown)
-            local value="${2:-}"
-            if [[ -n "$value" ]] && [[ "$value" =~ ^[0-9]+$ ]]; then
-                set_config_value "AUTO_RECONNECT_COOLDOWN" "$value"
+            local value
+            if [[ -z ${2:-} ]]; then
+                echo "Usage: vpn config auto-reconnect cooldown <seconds>"
+                echo "Current: $(show_reconnect_number AUTO_RECONNECT_COOLDOWN 30 6 s)"
+            elif value=$(reconnect_number "$2" 6); then
+                set_config_value "AUTO_RECONNECT_COOLDOWN" "$value" || return 1
                 echo "Auto-reconnect cooldown set to ${value}s"
             else
-                echo "Usage: vpn config auto-reconnect cooldown <seconds>"
-                echo "Current: $(get_config_value "AUTO_RECONNECT_COOLDOWN" "30")s"
+                echo "Error: the cooldown is a number of seconds from 0 to 999999" >&2
+                echo "  Nothing was changed." >&2
+                return 1
             fi
             ;;
         max-attempts)
-            local value="${2:-}"
-            if [[ -n "$value" ]] && [[ "$value" =~ ^[0-9]+$ ]]; then
-                set_config_value "AUTO_RECONNECT_MAX_ATTEMPTS" "$value"
+            local value
+            if [[ -z ${2:-} ]]; then
+                echo "Usage: vpn config auto-reconnect max-attempts <number>"
+                echo "Current: $(show_reconnect_number AUTO_RECONNECT_MAX_ATTEMPTS 3 4 "")"
+            elif value=$(reconnect_number "$2" 4); then
+                set_config_value "AUTO_RECONNECT_MAX_ATTEMPTS" "$value" || return 1
                 echo "Auto-reconnect max attempts set to ${value}"
             else
-                echo "Usage: vpn config auto-reconnect max-attempts <number>"
-                echo "Current: $(get_config_value "AUTO_RECONNECT_MAX_ATTEMPTS" "3")"
+                echo "Error: the maximum is a number of attempts from 0 to 9999" >&2
+                echo "  Nothing was changed." >&2
+                return 1
             fi
             ;;
         *)

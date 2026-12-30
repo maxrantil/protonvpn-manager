@@ -97,7 +97,7 @@ capture_all() {
         find_profiles_by_country() { printf "%s\n" "$LOCATIONS_DIR"/se-*.ovpn; }
         quarantine_mark() { :; }
         list_profiles; list_profiles se detailed; list_profiles zz' "${env[@]}" > "$dir/list.out"
-    run_fns vpn-manager 'handle_config_auto_reconnect|handle_config_dead_peer_recovery' '
+    run_fns vpn-manager 'reconnect_number|show_reconnect_number|handle_config_auto_reconnect|handle_config_dead_peer_recovery' '
         VPN_DIR=$WORK/none
         declare -A CFG=()
         set_config_value() { CFG[$1]=$2; }
