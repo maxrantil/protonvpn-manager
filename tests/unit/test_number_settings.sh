@@ -60,12 +60,12 @@ echo -e "${T_BLUE}Settings in the config file${T_NC}"
 connector() {
     "$BASH" -c 'source "$0/vpn-connector" > /dev/null 2>&1; set +e; '"$1" "$SRC"
 }
-# The connect loop never connects; it sleeps 4 times a second
+# The connect loop never connects; it sleeps 10 times a second
 connect_timeout() {
     echo "CONNECT_TIMEOUT=$1" > "$CONFIG"
     connector 'polls=0; sleep() { polls=$((polls + 1)); }
         check_authentication_failure() { :; }; check_connection_progress() { echo in_progress; }
-        monitor_connection_establishment_with_backoff se-1 > /dev/null; echo "$((polls / 4))"'
+        monitor_connection_establishment_with_backoff se-1 > /dev/null; echo "$((polls / 10))"'
 }
 failover_servers() {
     echo "FAILOVER_SERVERS=$1" > "$CONFIG"

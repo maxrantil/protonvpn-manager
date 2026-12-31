@@ -108,11 +108,11 @@ test_timeout_budget() {
 	assert_true "$([[ -n $default && $default -le $MAX_DEFAULT_TIMEOUT ]] && echo true || echo false)" \
 		"Default timeout ${default:-unset}s is within ${MAX_DEFAULT_TIMEOUT}s"
 
-	# 5s at 4 polls/second = 20 polls, then timeout (rc 2)
-	assert_equals "rc=2 sleeps=20" "$(run_monitor 0 5)" "CONNECT_TIMEOUT=5 gives up after 5s with a timeout"
-	# Invalid values fall back to the default (35s = 140 polls)
-	assert_equals "rc=2 sleeps=140" "$(run_monitor 0 abc)" "Invalid CONNECT_TIMEOUT falls back to the default"
-	assert_equals "rc=2 sleeps=140" "$(run_monitor 0 0)" "CONNECT_TIMEOUT=0 falls back to the default"
+	# 5s at 10 polls/second = 50 polls, then timeout (rc 2)
+	assert_equals "rc=2 sleeps=50" "$(run_monitor 0 5)" "CONNECT_TIMEOUT=5 gives up after 5s with a timeout"
+	# Invalid values fall back to the default (35s = 350 polls)
+	assert_equals "rc=2 sleeps=350" "$(run_monitor 0 abc)" "Invalid CONNECT_TIMEOUT falls back to the default"
+	assert_equals "rc=2 sleeps=350" "$(run_monitor 0 0)" "CONNECT_TIMEOUT=0 falls back to the default"
 }
 test_timeout_budget
 
@@ -132,6 +132,22 @@ test_log_markers() {
 		"Peer connection marker checked"
 }
 test_log_markers
+
+echo -e "\n${YELLOW}Testing Log Reading${NC}"
+test_log_reading() {
+	local dir out
+	dir=$(mktemp -d)
+	printf 'start\0junk\0Initialization Sequence Completed' > "$dir/log"
+	ln -s "$dir/log" "$dir/link"
+	# shellcheck disable=SC2016
+	out=$(bash -c 'eval "$1"; openvpn_log_text "$2"; echo "$log_text"' _ "$(function_body openvpn_log_text)" "$dir/log")
+	assert_equals "startjunkInitialization Sequence Completed" "$out" "A NUL byte doesn't hide the rest of the log"
+	# shellcheck disable=SC2016
+	out=$(bash -c 'eval "$1"; openvpn_log_text "$2"; echo "$log_text"' _ "$(function_body openvpn_log_text)" "$dir/link")
+	assert_equals "" "$out" "A symlink in the log's place is not read"
+	rm -rf "$dir"
+}
+test_log_reading
 
 echo -e "\n${YELLOW}Testing Removal of Fixed Sleep Intervals${NC}"
 test_no_fixed_sleep() {

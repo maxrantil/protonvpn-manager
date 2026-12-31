@@ -460,7 +460,7 @@ FAILOVER_SERVERS=3           # servers to try, fastest first, if one doesn't ans
 CONNECT_TIMEOUT=35           # seconds to wait for one server (5-300)
 ```
 
-While connecting, the OpenVPN log is checked 4 times per second, so
+While connecting, the OpenVPN log is checked 10 times per second, so
 `vpn connect` returns as soon as the tunnel is up. If the fastest server
 doesn't complete the handshake within `CONNECT_TIMEOUT`, the next fastest is
 tried (one attempt each). Bad credentials stop immediately instead.
