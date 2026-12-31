@@ -254,13 +254,17 @@ test_mock_command_takes_effect() {
     report $? "cleanup_mocks restores PATH" "$out"
 }
 
-# This machine may have the tool's own WireGuard up (#422)
-test_framework_hides_own_wireguard() {
+# This machine may have the tool's own WireGuard (#422) or an OpenVPN tunnel
+# (#466) up
+test_framework_hides_own_tunnels() {
     local out
     cat > "$WORK_DIR/machine-ip" << 'EOF'
 #!/bin/bash
 echo "1: lo: <LOOPBACK,UP>"
-[[ $* == *" lo" ]] || echo "9: wgproton0: <POINTOPOINT,UP>"
+[[ $* == *" lo" ]] || echo "9: wgproton0: <POINTOPOINT,UP>
+10: tun0: <POINTOPOINT,UP>
+11: tun12: <POINTOPOINT,UP>
+12: tunl0@NONE: <NOARP>"
 EOF
     chmod +x "$WORK_DIR/machine-ip"
     out=$(
@@ -270,12 +274,17 @@ EOF
         echo "resolves=$(command -v ip)"
         ip link show wgproton0 > /dev/null 2>&1; echo "own_rc=$?"
         echo "listed=$(ip -o link show | grep -c wgproton0)"
+        ip link show tun0 > /dev/null 2>&1; echo "tun_rc=$?"
+        echo "tuns=$(ip -o link show up | grep -cE "tun[0-9]")"
+        echo "others=$(ip -o link show | grep -c "tunl0@")"
         ip -o link show lo | grep -q LOOPBACK; echo "lo_rc=$?"
     '
     )
     grep -q "^resolves=.*mocks" <<< "$out" && grep -qx "own_rc=1" <<< "$out" &&
         grep -qx "listed=0" <<< "$out" && grep -qx "lo_rc=0" <<< "$out"
     report $? "setup_test_env: ip hides this machine's wgproton0 and shows the rest" "$out"
+    grep -qx "tun_rc=1" <<< "$out" && grep -qx "tuns=0" <<< "$out" && grep -qx "others=1" <<< "$out"
+    report $? "setup_test_env: ip hides this machine's OpenVPN tunnels, and only those" "$out"
 }
 
 test_setup_test_env_isolated() {
@@ -507,7 +516,7 @@ test_failed_sub_script_is_counted
 test_isolated_suites_are_registered
 test_no_test_script_is_run_by_nothing
 test_mock_command_takes_effect
-test_framework_hides_own_wireguard
+test_framework_hides_own_tunnels
 test_setup_test_env_isolated
 test_fixture_connect_never_reaches_real_sudo
 test_suites_do_not_leak_environment

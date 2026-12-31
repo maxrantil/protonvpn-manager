@@ -97,11 +97,13 @@ while IFS= read -r -d '' name && mapfile -t -d '' -n 7 f && ((${#f[@]} == 7)); d
     printf '%s\0' "$name" "${f[@]}"
 done < <(/usr/bin/stat "$@")
 EOF
-# ip: the real one, but never this machine's own WireGuard
+# ip: the real one, but never this machine's own WireGuard or OpenVPN tunnel
 cat > "$STUBS/ip" << 'EOF'
-#!/bin/sh
-case "$*" in *wgproton0*) exit 1 ;; esac
-PATH=/usr/sbin:/usr/bin:/sbin:/bin exec ip "$@"
+#!/bin/bash
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+[[ " $* " =~ \ (wgproton0|tun[0-9]+)\  ]] && exit 1
+ip "$@" | grep -vE ' (wgproton0|tun[0-9]+)([:@ ]|$)'
+exit "${PIPESTATUS[0]}"
 EOF
 for s in curl sudo; do
     printf '#!/bin/sh\necho "%s $*" >> "%s"\nexit 1\n' "$s" "$CALLS" > "$STUBS/$s"

@@ -421,6 +421,8 @@ test_kill_switch_netns_leftovers() {
     local out
     # shellcheck disable=SC2016  # expanded inside the namespace shell
     out=$($netns_cmd bash -c '
+        # The suite hides tun0 (test_framework.sh); here it belongs to this namespace
+        ip() { PATH=/usr/sbin:/usr/bin:/sbin:/bin command ip "$@"; }; export -f ip
         ip link set lo up
         ip tuntap add dev tun0 mode tun 2>/dev/null && ip link set tun0 up
         # The server is named: these session files are not root-owned, and
