@@ -413,6 +413,7 @@ restore_tailscale_dns() {
 # and the kill switch. Callers that keep the kill switch on purpose
 # (sleep/reconnect hooks) set VPN_KEEP_KILL_SWITCH=1; it blocks IPv6 and DNS
 # leaks itself (the DNS guard is removed anyway; the reconnect loads it again).
+# Args: $1 = "kill-switch-off" when the caller has just read it as off
 # Uses $VPN_DIR of the calling script.
 release_vpn_network_state() {
     # Callers set VPN_DIR; the fallback is this library's own directory
@@ -429,6 +430,8 @@ release_vpn_network_state() {
     [[ -x $kill_switch ]] || return 0
     "$kill_switch" ipv6-guard off > /dev/null 2>&1 || true
     [[ ${VPN_KEEP_KILL_SWITCH:-} == 1 ]] && return 0
+    # Read a moment ago as off (clear_stale_vpn_state)
+    [[ ${1:-} == kill-switch-off ]] && return 0
     "$kill_switch" is-enabled 2> /dev/null || return 0
     echo "Disabling kill switch..."
     "$kill_switch" disable
@@ -453,11 +456,15 @@ clear_stale_vpn_state() {
         ip link show wgproton0 > /dev/null 2>&1; then
         return 0
     fi
-    local kill_switch="$VPN_DIR/vpn-kill-switch"
-    if [[ ${VPN_KEEP_KILL_SWITCH:-} != 1 && -x $kill_switch ]] && "$kill_switch" is-enabled 2> /dev/null; then
-        echo -e "${BOLD_YELLOW:-}Removing a kill switch left from an earlier connection (no VPN is running)${NC:-}"
+    local kill_switch="$VPN_DIR/vpn-kill-switch" enabled=0 known=""
+    if [[ ${VPN_KEEP_KILL_SWITCH:-} != 1 && -x $kill_switch ]]; then
+        "$kill_switch" is-enabled 2> /dev/null || enabled=$?
+        case $enabled in
+            0) echo -e "${BOLD_YELLOW:-}Removing a kill switch left from an earlier connection (no VPN is running)${NC:-}" ;;
+            1) known=kill-switch-off ;;
+        esac
     fi
-    release_vpn_network_state > /dev/null 2>&1 || true
+    release_vpn_network_state "$known" > /dev/null 2>&1 || true
     # OpenVPN's host route to its server, which a crash leaves behind (#306)
     remove_stale_server_routes || true
 }

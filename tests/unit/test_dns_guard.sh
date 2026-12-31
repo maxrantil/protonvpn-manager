@@ -691,6 +691,41 @@ test_emergency_removes_duplicate_jumps() {
     report $? "emergency with nothing left to remove succeeds"
 }
 
+# Each call is a sudo and an iptables start, the slow part of a connect: one
+# read and one transaction per family, and none that changes nothing
+test_privileged_calls() {
+    local n
+    calls() { grep -vc ' loads ' "$FW/calls"; }
+    reset_fw
+    ks dns-guard on > /dev/null 2>&1
+    n=$(calls)
+    [[ $n -eq 4 ]]
+    report $? "dns-guard on takes one read and one restore per family" "$(cat "$FW/calls")"
+    : > "$FW/calls"
+    ks dns-guard off > /dev/null 2>&1
+    n=$(calls)
+    [[ $n -eq 4 ]]
+    report $? "dns-guard off takes one read and one restore per family" "$(cat "$FW/calls")"
+    : > "$FW/calls"
+    ks dns-guard off > /dev/null 2>&1
+    n=$(calls)
+    [[ $n -eq 2 ]] && ! grep -q restore "$FW/calls"
+    report $? "dns-guard off with no guard only reads" "$(cat "$FW/calls")"
+}
+
+# The transaction refused: the chain and its jumps go one by one instead
+test_removal_without_restore() {
+    reset_fw
+    ks enable --force 192.0.2.1 > /dev/null 2>&1
+    ks dns-guard on > /dev/null 2>&1
+    touch "$FW/no_restore_v4" "$FW/no_restore_v6"
+    ks dns-guard off > /dev/null 2>&1
+    report $? "dns-guard off works when iptables-restore is refused"
+    ks disable > /dev/null 2>&1
+    ! fw_rules v4 | grep -q VPN_ && ! fw_rules v6 | grep -q VPN_
+    report $? "disable and guard off leave no chain when iptables-restore is refused" "$(fw_rules v4; fw_rules v6)"
+}
+
 echo -e "${T_BLUE}========================================${T_NC}"
 echo -e "${T_BLUE}Guard Chain Test Suite${T_NC}"
 echo -e "${T_BLUE}========================================${T_NC}"
@@ -709,6 +744,8 @@ test_dns_guard_restore_fails
 test_dns_guard_first_in_every_order
 test_dns_guard_status
 test_dns_guard_off
+test_privileged_calls
+test_removal_without_restore
 test_dns_guard_without_ip6tables
 test_dns_guard_family_specific_rejects
 test_dns_guard_existing_chain_without_jump
