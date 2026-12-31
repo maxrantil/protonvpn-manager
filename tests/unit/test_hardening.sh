@@ -1005,6 +1005,8 @@ test_kill_switch_netns() {
 	echo "UDP link remote: [AF_INET]203.0.113.7:1194" > "$VPN_SESSION_DIR/openvpn.log"
 	local out
 	out=$(unshare -n bash -c '
+		# The suite hides tun0 (test_framework.sh); here it belongs to this namespace
+		ip() { PATH=/usr/sbin:/usr/bin:/sbin:/bin command ip "$@"; }; export -f ip
 		ip link set lo up
 		ip tuntap add dev tun0 mode tun 2>/dev/null && ip link set tun0 up
 		# a default gateway, so the (opt-in) gateway DNS rule has a target

@@ -76,6 +76,8 @@ cat > inner.sh << 'INNER'
 set -u
 LAB=$1 HOOK=$2 UTILS=$3
 result() { echo "$1" >> "$LAB/results"; }
+# The suite's ip hides tun0 (test_framework.sh); here it is the lab's own
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 pids=()
 cleanup() {
     [[ -f /var/run/openvpn.pid ]] && kill "$(cat /var/run/openvpn.pid)" 2> /dev/null
