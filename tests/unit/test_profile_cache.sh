@@ -517,6 +517,26 @@ EOF
     fi
 }
 
+# A cache whose last line lost its newline was cut off while written
+test_truncated_cache_is_refused() {
+    start_test "a cache cut off in its last line is refused, a whole one is not"
+    setup_cache_test_env
+
+    local cache="$LOG_DIR/vpn_profiles.cache" whole=1 cut=0
+    printf '%s\n' "# CACHE_MTIME=1" "# CACHE_DIR=$LOCATIONS_DIR" "# CACHE_COUNT=1" \
+        "$LOCATIONS_DIR/test-se-1.ovpn" > "$cache"
+    validate_cache_metadata "$cache" 2> /dev/null && whole=0
+    printf '%s' "$(cat "$cache")" > "$cache.cut"
+    validate_cache_metadata "$cache.cut" 2> /dev/null || cut=1
+
+    cleanup_cache_test_env
+    if [[ $whole -eq 0 && $cut -eq 1 ]]; then
+        pass_test
+    else
+        fail_test "whole: rc $whole (want 0), cut: rc $cut (want 1)"
+    fi
+}
+
 test_get_cached_profiles_filters_nonexistent_files() {
     start_test "get_cached_profiles filters non-existent files"
 
@@ -1193,6 +1213,7 @@ test_get_cached_profiles_rebuilds_when_stale || true
 # Cache security tests (Issue #143)
 test_get_cached_profiles_filters_malicious_entries || true
 test_get_cached_profiles_filters_symlinks || true
+test_truncated_cache_is_refused || true
 test_get_cached_profiles_filters_nonexistent_files || true
 
 # Edge case tests (Issue #144)
