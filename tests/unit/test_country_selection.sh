@@ -140,7 +140,6 @@ echo -e "${T_BLUE}========================================${T_NC}"
 echo -e "${T_BLUE}Country Selection Test Suite${T_NC}"
 echo -e "${T_BLUE}========================================${T_NC}"
 
-
 # Quarantined profiles (#297) are skipped by every automatic selection path,
 # and an empty or missing list changes nothing
 quarantine() {
@@ -393,9 +392,77 @@ test_save_last_connection() {
         save_reconnect_state '$p/se-1.ovpn'; echo rc=\$?")
     [[ ! -e $d/last_profile && ! -e $d/last_profile.sha256 && $got == *"could not be saved"*rc=1* ]]
     report $? "a failed save leaves no older record and says so" "got: $got; $(ls "$d")"
+    connector "save_reconnect_state '$p/se-1.ovpn'" > /dev/null
+    got=$(connector "secure_user_dir() { return 1; }; save_reconnect_state '$p/se-1.ovpn'; echo rc=\$?")
+    [[ ! -e $d/last_profile && $got == *"could not be saved"*rc=1* ]]
+    report $? "nor when the state directory is refused" "got: $got; $(ls "$d")"
+}
+
+# As programs, with set -e: what the functions above can't show
+test_reconnect_check_program() {
+    local d="$WORK_DIR/prog" run="$WORK_DIR/run" state="$WORK_DIR/prog-state" got rc
+    mkdir -p "$d" "$state/vpn"
+    mkdir -m 700 "$run"
+    program() {
+        rc=0
+        got=$(XDG_RUNTIME_DIR="$run" XDG_STATE_HOME="$state" LOCATIONS_DIR="$d" "$SRC_DIR/vpn-connector" reconnect-check 2>&1) || rc=$?
+    }
+    program
+    [[ $rc -eq 1 && $got == *"No VPN profiles available"* ]]
+    report $? "reconnect-check without profiles: says so, exit 1" "rc=$rc $got"
+    printf 'client\nremote 203.0.113.7 1194\n' > "$d/se-au-01.ovpn"
+    program
+    [[ $rc -eq 1 && $got == *"Only Secure Core profiles are available"* ]]
+    report $? "reconnect-check with only Secure Core: says so, exit 1" "rc=$rc $got"
+    echo /gone/is-br-02.ovpn > "$state/vpn/last_profile"
+    program
+    [[ $rc -eq 0 && -z $got ]]
+    report $? "reconnect-check after Secure Core: silent, exit 0" "rc=$rc $got"
+
+    # Another connect holds the lock: its file must stay, or two connects
+    # could run at once
+    local lock
+    lock=$(XDG_RUNTIME_DIR="$run" connector 'echo "$LOCK_FILE"' | tail -1)
+    [[ $lock == "$run"/* ]] || {
+        report 1 "the lock is in the test's own directory" "$lock"
+        return
+    }
+    (
+        exec 9> "$lock"
+        flock -n 9
+        echo 4242 >&9
+        program
+        [[ $rc -eq 0 && $(cat "$lock" 2> /dev/null) == 4242 ]]
+    )
+    report $? "reconnect-check leaves the lock of a running connect alone" "$(ls -l "$lock" 2>&1)"
+    got=$(
+        exec 9> "$lock"
+        flock -n 9
+        XDG_RUNTIME_DIR="$run" connector 'acquire_lock; echo "rc=$?"'
+        [[ -e $lock ]] && echo kept
+    )
+    [[ $got == *"in progress"*rc=1*kept* ]]
+    report $? "a refused connect leaves it too" "$got"
+}
+
+# The tunnel is up: a record that can't be saved must not stop the rest
+test_failed_save_keeps_protection() {
+    local p="$WORK_DIR/up.ovpn" got
+    printf 'client\n' > "$p"
+    got=$(bash -c "source '$SRC_DIR/vpn-connector' > /dev/null 2>&1
+        save_reconnect_state() { return 1; }
+        apply_leak_protection() { echo PROTECTED; }; start_tunnel_watch() { echo WATCHED; }
+        notify_event() { :; }; pkill() { :; }; kill_switch_run() { :; }; ip() { :; }
+        session_record_text() { :; }; write_session_file() { cat > /dev/null; }
+        connector_config_value() { echo \"\$2\"; }
+        handle_connection_success up 1 1 '$p'; echo rc=\$?" 2>&1)
+    [[ $got == *PROTECTED*WATCHED*rc=0* ]]
+    report $? "a failed save doesn't skip the leak protection and the watcher" "$got"
 }
 
 test_choosable
+test_reconnect_check_program
+test_failed_save_keeps_protection
 test_secure_core_names
 test_last_connection_kind
 test_save_last_connection

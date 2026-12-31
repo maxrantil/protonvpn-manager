@@ -130,6 +130,8 @@ RESTORED=0
 RESTORE_RC=0
 CHILD=""
 SAVED_DIR=""
+# Which of last_profile and its hash did not exist at the start
+NO_RECORD=" "
 MEASURE_OUT=""
 
 # Put everything back once: stop a test connection, reconnect the original
@@ -162,7 +164,7 @@ restore_original() {
             if [[ $connected == 1 ]]; then
                 say "Back on $shown."
             else
-                err "Could not reconnect to $shown: run vpn custom ${ORIGINAL//[[:cntrl:]]/?}"
+                err "Could not reconnect to $shown: run vpn custom $(printf '%q' "$ORIGINAL")"
                 RESTORE_RC=1
             fi
         fi
@@ -172,6 +174,9 @@ restore_original() {
                 if [[ -f $SAVED_DIR/$f ]]; then
                     command cp -f -- "$SAVED_DIR/$f" "$STATE_DIR/$f" 2> /dev/null ||
                         err "Could not restore $STATE_DIR/$f"
+                elif [[ $NO_RECORD == *" $f "* ]]; then
+                    # The profile measured last is not the last connection
+                    rm -f -- "$STATE_DIR/$f"
                 fi
             done
         fi
@@ -458,11 +463,19 @@ main() {
         return 1
     fi
     if vpn_running && [[ -z $ORIGINAL ]]; then
-        err "Connected, but the original profile is unknown: you stay disconnected afterwards (reconnect with: vpn reconnect)"
+        if [[ -f $STATE_DIR/last_profile ]]; then
+            err "Connected, but the original profile is unknown: you stay disconnected afterwards (reconnect with: vpn reconnect)"
+        else
+            err "Connected, but the original profile is unknown: you stay disconnected afterwards (reconnect with: vpn connect, or vpn secure for Secure Core)"
+        fi
     fi
     SAVED_DIR=$(mktemp -d "$RUN_DIR/speedtest.XXXXXX") || return 1
     for arg in last_profile last_profile.sha256; do
-        [[ -f $STATE_DIR/$arg ]] && command cp -f -- "$STATE_DIR/$arg" "$SAVED_DIR/$arg"
+        if [[ -f $STATE_DIR/$arg ]]; then
+            command cp -f -- "$STATE_DIR/$arg" "$SAVED_DIR/$arg"
+        else
+            NO_RECORD+="$arg "
+        fi
     done
     trap 'on_exit 130' INT
     trap 'on_exit 143' TERM

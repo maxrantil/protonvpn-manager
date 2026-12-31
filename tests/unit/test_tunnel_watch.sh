@@ -1406,11 +1406,13 @@ FRONT="$WORK/front"
 mkdir -p "$FRONT/src" "$FRONT/bin"
 command cp -f "$PROJECT_ROOT"/src/* "$FRONT/src/"
 for prog in vpn-manager vpn-connector; do
-    printf '#!/bin/bash\necho "%s $*" >> "%s/calls"\n[[ ! -e "%s/fails_$1" ]] || exit 3\nexit 0\n' "$prog" "$FRONT" "$FRONT" > "$FRONT/src/$prog"
+    printf '#!/bin/bash\necho "%s $*" >> "%s/calls"\n[[ ! -e "%s/int_$1" ]] || { kill -INT "$PPID"; kill -INT $$; }\n[[ ! -e "%s/fails_$1" ]] || exit 3\nexit 0\n' "$prog" "$FRONT" "$FRONT" "$FRONT" > "$FRONT/src/$prog"
 done
 printf '#!/bin/bash\nexit "$(cat "%s/kill_switch" 2> /dev/null || echo 1)"\n' "$FRONT" > "$FRONT/src/vpn-kill-switch"
 printf '#!/bin/bash\necho "sudo $*" >> "%s/calls"\n[[ $1 == -n && -e %s/sudo_n_fails ]] && exit 1\nexit 0\n' "$FRONT" "$FRONT" > "$FRONT/bin/sudo"
 printf '#!/bin/bash\nexit 0\n' > "$FRONT/bin/sleep"
+# No tunnel, whatever this machine has, unless a test says so
+printf '#!/bin/bash\n[[ -e "%s/tunnel" ]]\n' "$FRONT" > "$FRONT/bin/ip"
 ln -s "$PROJECT_ROOT/tests/fakes/fake-stat-root" "$FRONT/bin/stat"
 mkdir -m 700 "$FRONT/lib"
 printf '#!/bin/bash\n' > "$FRONT/lib/vpn-tunnel-watch"
@@ -1447,7 +1449,25 @@ for row in "0:blocked by the kill switch" "1:traffic is not protected" "2:vpn st
     check "a failed reconnect, kill switch ${row%%:*}: ${row#*:}" "$(cat "$FRONT/out")" \
         bash -c '[[ $(tail -1 "$0") == *"$1"* ]]' "$FRONT/out" "${row#*:}"
 done
-rm -f "$FRONT/fails_reconnect" "$FRONT/kill_switch"
+for args in "--accessible reconnect" "reconnect"; do
+    read -ra words <<< "$args"
+    rc=0
+    env -i PATH="$FRONT/bin:/usr/bin:/bin" HOME="$FRONT/home" NO_COLOR=1 VPN_TUNNEL_WATCH="$FRONT/lib/vpn-tunnel-watch" \
+        VPN_TUNNEL_WATCH_PID="$FRONT/pid" "$BASH" "$FRONT/src/vpn" "${words[@]}" < /dev/null > "$FRONT/out" 2>&1 || rc=$?
+    check "a failed 'vpn $args' keeps the exit status and is plain text" "rc=$rc $(cat -v "$FRONT/out")" \
+        bash -c '[[ $0 == 3 ]] && ! grep -q $'"'\\033'"' "$1"' "$rc" "$FRONT/out"
+done
+touch "$FRONT/tunnel"
+front_says reconnect > /dev/null
+check "a failed reconnect with a tunnel up never says traffic is unprotected" "$(cat "$FRONT/out")" \
+    bash -c '[[ $(tail -1 "$0") == *"tunnel is up"*"vpn status"* ]] && ! grep -q "not protected" "$0"' "$FRONT/out"
+rm -f "$FRONT/tunnel" "$FRONT/fails_reconnect"
+touch "$FRONT/int_reconnect"
+echo 1 > "$FRONT/kill_switch"
+front_says reconnect > /dev/null
+check "Ctrl+C during the reconnect: still says traffic is not protected" "$(cat "$FRONT/out")" \
+    grep -q "traffic is not protected" "$FRONT/out"
+rm -f "$FRONT/int_reconnect" "$FRONT/kill_switch"
 out=$(front_says config dead-peer-recovery status)
 check "vpn config passes its arguments to vpn-manager config, and leaves the watcher alone" "$(tr '\n' '|' <<< "$out")" \
     test "$out" = "vpn-manager config dead-peer-recovery status"

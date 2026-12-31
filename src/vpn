@@ -109,6 +109,10 @@ stop_tunnel_watch() {
 # protected now? (#476)
 say_not_reconnected() {
     local rc=0
+    if ip link show tun0 > /dev/null 2>&1 || ip link show wgproton0 > /dev/null 2>&1; then
+        echo -e "${BOLD_YELLOW}Not reconnected, but a VPN tunnel is up. Check with: vpn status${NC}" >&2
+        return 0
+    fi
     "$VPN_DIR/vpn-kill-switch" is-enabled > /dev/null 2>&1 || rc=$?
     case $rc in
         0) echo -e "${BOLD_YELLOW}Not reconnected. Traffic is blocked by the kill switch.${NC}" >&2 ;;
@@ -244,12 +248,15 @@ case "${1:-}" in
                 ip link show tun0 > /dev/null 2>&1 || break
                 sleep 0.1
             done
+            # Ctrl+C now leaves no VPN either: say so, then end by it
+            trap 'say_not_reconnected; trap - INT; kill -INT $$' INT
             reconnect_rc=0
             "$VPN_CONNECTOR" reconnect "${2:-}" || reconnect_rc=$?
             if [[ $reconnect_rc -ne 0 ]]; then
                 say_not_reconnected
                 exit "$reconnect_rc"
             fi
+            trap - INT
         elif [[ -x "$VPN_MANAGER" ]]; then
             component_missing "$VPN_CONNECTOR"
         else

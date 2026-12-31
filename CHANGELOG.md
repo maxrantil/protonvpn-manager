@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - When the last connection can't be saved, an older one is no longer kept in its
   place, and a warning says so. A profile name with a backslash is saved (#476).
+- When the last connection can't be saved, the leak protection still starts (#476).
+- A command that is refused while another connect runs no longer deletes that
+  connect's lock file, which let a second one start beside it (#476).
+- `vpn-speedtest` no longer leaves the profile it measured last as the last
+  connection when there was none before (#476).
 
 ## [1.1.2] - 2026-12-31
 

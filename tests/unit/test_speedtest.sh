@@ -270,6 +270,21 @@ out=$(speedtest se-1)
 check "connected but the original profile is unknown: it says so" "$out" grep -q "original profile" <<< "$out"
 check "and it names vpn reconnect, which stays on Secure Core" "$out" grep -q "vpn reconnect" <<< "$out"
 setup
+echo "$LOC/gone.ovpn" > "$STATE/connected"
+rm -f "$VSTATE/last_profile" "$VSTATE/last_profile.sha256"
+out=$(speedtest se-1)
+check "connected without a record: it names vpn secure too, as reconnect can't know" "$out" \
+    bash -c '[[ $0 == *"original profile is unknown"*"vpn secure"* ]]' "$out"
+check "and the measured profile is not left as the last connection" "$(ls "$VSTATE")" test ! -e "$VSTATE/last_profile"
+setup
+printf 'client\nremote 192.0.2.10 1194\n' > "$LOC/dk 1;x.ovpn"
+echo "$LOC/dk 1;x.ovpn" > "$STATE/connected"
+printf '%s\n' "$LOC/dk 1;x.ovpn" > "$VSTATE/last_profile"
+echo "$LOC/dk 1;x.ovpn" > "$STATE/connect_fails"
+out=$(speedtest se-1)
+rm -f "$LOC/dk 1;x.ovpn"
+check "a path with a space or ; is quoted for pasting" "$out" grep -qF 'dk\ 1\;x.ovpn' <<< "$out"
+setup
 ln -s "$WORK/outside.ovpn" "$LOC/zz-link.ovpn"
 printf 'client\nremote 203.0.113.9 1194\n' > "$WORK/outside.ovpn"
 out=$(speedtest --all --yes)

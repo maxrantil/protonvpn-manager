@@ -636,6 +636,15 @@ for mode in NO_COLOR VPN_ACCESSIBLE_MODE; do
     done
     out=$(connector "best_server_connect full de" "$mode=1")
     check "a country without profiles ($mode) is not answered with Secure Core" "$out" lacks "$out" "Secure Core"
+    check "a country without profiles ($mode): it says so" "$out" has "$out" "No profiles found for country: de"
+    state="$T/home/.local/state/vpn"
+    for last in "/gone/is-br-02.ovpn staying on Secure Core" "/gone/x.ovpn can't be checked"; do
+        echo "${last%% *}" > "$state/last_profile"
+        out=$(connector 'secure_core_connect() { :; }; connect_by_country() { :; }; reconnect_connect' "$mode=1")
+        check "reconnect ($mode): ${last#* }" "$out" has "$out" "${last#* }"
+        check "reconnect ($mode): ${last#* }, plain text" "$out" plain "$out"
+    done
+    rm -f "$state/last_profile"
     echo ch-se-1 >> "$T/home/.local/state/vpn/quarantine"
     out=$(connector "best_server_connect full" "$mode=1")
     check "every profile quarantined ($mode): vpn best says so too" "$out" has "$out" "profiles are quarantined"

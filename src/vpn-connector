@@ -477,13 +477,18 @@ acquire_lock() {
     fi
 
     # Write PID to lock file after acquiring lock
+    LOCK_HELD=1
     echo $$ >&200
     return 0
 }
 
-# Remove the connect lock file (the flock ends with the process)
+# Remove the connect lock file (the flock ends with the process), only when
+# this process locked it: without the file of a connect that still runs, a
+# second connect could start beside it
 release_lock() {
+    [[ -n ${LOCK_HELD:-} ]] || return 0
     rm -f "$LOCK_FILE" 2> /dev/null || true
+    LOCK_HELD=""
 }
 
 # EXIT trap: release the lock and remove this run's temporary files
@@ -1558,6 +1563,10 @@ save_reconnect_state() {
         return 1
     fi
 
+    # The older record goes first: after a failure here, `vpn reconnect` and
+    # the hooks must not take an earlier connection for this one (#476)
+    as_real_user rm -f -- "$state_dir/last_profile" "$state_dir/last_profile.sha256" 2> /dev/null || true
+
     # Private, never a symlink, and the user's even when created as root by a
     # hook (the hooks read the files back as the user)
     secure_user_dir "$state_dir" || {
@@ -1570,9 +1579,6 @@ save_reconnect_state() {
     # hashed and both files written as the user, so a path swapped for a
     # symlink there never sends root's read or write elsewhere (#370). The
     # hooks read both files back as the user.
-    # The older record goes first: after a failure here, `vpn reconnect` and
-    # the hooks must not take an earlier connection for this one (#476)
-    as_real_user rm -f -- "$state_dir/last_profile" "$state_dir/last_profile.sha256" 2> /dev/null || true
     local hash
     if ! hash=$(profile_hash "$profile_path"); then
         log_message "save_reconnect_state: Cannot hash profile: $profile_path" "$CONNECTION_LOG"
@@ -1583,6 +1589,7 @@ save_reconnect_state() {
     # Save profile path atomically, then the integrity hash
     if ! printf '%s\n' "$profile_path" | write_user_file "$state_dir/last_profile" ||
         ! printf '%s\n' "$hash" | write_user_file "$state_dir/last_profile.sha256"; then
+        log_message "save_reconnect_state: Cannot write the record of: $profile_path" "$CONNECTION_LOG"
         last_connection_not_saved
         return 1
     fi
@@ -1617,8 +1624,9 @@ handle_connection_success() {
     append_user_line "$CONNECTION_LOG" "[$(date '+%Y-%m-%d %H:%M:%S')] [INFO] Connected successfully: $profile_name (attempt $attempt/$max_attempts)" 2> /dev/null || true
 
     # Save reconnect state for auto-reconnect feature (Issue #227)
+    # A failure was said; the leak protection below must still start
     if [[ -n "$profile_path" ]] && [[ -f "$profile_path" ]]; then
-        save_reconnect_state "$profile_path"
+        save_reconnect_state "$profile_path" || true
     fi
 
     apply_leak_protection
@@ -2020,7 +2028,7 @@ connect_wireguard_profile() {
     CONNECTION_ESTABLISHED=1
     echo -e "${BOLD_GREEN}${MARK_OK} Connected to WireGuard $name${NC}"
     log_message "Successfully connected to WireGuard $name" "$CONNECTION_LOG"
-    save_reconnect_state "$profile_path"
+    save_reconnect_state "$profile_path" || true
     apply_leak_protection
     # --kill-switch: on now that wgproton0 is up (as for OpenVPN)
     if [[ ${VPN_KILL_SWITCH:-} == 1 || ${VPN_KILL_SWITCH:-} == true ]]; then
