@@ -329,7 +329,7 @@ chmod 700 "$WORK/shut"
 cd "$PROJECT_ROOT" || exit 1
 expect_complete_run "unreadable folder"
 expect_rc "unreadable folder" 0
-if [[ $OUT == *"Found 1 .ovpn profile(s)"* ]]; then
+if [[ $OUT == *"Found 1 .ovpn profile"* && $OUT != *"(s)"* ]]; then
 	test_pass "unreadable folder: the profiles are counted"
 else
 	test_fail "unreadable folder: the profiles are counted" "$(tail -8 <<< "$OUT")"

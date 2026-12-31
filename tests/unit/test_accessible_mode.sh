@@ -249,7 +249,7 @@ envv VPN_ACCESSIBLE_MODE=1 "$BASH" -c 'source "$SRC_DIR/vpn-colors"; set +e +u
     declare -A CHECK_RESULTS=([a]=PASS [b]=WARN [c]=FAIL [d]=INFO [e]=SKIP) CHECK_DETAILS=([a]=x [b]=y [c]=z [d]=w [e]=v) CHECK_NAMES=([a]=A [b]=B [c]=C [d]=D [e]=E)
     CHECKS=(a b c d e) JSON_OUTPUT=false QUIET=false VERBOSE=false CRITICAL_COUNT=1 WARNING_COUNT=1 INFO_COUNT=1
     for c in a b c d e; do display_check_result "$c" 1 5; done
-    eval "$(sed -n -E "/^(list_profiles|is_secure_core)\(\) \{\$/,/^\}\$/p" "$SRC_DIR/vpn-connector")"
+    eval "$(sed -n -E "/^(list_profiles|is_secure_core|shown_name)\(\) \{\$/,/^\}\$/p" "$SRC_DIR/vpn-connector")"
     LOCATIONS_DIR=$WORK/loc; mkdir -p "$LOCATIONS_DIR"; printf "remote 192.0.2.1 1194\n" > "$LOCATIONS_DIR/ch-se-1.ovpn"
     find_profiles_by_country() { printf "%s\n" "$LOCATIONS_DIR"/*.ovpn; }; quarantine_mark() { :; }
     list_profiles ch detailed

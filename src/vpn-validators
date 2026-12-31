@@ -17,21 +17,21 @@ validate_profile_path() {
 
     # Must exist
     if [[ ! -e "$path" ]]; then
-        echo "ERROR: Profile does not exist: $path" >&2
+        echo "ERROR: Profile does not exist: ${path//[[:cntrl:]]/?}" >&2
         echo "  Fix: vpn list" >&2
         return 1
     fi
 
     # Must be regular file (not symlink, directory, device, etc.)
     if [[ ! -f "$path" ]] || [[ -L "$path" ]]; then
-        echo "ERROR: Profile must be a regular file, not symlink: $path" >&2
+        echo "ERROR: Profile must be a regular file, not symlink: ${path//[[:cntrl:]]/?}" >&2
         return 1
     fi
 
     # Resolve to canonical path (follows symlinks, resolves ..)
     local canonical
     canonical=$(realpath "$path" 2> /dev/null) || {
-        echo "ERROR: Cannot resolve canonical path: $path" >&2
+        echo "ERROR: Cannot resolve canonical path: ${path//[[:cntrl:]]/?}" >&2
         return 1
     }
 
@@ -44,7 +44,7 @@ validate_profile_path() {
 
     if [[ ! "$canonical" =~ ^"$allowed_canonical"/ ]]; then
         echo "ERROR: Profile path outside allowed directory" >&2
-        echo "  Profile: $canonical" >&2
+        echo "  Profile: ${canonical//[[:cntrl:]]/?}" >&2
         echo "  Allowed: $allowed_canonical" >&2
         echo "  Fix: put the profile in $allowed_dir" >&2
         return 1
@@ -165,7 +165,7 @@ validate_profile_content() {
         text="$2"
     else
         if [[ -z "$path" || ! -f "$path" || -L "$path" ]]; then
-            echo "ERROR: Profile must be an existing regular file: $path" >&2
+            echo "ERROR: Profile must be an existing regular file: ${path//[[:cntrl:]]/?}" >&2
             return 1
         fi
         text=$(cat "$path" 2> /dev/null) || return 1
@@ -191,7 +191,7 @@ validate_profile_content() {
             found=$(grep -inE '^[[:space:]]*(PreUp|PostUp|PreDown|PostDown)[[:space:]]*=' <<< "$text" 2> /dev/null | head -5)
             ;;
         *)
-            echo "ERROR: Unknown profile type: $path" >&2
+            echo "ERROR: Unknown profile type: ${path//[[:cntrl:]]/?}" >&2
             return 1
             ;;
     esac

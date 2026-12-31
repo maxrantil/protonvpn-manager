@@ -12,6 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `vpn secure` took regular US and Canadian servers (`us-ca-11`: `ca` is the
   state) and Tor servers for Secure Core and could connect to one. The detailed
   list had the same fault, and the picker didn't mark `ch-se-01` (#469).
+- Smaller things (#471):
+  - Control characters in a profile's file name or `remote` line are shown as
+    `?`, and left out of the log, so a downloaded file can't send escape
+    codes to the terminal.
+  - The picker cancels on `Q` too.
+  - An OpenVPN connect says "Connecting to OpenVPN profile" on the screen. The
+    line went into the log and the notifications, as part of the name.
+  - `vpn doctor` says "1 .ovpn profile" and "2 .ovpn profiles", not
+    "profile(s)".
 
 ## [1.1.1] - 2026-12-31
 

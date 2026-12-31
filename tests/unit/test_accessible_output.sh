@@ -574,6 +574,8 @@ if ((HAVE_SCRIPT)); then
         check "the picker, ${answers[i]} of 12: invalid, connects to nothing, no bash error" "$(tail -n 4 <<< "$out")" \
             bash -c '[[ $0 == *"Invalid selection: $1"*"rc=1" && $0 != *CONNECT* && $0 != *": line "* ]]' "$out" "${answers[i]}"
     done
+    out=$(pty Q "$BASH -c '$PICK'")
+    check "the picker, Q: cancelled, as q" "$out" bash -c '[[ $0 == *"Selection cancelled"*"rc=1"* && $0 != *Invalid* ]]' "$out"
 else
     skip "prompts on a terminal" "no script(1)"
 fi

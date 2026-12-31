@@ -511,6 +511,20 @@ test_tailscale_takeover_checked() {
         release_vpn_network_state" 2>&1)
     grep -qi "magicdns" <<< "$out" && grep -q "restart tailscaled" <<< "$out"
     report $? "warns (MagicDNS, restart tailscaled) when Tailscale did not take DNS back" "$out"
+
+    # 01 to 07 read the same in octal; 08 stopped with an error (#471)
+    local value
+    for value in 08 abc; do
+        reset_state
+        run_connection_success
+        touch "$WORK_DIR/ts_no_takeover"
+        out=$(VPN_TAILSCALE_TAKEOVER_WAIT=$value bash -c "$(stubbed_source vpn-manager)
+            sleep() { echo tick >> '$WORK_DIR/ticks.$value'; }
+            release_vpn_network_state" 2>&1)
+        ! grep -q "line [0-9]" <<< "$out" && grep -qi "magicdns" <<< "$out" &&
+            [[ $(wc -l < "$WORK_DIR/ticks.$value") -ge 10 ]]
+        report $? "a takeover wait of $value: a decimal number, or the default" "$out"
+    done
 }
 
 # R3 (#295): the record can say mode=direct while Tailscale is in fact in

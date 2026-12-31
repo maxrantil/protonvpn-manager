@@ -151,15 +151,18 @@ restore_original() {
         # Bounded: a hung disconnect or connect must not keep this forever
         vpn_running && timeout 60 "$VPN_DIR/vpn-manager" stop > /dev/null 2>&1 7>&-
         if [[ -n $ORIGINAL ]]; then
-            say "Reconnecting to $(quarantine_name "$ORIGINAL")..."
-            vpn_progress_start "Still reconnecting to $(quarantine_name "$ORIGINAL")" 60
+            local shown
+            shown=$(quarantine_name "$ORIGINAL")
+            shown=${shown//[[:cntrl:]]/?}
+            say "Reconnecting to $shown..."
+            vpn_progress_start "Still reconnecting to $shown" 60
             local connected=0
             timeout 60 "$VPN_DIR/vpn-connector" custom "$ORIGINAL" > /dev/null 2>&1 7>&- && connected=1
             vpn_progress_stop
             if [[ $connected == 1 ]]; then
-                say "Back on $(quarantine_name "$ORIGINAL")."
+                say "Back on $shown."
             else
-                err "Could not reconnect to $(quarantine_name "$ORIGINAL"): run vpn connect"
+                err "Could not reconnect to $shown: run vpn connect"
                 RESTORE_RC=1
             fi
         fi
@@ -252,13 +255,15 @@ measure_mbps() {
 measure_profile() {
     local path=$1 upload=$2 name tun host ip up_host up_ip="" down up=""
     name=$(quarantine_name "$path")
+    # No escape codes from a file's name (#471)
+    local shown=${name//[[:cntrl:]]/?}
     if vpn_accessible_mode; then
-        say "Testing $name"
+        say "Testing $shown"
     else
-        say "== $name"
+        say "== $shown"
     fi
     # Stopped before each result: no "Still testing" may follow one
-    vpn_progress_start "Still testing $name"
+    vpn_progress_start "Still testing $shown"
     CHANGED=1
     if ! run_child /dev/null "$VPN_DIR/vpn-connector" custom "$path"; then
         vpn_progress_stop
