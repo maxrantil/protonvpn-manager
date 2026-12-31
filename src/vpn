@@ -224,7 +224,12 @@ case "${1:-}" in
         stop_tunnel_watch
         if [[ -x "$VPN_MANAGER" ]]; then
             "$VPN_MANAGER" stop
-            sleep 2
+            # Stop returns once OpenVPN has exited; its tunnel goes with it.
+            # Give a slow one up to 2 s
+            for _ in {1..20}; do
+                ip link show tun0 > /dev/null 2>&1 || break
+                sleep 0.1
+            done
             "$VPN_CONNECTOR" connect "${2:-}"
         else
             component_missing "$VPN_MANAGER"
