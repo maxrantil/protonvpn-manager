@@ -1,8 +1,8 @@
 # Session Handoff: faster connect, reconnect and status
 
 **Date**: 2026-12-31
-**Issue**: none yet
-**PR**: none yet, nothing pushed
+**Issue**: none
+**PR**: #475
 **Branch**: `perf/connect-latency`, nine `perf` commits on `0b68180`
 
 ## ✅ Completed Work
@@ -41,8 +41,11 @@ Known differences:
 **Tests**: ✅ 76 scripts pass. The five that skip while a VPN is up pass in a
 namespace of their own, with the same counts as before
 **Branch**: ✅ Clean
-**CI/CD**: not run, nothing pushed
-**Live**: not tried with a real Proton server
+**CI/CD**: ✅ Passing on #475
+**Live**: ✅ `vpn reconnect`, `disconnect` and `best` with a real Proton server,
+the reconnect also with the packaged DNS helper. To run `./src/vpn` on a machine
+with the package, set `VPN_DNS_HELPER` and `VPN_TUNNEL_WATCH` to the files in
+`/usr/lib/protonvpn-manager`; without them DNS does not use the VPN
 
 ### Agent Validation Status
 
@@ -53,17 +56,17 @@ namespace of their own, with the same counts as before
 
 ## 🚀 Next Session Priorities
 
-1. Doctor Hubert: decide on issue, push and PR
-2. One live `vpn best`, `vpn reconnect` and `vpn disconnect` before a release
+1. Doctor Hubert: merge #475
+2. Decide on a release
 
 ## 📝 Startup Prompt for Next Session
 
 Read CLAUDE.md to understand our workflow, then continue from the connect
-latency work (✅ complete on `perf/connect-latency`, not pushed).
+latency work (✅ complete, PR #475).
 
-**Immediate priority**: open the PR and try it live (1 hour)
+**Immediate priority**: merge #475 if it is still open (15 minutes)
 **Context**: `vpn connect` 1310 to 767 ms and `vpn reconnect` 5.4 to 1.9 s in the lab
 **Reference docs**: this file, `SESSION_HANDOVER.md`
-**Ready state**: branch clean, 76 test scripts pass, not run in CI
+**Ready state**: branch clean, 76 test scripts pass, CI green, tried live
 
-**Expected scope**: PR merged after a live connect, reconnect and disconnect
+**Expected scope**: #475 merged, then a decision on a release
