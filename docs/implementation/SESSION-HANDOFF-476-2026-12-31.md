@@ -28,10 +28,12 @@
 
 ## Current state
 
-- **Tests**: see the PR; the full suite and the five scripts that need no VPN
-  running (in a namespace) are run on the last commit before pushing.
+- **Tests**: all 76 scripts pass, and the five that need no VPN running pass in a
+  namespace (`cda78b2`, the last code commit).
 - **Speed**: `vpn best` 1950 ms, 2009 ms before (lab, 7 runs each, interleaved).
-- **Live check**: not done yet: `vpn best`, `vpn secure`, `vpn reconnect`.
+- **Live check**: passed. `best` took a regular server (80.6 ms) although a
+  Secure Core entry measured faster (62.2 ms); `secure` took that one, and
+  `reconnect` stayed on Secure Core.
 
 ### Agent validation
 
@@ -52,15 +54,15 @@
 
 ## Next steps
 
-1. Live check by Doctor Hubert.
-2. Push and open the PR, after asking; CI must be all green before a merge.
+1. Push and open the PR, after asking.
+2. Merge after approval, with CI all green; close #476.
 
 ## Startup prompt
 
 Read CLAUDE.md to understand our workflow, then finish Issue #476 (code and tests done).
 
-**Immediate priority**: the live check, then the PR
+**Immediate priority**: the PR
 **Context**: Secure Core is no longer chosen by connect, best or fast
 **Reference docs**: this file and the PDR
 **Ready state**: `feat/issue-476-secure-core-selection`, committed locally
-**Expected scope**: live check, PR, merge after approval, close #476
+**Expected scope**: PR, merge after approval, close #476
