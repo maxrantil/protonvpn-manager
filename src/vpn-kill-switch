@@ -7,7 +7,8 @@ set -euo pipefail
 # Libraries come from this script's own directory: /usr/local/bin when
 # installed (install.sh copies every component there), src/ otherwise.
 # Never mix: a src/ script must not load an installed library.
-VPN_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+VPN_DIR=$(realpath "${BASH_SOURCE[0]}")
+VPN_DIR=${VPN_DIR%/*}
 
 # This script's children load their own libraries: don't hand them ours, which
 # every child bash would parse again at its start
@@ -80,9 +81,6 @@ if [[ ! $VPN_INTERFACE =~ ^[a-zA-Z0-9_.-]{1,15}$ ]]; then
     echo -e "${RED}Error: Invalid VPN interface name: $VPN_INTERFACE${NC}" >&2
     exit 2 # Not 1: that is is-enabled's "off"
 fi
-
-# Ensure state directory exists (private, not a symlink, owned by the real user)
-secure_user_dir "$STATE_DIR" 2> /dev/null || true
 
 # Check if running as root or can use sudo
 check_privileges() {
@@ -1172,8 +1170,12 @@ show_help() {
     echo "This prevents data leaks when VPN disconnects unexpectedly."
 }
 
-# The tunnel to let through, from the session (PDR-WIREGUARD D5)
-resolve_vpn_interface
+# The tunnel to let through, from the session (PDR-WIREGUARD D5). The guards
+# and is-enabled don't name it, and run at every connect and disconnect
+case "${1:-}" in
+    is-enabled | check | dns-guard | ipv6-guard) ;;
+    *) resolve_vpn_interface ;;
+esac
 
 # Main command handler
 case "${1:-}" in

@@ -135,6 +135,11 @@ secure_user_dir() {
         [[ $(stat -c %U "$dir" 2> /dev/null) == root ]]; then
         chown -h "$REAL_USER:" "$dir" 2> /dev/null || true
     fi
+    # A plain user's own directory: the same checks without a child bash
+    if own_user_path "$dir" && [[ -d $dir && ! -L $dir && -O $dir ]]; then
+        chmod 700 -- "$dir" 2> /dev/null || true
+        return 0
+    fi
     # shellcheck disable=SC2016  # expanded by the inner bash
     as_real_user bash -c 'cd / || exit 1
         umask 077
@@ -243,6 +248,13 @@ root_for_user() {
     [[ $EUID -eq 0 && -n ${REAL_USER:-} && $REAL_USER != root ]]
 }
 
+# True when a plain (non-root) user works on an absolute path: its files are
+# then handled in this process. Only root needs another process, to become
+# the user (#370, #372) or to be bounded by a timeout.
+own_user_path() {
+    [[ $EUID -ne 0 && $1 == /* ]]
+}
+
 # Append one line to a file in the user's directories: private (600) when
 # created, never through a symlink or into anything but a regular file (also
 # unprivileged: the line then goes nowhere and the caller falls back). With
@@ -258,6 +270,20 @@ append_user_line() {
     # One line is one entry: control characters (newlines, colour codes)
     # become spaces, so no message can write an entry of its own
     local line=${2//[[:cntrl:]]/ }
+    # A plain user's own file: the same without a child bash
+    if own_user_path "$1" && [[ -f $1 && ! -L $1 ]]; then
+        local f=$1 max=$((10#${3:-0})) tmp
+        local -a lines=()
+        printf '%s\n' "$line" >> "$f" || return 1
+        ((max > 0)) || return 0
+        mapfile -t lines < "$f" || return 0
+        ((${#lines[@]} > max)) || return 0
+        tmp=$(umask 077 && mktemp "$f.XXXXXX") || return 0
+        if ! printf '%s\n' "${lines[@]: -max}" > "$tmp" || ! mv -f -T -- "$tmp" "$f"; then
+            rm -f -- "$tmp"
+        fi
+        return 0
+    fi
     # A file swapped for a FIFO after the check would block the open: the
     # write gets 5 s (the hooks must never hang on a user's file)
     # shellcheck disable=SC2016  # expanded by the inner bash
@@ -283,6 +309,11 @@ append_user_line() {
 # root for no user works on its own files the same way, as root.
 # Args: $1 = file. Returns: 1 when the file can't be made safe
 prepare_user_file() {
+    # A plain user's file that is already right: only its mode is set
+    if own_user_path "$1" && [[ -f $1 && ! -L $1 && -O $1 ]]; then
+        chmod 600 -- "$1"
+        return
+    fi
     # 5 s, as in append_user_line: a FIFO in the file's place must not hang
     # shellcheck disable=SC2016  # expanded by the inner bash
     as_real_user timeout 5 bash -c 'cd / || exit 1
@@ -1475,6 +1506,7 @@ export -f give_to_real_user
 export -f run_as_user
 export -f as_real_user
 export -f root_for_user
+export -f own_user_path
 export -f append_user_line
 export -f prepare_user_file
 export -f write_user_file

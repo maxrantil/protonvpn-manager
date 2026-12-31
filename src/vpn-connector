@@ -6,7 +6,8 @@ set -euo pipefail
 # Libraries come from this script's own directory: /usr/local/bin when
 # installed (install.sh copies every component there), src/ otherwise.
 # Never mix: a src/ script must not load an installed library.
-VPN_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+VPN_DIR=$(realpath "${BASH_SOURCE[0]}")
+VPN_DIR=${VPN_DIR%/*}
 
 # This script's children load their own libraries: don't hand them ours, which
 # every child bash would parse again at its start
