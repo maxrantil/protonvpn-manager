@@ -1,6 +1,6 @@
 pkgbase = protonvpn-manager
 	pkgdesc = Command-line manager for ProtonVPN connections, without systemd
-	pkgver = 1.1.1
+	pkgver = 1.1.2
 	pkgrel = 1
 	url = https://github.com/maxrantil/protonvpn-manager
 	install = protonvpn-manager.install
@@ -25,7 +25,7 @@ pkgbase = protonvpn-manager
 	optdepends = libnotify: desktop notifications
 	optdepends = networkmanager: recovery after a resume, and its DNS handling
 	optdepends = wireguard-tools: WireGuard profiles
-	source = https://github.com/maxrantil/protonvpn-manager/releases/download/v1.1.1/protonvpn-manager-1.1.1.tar.gz
-	sha256sums = 90f0c745b3b4c00e23c599ef0d8cd8c76609aae123d29efd24f9d786c484d985
+	source = https://github.com/maxrantil/protonvpn-manager/releases/download/v1.1.2/protonvpn-manager-1.1.2.tar.gz
+	sha256sums = d6e944e89eb08b57b8b58d6ecfa46b940ca4fb772fd83fa1644839829b6bb26e
 
 pkgname = protonvpn-manager
