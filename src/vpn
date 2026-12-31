@@ -278,10 +278,11 @@ case "${1:-}" in
             # find fails from a folder the user can't read, after listing everything (#438)
             { find "$LOCATIONS_DIR" -name "*.ovpn" 2> /dev/null || true; } | sed 's|.*/||; s|\.ovpn$||' | sort |
                 while IFS= read -r name; do
+                    # No escape codes from a file's name (#471)
                     if [[ -n ${QUARANTINE_SET[${name,,}]:-} ]]; then
-                        echo "$name$mark"
+                        echo "${name//[[:cntrl:]]/?}$mark"
                     else
-                        echo "$name"
+                        echo "${name//[[:cntrl:]]/?}"
                     fi
                 done
         else

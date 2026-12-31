@@ -179,6 +179,39 @@ test_secure_core() {
     rm -f "$LOCATIONS_DIR/ch-tor-01.ovpn" "$LOCATIONS_DIR/nl-9.ovpn"
 }
 
+# File names and remote lines come from downloads: no escape codes (#471)
+test_control_characters() {
+    local esc=$'\033' got code
+    local file="$LOCATIONS_DIR/fi-9${esc}[31m.ovpn"
+    printf 'client\nremote 203.0.113.9%s[2J 1194\n' "$esc" > "$file"
+    # The cache goes by whole seconds: this file can be as old as the cache
+    find "$HOME" -name vpn_profiles.cache -delete
+    for code in "list_profiles" "list_profiles '' detailed" "list_profiles fi" \
+        "connect_to_profile() { :; }; connect_custom_profile '$file'" \
+        "connect_to_profile() { :; }; connect_by_country fi" \
+        "connect_custom_profile '$file.gone'"; do
+        got=$(NO_COLOR=1 bash -c "source '$SRC_DIR/vpn-connector' > /dev/null 2>&1; set +e
+            $code" 2>&1)
+        [[ $got == *"fi-9?[31m"* && $got != *"$esc"* ]]
+        report $? "no control characters from a file: ${code//"$file"/<profile>}" "$(cat -v <<< "$got")"
+    done
+    got=$(NO_COLOR=1 VPN_CONFIG_DIR="$HOME/.config/vpn" bash "$SRC_DIR/vpn" list 2>&1)
+    [[ $got == *"fi-9?[31m"* && $got != *"$esc"* ]]
+    report $? "no control characters from a file: vpn list" "$(cat -v <<< "$got")"
+    rm -f "$file"
+    find "$HOME" -name vpn_profiles.cache -delete
+}
+
+# The callers keep its output as the profile's name, for the log and the
+# notifications (#471)
+test_connection_attempt_name() {
+    local got
+    got=$(bash -c "source '$SRC_DIR/vpn-connector' > /dev/null 2>&1; set +e; VPN_DIR=/nonexistent
+        name=\$(initialize_connection_attempt '$LOCATIONS_DIR/se-1.ovpn' 2> '$WORK_DIR/shown'); echo \"[\$name]\"" 2>&1)
+    [[ $got == "[se-1]" ]] && grep -q "Connecting to OpenVPN profile: se-1" "$WORK_DIR/shown"
+    report $? "a connection attempt: the name alone, and the Connecting line is shown" "got: $got"
+}
+
 test_quarantine_selection() {
     local got
     quarantine se-1 SE-66.protonvpn.udp
@@ -221,6 +254,8 @@ test_quarantine_selection() {
 test_country_selection
 test_malicious_country_codes_rejected
 test_secure_core
+test_control_characters
+test_connection_attempt_name
 test_quarantine_selection
 
 echo ""

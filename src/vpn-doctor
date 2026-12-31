@@ -299,7 +299,8 @@ check_configuration() {
             issues+=("No .ovpn profiles found in $LOCATIONS_DIR")
             status="FAIL"
         else
-            checks+=("Found $ovpn_count .ovpn profile(s)")
+            vpn_plural "$ovpn_count" ".ovpn profile"
+            checks+=("Found $REPLY")
         fi
     fi
 
@@ -382,7 +383,8 @@ check_process_health() {
     if wireguard_session_up; then
         local age
         if ((process_count > 0)); then
-            store_check_result "process_health" "FAIL" "A WireGuard session and $process_count OpenVPN process(es) at once\nRun 'vpn cleanup' to resolve"
+            vpn_plural "$process_count" "OpenVPN process" "OpenVPN processes"
+            store_check_result "process_health" "FAIL" "A WireGuard session and $REPLY at once\nRun 'vpn cleanup' to resolve"
             return
         fi
         age=$(wg_handshake_age 2> /dev/null || true)

@@ -352,8 +352,10 @@ restore_tailscale_dns() {
         # The record is in the user's directory: removed as the user
         as_real_user rm -f -- "$record"
         # Switching DNS back on is no proof Tailscale took resolv.conf back
-        local resolv="${VPN_RESOLV_CONF:-/etc/resolv.conf}" i
-        for ((i = 0; i < ${VPN_TAILSCALE_TAKEOVER_WAIT:-5} * 2; i++)); do
+        local resolv="${VPN_RESOLV_CONF:-/etc/resolv.conf}" i wait_s=${VPN_TAILSCALE_TAKEOVER_WAIT:-5}
+        # Decimal (08 is octal to bash) and nothing but a number (#471)
+        [[ $wait_s =~ ^[0-9]{1,3}$ ]] || wait_s=5
+        for ((i = 0; i < 10#$wait_s * 2; i++)); do
             grep -q '^nameserver 100\.100\.100\.100' "$resolv" 2> /dev/null && return 0
             sleep 0.5
         done
