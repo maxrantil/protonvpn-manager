@@ -604,7 +604,9 @@ validate_and_discover_processes() {
     echo "$pids"
 }
 
-# Export functions for use in other scripts
+# Export functions for use in other scripts; not when the script that loads
+# this says that its children need none (VPN_NO_EXPORT=1)
+[[ -z ${VPN_NO_EXPORT:-} ]] || return 0
 export -f validate_profile_path
 export -f profile_owner_expected
 export -f profile_owner_allowed

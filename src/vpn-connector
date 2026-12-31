@@ -8,6 +8,11 @@ set -euo pipefail
 # Never mix: a src/ script must not load an installed library.
 VPN_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 
+# This script's children load their own libraries: don't hand them ours, which
+# every child bash would parse again at its start
+# shellcheck disable=SC2034  # read by the libraries
+VPN_NO_EXPORT=1
+
 # Detect the real user when running as root (sleep/network hooks, sudo).
 # HOME may be unset or /root there; never guess between several logged-in users.
 # shellcheck source=src/vpn-utils
@@ -123,7 +128,6 @@ STAT_MTIME_FLAG=$(detect_stat_format)
 
 source "$VPN_DIR/vpn-colors"
 source "$VPN_DIR/vpn-error-handler"
-source "$VPN_DIR/vpn-utils"
 source "$VPN_DIR/vpn-validators"
 # WireGuard support (#223); an older install without it keeps OpenVPN only
 if [[ -f "$VPN_DIR/vpn-wireguard" ]]; then
