@@ -414,21 +414,23 @@ restore_tailscale_dns() {
 # (sleep/reconnect hooks) set VPN_KEEP_KILL_SWITCH=1; it blocks IPv6 and DNS
 # leaks itself (the DNS guard is removed anyway; the reconnect loads it again).
 # Args: $1 = "kill-switch-off" when the caller has just read it as off
+# Sets VPN_RELEASE_FAILED=1 when a guard could not be removed.
 # Uses $VPN_DIR of the calling script.
 release_vpn_network_state() {
     # Callers set VPN_DIR; the fallback is this library's own directory
     local kill_switch="${VPN_DIR:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")}/vpn-kill-switch"
+    VPN_RELEASE_FAILED=""
     clear_vpn_dns
     # Before DNS goes back to the system and Tailscale, which use port 53
     # outside the tunnel
     if [[ -x $kill_switch ]]; then
-        "$kill_switch" dns-guard off > /dev/null 2>&1 || true
+        "$kill_switch" dns-guard off > /dev/null 2>&1 || VPN_RELEASE_FAILED=1
     fi
     # Before Tailscale takes resolv.conf back, so it keeps a working upstream
     restore_system_dns || true
     restore_tailscale_dns || true
     [[ -x $kill_switch ]] || return 0
-    "$kill_switch" ipv6-guard off > /dev/null 2>&1 || true
+    "$kill_switch" ipv6-guard off > /dev/null 2>&1 || VPN_RELEASE_FAILED=1
     [[ ${VPN_KEEP_KILL_SWITCH:-} == 1 ]] && return 0
     # Read a moment ago as off (clear_stale_vpn_state)
     [[ ${1:-} == kill-switch-off ]] && return 0
@@ -452,6 +454,7 @@ release_vpn_network_state() {
 clear_stale_vpn_state() {
     # This tool's WireGuard is wgproton0 only: another program's WireGuard
     # link is not ours (PDR-WIREGUARD D9)
+    VPN_STALE_STATE_CLEARED=""
     if pgrep -x openvpn > /dev/null 2>&1 || ip link show tun0 > /dev/null 2>&1 ||
         ip link show wgproton0 > /dev/null 2>&1; then
         return 0
@@ -464,9 +467,12 @@ clear_stale_vpn_state() {
             1) known=kill-switch-off ;;
         esac
     fi
-    release_vpn_network_state "$known" > /dev/null 2>&1 || true
+    release_vpn_network_state "$known" > /dev/null 2>&1 || VPN_RELEASE_FAILED=1
     # OpenVPN's host route to its server, which a crash leaves behind (#306)
     remove_stale_server_routes || true
+    # For the caller (vpn-connector): when all of it was done, without a failure
+    # shellcheck disable=SC2034
+    [[ -n $VPN_RELEASE_FAILED || $enabled -gt 1 ]] || VPN_STALE_STATE_CLEARED=$EPOCHSECONDS
 }
 
 # Print the private directory for this user's lock files:

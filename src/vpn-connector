@@ -1111,7 +1111,12 @@ initialize_connection_attempt() {
     # Clean stale state (PID file, leftover tunnels) before connecting.
     # check_vpn_processes already guaranteed no OpenVPN is running, so no
     # settle delay is needed. Failure here must not abort the connect.
-    "$VPN_DIR/vpn-manager" cleanup > /dev/null 2>&1 || true
+    # When begin_connect has cleared a dead VPN's network state in the last
+    # 10 s (not before a long wait in a menu), the first attempt need not do
+    # that again.
+    local cleared="" cleared_at=${VPN_STALE_STATE_CLEARED:-}
+    [[ -n $cleared_at ]] && ((EPOCHSECONDS - cleared_at <= 10)) && cleared=$BASHPID
+    VPN_STATE_CLEARED=$cleared "$VPN_DIR/vpn-manager" cleanup > /dev/null 2>&1 || true
 
     echo "$profile_name"
 }
@@ -1682,6 +1687,7 @@ connect_openvpn_profile() {
     # Initialize connection attempt and get profile name
     local profile_name
     profile_name=$(initialize_connection_attempt "$profile_path")
+    VPN_STALE_STATE_CLEARED="" # true for the first server only
 
     # The last attempt's reason, for the final message (#191 PDR D6)
     local last_reason="" last_lines=""

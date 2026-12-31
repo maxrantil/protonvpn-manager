@@ -37,14 +37,25 @@ export REAL_USER REAL_GROUP
 
 # Create secure log directory (private, never a symlink; see secure_user_dir)
 LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/vpn"
-secure_user_dir "$LOG_DIR" || exit 1
 
 # Security: Use XDG cache directory for temporary files (prevents symlink attacks)
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/vpn"
-secure_user_dir "$CACHE_DIR" || exit 1
 
-# Lock files live in the private runtime directory (vpn-utils, #178)
-LOCK_DIR=$(vpn_lock_dir) || exit 1
+# `health`, which every vpn connect runs first, only counts processes: it
+# uses no directory, lock or log
+MANAGER_USES_FILES=1
+if [[ ${BASH_SOURCE[0]} == "${0}" ]]; then
+    case "${1:-}" in
+        health | check | h) MANAGER_USES_FILES="" ;;
+    esac
+fi
+LOCK_DIR=""
+if [[ -n $MANAGER_USES_FILES ]]; then
+    secure_user_dir "$LOG_DIR" || exit 1
+    secure_user_dir "$CACHE_DIR" || exit 1
+    # Lock files live in the private runtime directory (vpn-utils, #178)
+    LOCK_DIR=$(vpn_lock_dir) || exit 1
+fi
 
 # PID file of the OpenVPN daemon (root-owned). Like VPN_SESSION_DIR, the
 # location can be overridden so that tests never touch the system's file
@@ -55,7 +66,7 @@ LOCK_FILE="$LOCK_DIR/vpn_manager.lock"
 # Security: the log is a private (600) regular file, never a symlink; as the
 # user when root runs for one (#372). A log that can't be made safe isn't
 # fatal: log_vpn_event then writes to stderr.
-prepare_user_file "$VPN_LOG_FILE" 2> /dev/null || true
+[[ -z $MANAGER_USES_FILES ]] || prepare_user_file "$VPN_LOG_FILE" 2> /dev/null || true
 
 # Source centralized utilities and color management
 # Note: vpn-colors must be sourced first as it defines color variables used by other modules
@@ -1184,7 +1195,9 @@ full_cleanup() {
         cleanup_files
         cleanup_routes_light
         # No OpenVPN is left: what it could not undo itself goes too
-        clear_stale_vpn_state
+        # (vpn-connector sets VPN_STATE_CLEARED to its PID when it has just done
+        # that: nobody else's value counts)
+        [[ ${VPN_STATE_CLEARED:-} == "$PPID" ]] || clear_stale_vpn_state
 
         # The kill switch is then still as it was (clear_stale_vpn_state)
         if wg_link_is_wireguard; then
