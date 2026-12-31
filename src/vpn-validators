@@ -503,7 +503,7 @@ validate_pid() {
 
     # Check against system PID_MAX (read from /proc if available)
     local system_pid_max
-    system_pid_max=$(cat /proc/sys/kernel/pid_max 2> /dev/null || echo "4194304")
+    { read -r system_pid_max < /proc/sys/kernel/pid_max; } 2> /dev/null || system_pid_max=4194304
     [[ "$pid" -lt "$system_pid_max" ]] || return 1
 
     return 0

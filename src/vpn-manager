@@ -335,10 +335,13 @@ get_vpn_pid() {
 }
 
 # Does this tool's OpenVPN run (get_vpn_pid, checked with kill -0 or ps,
-# which also sees a root process)? Returns: 0 running
+# which also sees a root process)? Sets VPN_RUNNING_PID to the PID found, so
+# that a status report need not look again. Returns: 0 running
+VPN_RUNNING_PID=""
 is_vpn_running() {
     local pid
     pid=$(get_vpn_pid)
+    VPN_RUNNING_PID=$pid
 
     if [[ -n $pid ]]; then
         # First try kill -0 (works if we have permission)
@@ -397,9 +400,9 @@ get_vpn_interface() {
 }
 
 # Print the VPN gateway: the "via" of the tunnel's 0.0.0.0/1 route
+# Args: $1 = the VPN's interface (get_vpn_interface)
 get_vpn_gateway() {
-    local interface
-    interface=$(get_vpn_interface)
+    local interface=${1:-}
     if [[ -n $interface ]]; then
         ip route 2> /dev/null | awk -v dev="$interface" '$1 ~ /^0\.0\.0\.0/ && $2 == "via" && $0 ~ (" dev " dev "( |$)") { print $3; exit }'
     fi
@@ -557,7 +560,7 @@ show_status() {
     elif is_vpn_running; then
         running=yes
         local pid interface external_ip
-        pid=$(get_vpn_pid)
+        pid=${VPN_RUNNING_PID:-$(get_vpn_pid)}
         interface=$(get_vpn_interface)
 
         # Log credential status for audit (helps with credential validation testing)
@@ -579,7 +582,7 @@ show_status() {
             echo -e "  Interface: $interface"
             local vpn_ip gateway
             vpn_ip=$(get_interface_ip "$interface")
-            gateway=$(get_vpn_gateway)
+            gateway=$(get_vpn_gateway "$interface")
 
             if [[ -n $vpn_ip ]]; then
                 echo -e "  VPN IP: $vpn_ip"
@@ -1282,7 +1285,7 @@ show_status_accessible() {
     elif is_vpn_running; then
         running=yes
         local pid interface vpn_ip uptime
-        pid=$(get_vpn_pid)
+        pid=${VPN_RUNNING_PID:-$(get_vpn_pid)}
         interface=$(get_vpn_interface)
 
         watch=$(show_watch_state accessible yes) || dead=yes
