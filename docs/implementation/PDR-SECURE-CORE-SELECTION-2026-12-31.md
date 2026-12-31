@@ -2,7 +2,7 @@
 
 **Document Version**: 0.2 (revised after the six-agent review)
 **Date**: 2026-12-31
-**Status**: Draft, waiting for Doctor Hubert's approval
+**Status**: Approved 2026-12-31 by Doctor Hubert (v0.2)
 **PRD**: `docs/implementation/PRD-SECURE-CORE-SELECTION-2026-12-31.md` (approved 2026-12-31, v0.2)
 **Issue**: #476
 
