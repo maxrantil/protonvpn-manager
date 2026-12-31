@@ -150,6 +150,35 @@ quarantine() {
     chmod 600 "$XDG_STATE_HOME/vpn/quarantine"
 }
 
+# `vpn secure`, the detailed list and the picker agree on what Secure Core is
+# (#469): a state code (us-ca-11) or a Tor server is not
+test_secure_core() {
+    local got want name
+    printf 'client\nremote 203.0.113.7 1194\n' > "$LOCATIONS_DIR/ch-tor-01.ovpn"
+    printf 'client\nremote 203.0.113.7 1194\n# Secure Core\n' > "$LOCATIONS_DIR/nl-9.ovpn"
+    want="ch-se-1.ovpn is-se-01.protonvpn.udp.ovpn nl-9.ovpn se-au-01.protonvpn.udp.ovpn secure-core-test.ovpn "
+    got=$(bash -c "source '$SRC_DIR/vpn-connector' > /dev/null 2>&1; set +e
+        detect_secure_core_profiles" 2> /dev/null | xargs -r -n1 basename | sort | tr '\n' ' ')
+    [[ $got == "$want" ]]
+    report $? "vpn secure: only Secure Core profiles, no US or Canadian state, no Tor" "got: $got"
+
+    got=$(bash -c "source '$SRC_DIR/vpn-connector' > /dev/null 2>&1; set +e
+        list_profiles '' detailed" 2> /dev/null)
+    name=$(grep 'SECURE CORE' <<< "$got" | awk '{print $2 ".ovpn"}' | sort | tr '\n' ' ')
+    [[ $name == "$want" ]]
+    report $? "list detailed: the same ones have the Secure Core tag" "got: $name"
+    grep -q 'us-ca-11.* (US)$' <<< "$got" && grep -q 'ca-qc-02.* (CA)$' <<< "$got"
+    report $? "list detailed: a US or Canadian server shows its country" "$got"
+
+    # The picker asks on a terminal
+    got=$(script -qec "bash -c \"source '$SRC_DIR/vpn-connector' > /dev/null 2>&1; set +e
+        interactive_profile_selection ''\"" /dev/null <<< q | tr -d '\r')
+    name=$(grep 'SECURE CORE' <<< "$got" | awk '{print $2 ".ovpn"}' | sort | tr '\n' ' ')
+    [[ $name == "$want" ]]
+    report $? "the picker: the same ones have the Secure Core tag" "got: $name"
+    rm -f "$LOCATIONS_DIR/ch-tor-01.ovpn" "$LOCATIONS_DIR/nl-9.ovpn"
+}
+
 test_quarantine_selection() {
     local got
     quarantine se-1 SE-66.protonvpn.udp
@@ -191,6 +220,7 @@ test_quarantine_selection() {
 
 test_country_selection
 test_malicious_country_codes_rejected
+test_secure_core
 test_quarantine_selection
 
 echo ""
