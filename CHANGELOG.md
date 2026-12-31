@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-31
+
 ### Fixed
 
 - `vpn secure` took regular US and Canadian servers (`us-ca-11`: `ca` is the
