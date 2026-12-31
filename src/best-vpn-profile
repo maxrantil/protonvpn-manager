@@ -72,30 +72,29 @@ EOF
 
 # --- endpoint parsing -------------------------------------------------------
 
-# Print "<host> <port> <proto>" for a profile, or nothing if none is found
-profile_endpoint() {
-	local profile="$1" host="" port="" proto=""
-	case "$profile" in
-		*.ovpn)
-			proto=$(awk 'tolower($1) == "proto" {print tolower($2); exit}' "$profile" 2> /dev/null)
-			read -r host port < <(awk 'tolower($1) == "remote" {print $2, $3; exit}' "$profile" 2> /dev/null) || true
-			[[ -n $port ]] || port=1194
-			;;
-		*.conf)
-			local endpoint
-			endpoint=$(sed -n 's/^[[:space:]]*Endpoint[[:space:]]*=[[:space:]]*\([^[:space:]]*\).*/\1/Ip' "$profile" 2> /dev/null | head -1)
-			host="${endpoint%:*}"
-			port="${endpoint##*:}"
-			proto="udp"
-			;;
-	esac
-	proto="${proto%%[0-9]*}" # udp4/tcp6-client -> udp/tcp-client
-	proto="${proto%-client}"
-
-	# Security: the host is passed to ping/bash; accept only plain hostnames/IPv4
-	[[ $host =~ ^[A-Za-z0-9]([A-Za-z0-9.-]{0,252})$ ]] || return 0
-	[[ $port =~ ^[0-9]{1,5}$ ]] || port=443
-	echo "$host $port ${proto:-udp}"
+# For each .ovpn path on stdin, print "<host>\t<port>\t<proto>\t<path>" as the
+# profile has them: the first "remote" and the first "proto" (either may be
+# empty). One awk reads them all; a process per profile and field took most
+# of the time before the first ping.
+profile_remotes() {
+	awk '{
+		path = $0
+		server = port = proto = ""
+		have_remote = have_proto = 0
+		while (!(have_remote && have_proto) && (getline < path) > 0) {
+			key = tolower($1)
+			if (key == "remote" && !have_remote) {
+				server = $2
+				port = $3
+				have_remote = 1
+			} else if (key == "proto" && !have_proto) {
+				proto = tolower($2)
+				have_proto = 1
+			}
+		}
+		close(path)
+		print server "\t" port "\t" proto "\t" path
+	}' 2> /dev/null
 }
 
 # --- measurement ------------------------------------------------------------
@@ -121,16 +120,28 @@ measure_tcp() {
 	echo $(((end - start) / 1000000))
 }
 
-# Print the address a profile is measured at, "<host> <port>", or nothing.
-# UDP servers are probed on 443 (see measure_tcp), so profiles that share a
-# server share one target whatever their OpenVPN port.
-probe_target() {
-	local endpoint host port proto
-	endpoint=$(profile_endpoint "$1")
-	[[ -n $endpoint ]] || return 0
-	read -r host port proto <<< "$endpoint"
-	[[ $proto == tcp ]] || port=443
-	echo "${host,,} $port"
+# For each .ovpn path on stdin, print "<target>\t<path>": the address it is
+# measured at, "<host> <port>", or nothing when the profile names no usable
+# server. UDP servers are probed on 443 (see measure_tcp), so profiles that
+# share a server share one target whatever their OpenVPN port.
+probe_targets() {
+	local host port proto path rest
+	# Split by hand: read would join the empty fields of a tab-separated line
+	while IFS= read -r rest; do
+		host=${rest%%$'\t'*} rest=${rest#*$'\t'}
+		port=${rest%%$'\t'*} rest=${rest#*$'\t'}
+		proto=${rest%%$'\t'*} path=${rest#*$'\t'}
+		[[ -n $port ]] || port=1194
+		proto=${proto%%[0-9]*} # udp4/tcp6-client -> udp/tcp-client
+		proto=${proto%-client}
+		# Security: the host is passed to ping/bash; accept only plain hostnames/IPv4
+		if [[ ! $host =~ ^[A-Za-z0-9]([A-Za-z0-9.-]{0,252})$ ]]; then
+			printf '\t%s\n' "$path"
+			continue
+		fi
+		[[ $proto == tcp && $port =~ ^[0-9]{1,5}$ ]] || port=443
+		printf '%s %s\t%s\n' "${host,,}" "$port" "$path"
+	done < <(profile_remotes)
 }
 
 # Worker: measure one "<host> <port>" target and print
@@ -138,7 +149,7 @@ probe_target() {
 measure_target() {
 	local target="$1" host port rtt="-" method="-"
 	read -r host port <<< "$target"
-	# Same host check as profile_endpoint (the worker can be invoked
+	# Same host check as probe_targets (the worker can be invoked
 	# directly); a malformed port is not measured
 	if [[ $host =~ ^[A-Za-z0-9]([A-Za-z0-9.-]{0,252})$ && $port =~ ^[0-9]{1,5}$ ]]; then
 		if rtt=$(measure_ping "$host"); then
@@ -216,10 +227,7 @@ rank_profiles() {
 	if [[ -s $work/todo ]]; then
 		# Measure each server once, not once per profile: Proton profiles share
 		# a few addresses, and parallel pings to one host get dropped (#260)
-		local p
-		while IFS= read -r p; do
-			printf '%s\t%s\n' "$(probe_target "$p")" "$p"
-		done < "$work/todo" > "$work/targets"
+		probe_targets < "$work/todo" > "$work/targets"
 		# Each worker is this script; one "<host> <port>" target per argument
 		cut -f1 "$work/targets" | grep -v '^$' | sort -u | tr '\n' '\0' |
 			xargs -0 -r -P "$JOBS" -n 1 bash "$SELF" __measure > "$work/measured" 2> /dev/null || true
