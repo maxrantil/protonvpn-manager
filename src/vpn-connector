@@ -606,30 +606,18 @@ list_profiles() {
             # (|| true: a profile without a remote line is listed as N/A)
             server_ip=$(grep -m1 "^remote " "$profile" | awk '{print $2}') || true
 
-            # Check for secure core indicators using two-country-code pattern
-            if echo "$name" | grep -E '^[a-z]{2}-[a-z]{2}-[0-9]+' > /dev/null; then
-                # Secure core: extract entry and exit countries
-                if [[ $name =~ ^([a-z]{2})-([a-z]{2})-([0-9]+) ]]; then
-                    country_info=" (${BASH_REMATCH[1]^^} ${MARK_ARROW} ${BASH_REMATCH[2]^^})"
-                    secure_core=" [SECURE CORE]"
-                    words=", entry country ${BASH_REMATCH[1]^^}, exit country ${BASH_REMATCH[2]^^}"
-                fi
-            elif grep -iq "secure\|core" <<< "$name"; then
-                # Legacy secure core detection
+            country_info=""
+            if is_secure_core "$profile"; then
                 secure_core=" [SECURE CORE]"
-                # Extract country info from filename for legacy patterns
-                if [[ $name =~ ^([a-z]{2})-([0-9]+) ]]; then
-                    country_info=" (${BASH_REMATCH[1]^^})"
-                    words=", country ${BASH_REMATCH[1]^^}"
-                fi
-            else
-                # Normal profile: extract single country
-                if [[ $name =~ ^([a-z]{2})-([0-9]+) ]]; then
-                    country_info=" (${BASH_REMATCH[1]^^})"
-                    words=", country ${BASH_REMATCH[1]^^}"
-                else
-                    country_info=""
-                fi
+            fi
+            if [[ -n $secure_core && $name =~ ^([a-z]{2})-([a-z]{2})-([0-9]+) ]]; then
+                # Secure core: extract entry and exit countries
+                country_info=" (${BASH_REMATCH[1]^^} ${MARK_ARROW} ${BASH_REMATCH[2]^^})"
+                words=", entry country ${BASH_REMATCH[1]^^}, exit country ${BASH_REMATCH[2]^^}"
+            elif [[ $name =~ ^([a-z]{2})-([a-z]{2}-)?([0-9]+) ]]; then
+                # One country; us-ca-11 is in the US, ca is the state
+                country_info=" (${BASH_REMATCH[1]^^})"
+                words=", country ${BASH_REMATCH[1]^^}"
             fi
 
             if vpn_accessible_mode; then
@@ -657,23 +645,23 @@ detect_secure_core_profiles() {
     detect_secure_core_raw | skip_quarantined_profiles
 }
 
-# Print the Secure Core profiles before quarantine is applied: names with
-# two country codes (ch-se-01), or legacy names/comments that say so
+# Is a profile Secure Core (#469)? Its name has an entry country (ch, is or
+# se) and an exit country (ch-se-01), or its name or a comment in it says so.
+# Not us-ca-11: ca is the state. Args: $1 = profile path. Returns: 0 yes, 1 no
+is_secure_core() {
+    local name=${1##*/}
+    name=${name,,}
+    [[ $name =~ ^(ch|is|se)-[a-z]{2}-[0-9]+ || $name == *secure* || $name == *core* ]] ||
+        grep -q "# Secure Core" "$1" 2> /dev/null
+}
+
+# Print the Secure Core profiles before quarantine is applied
 detect_secure_core_raw() {
     # Use cached profile list for performance (Issue #63)
+    local profile
     get_cached_profiles | while IFS= read -r profile; do
-        local name
-        # Handle both .ovpn and .conf extensions
-        name=$(basename "$profile" | sed 's/\.\(ovpn\|conf\)$//')
-
-        # Check for two-country-code pattern: [country1]-[country2]-[number]
-        # Examples: is-br-01, se-au-01, ch-us-10
-        if echo "$name" | grep -E '^[a-z]{2}-[a-z]{2}-[0-9]+' > /dev/null; then
-            echo "$profile"
-        # Fallback: check for legacy secure core indicators in filename or content
-        elif grep -iq "secure\|core\|tor" <<< "$name"; then
-            echo "$profile"
-        elif grep -q "# Secure Core" "$profile" 2> /dev/null; then
+        # (if, not &&: the loop's status must not depend on the last profile)
+        if is_secure_core "$profile"; then
             echo "$profile"
         fi
     done
@@ -720,7 +708,7 @@ interactive_profile_selection() {
         ((++count))
 
         local secure_core=""
-        if grep -iq "secure\|core" <<< "$name"; then
+        if is_secure_core "$profile"; then
             secure_core=" [SECURE CORE]"
         fi
 

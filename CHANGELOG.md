@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `vpn secure` took regular US and Canadian servers (`us-ca-11`: `ca` is the
+  state) and Tor servers for Secure Core and could connect to one. The detailed
+  list had the same fault, and the picker didn't mark `ch-se-01` (#469).
+
 ## [1.1.1] - 2026-12-31
 
 ### Fixed
