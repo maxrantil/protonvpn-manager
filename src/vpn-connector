@@ -1546,7 +1546,7 @@ profile_hash() {
 }
 
 last_connection_not_saved() {
-    echo -e "${BOLD_YELLOW}Warning: this connection could not be saved: vpn reconnect and the automatic reconnect won't know it${NC}" >&2
+    echo -e "${BOLD_YELLOW}Warning: this connection could not be saved: vpn reconnect and the automatic reconnect won't know it. For Secure Core again: vpn secure${NC}" >&2
 }
 
 # Save reconnect state for auto-reconnect feature (Issue #227)
@@ -2106,7 +2106,7 @@ connect_with_failover() {
     [[ ${#candidates[@]} -eq 1 ]] && attempts=3
     for i in "${!candidates[@]}"; do
         if [[ $i -gt 0 ]]; then
-            echo -e "${BOLD_YELLOW}Server did not answer; trying the next fastest: $(shown_name "${candidates[$i]}")${NC}"
+            echo -e "${BOLD_YELLOW}Server did not answer; trying the next server: $(shown_name "${candidates[$i]}")${NC}"
         fi
         rc=0
         connect_to_profile "${candidates[$i]}" "$attempts" || rc=$?
@@ -2298,7 +2298,8 @@ secure_core_connect() {
     fi
 
     count=$(wc -l <<< "$secure_profiles")
-    echo -e "${BOLD_GREEN}Found $count secure core profiles${NC}"
+    vpn_plural "$count" "secure core profile"
+    echo -e "${BOLD_GREEN}Found $REPLY${NC}"
 
     local picked=""
     if [[ $count -gt 1 ]]; then

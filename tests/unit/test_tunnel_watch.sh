@@ -1412,7 +1412,7 @@ printf '#!/bin/bash\nexit "$(cat "%s/kill_switch" 2> /dev/null || echo 1)"\n' "$
 printf '#!/bin/bash\necho "sudo $*" >> "%s/calls"\n[[ $1 == -n && -e %s/sudo_n_fails ]] && exit 1\nexit 0\n' "$FRONT" "$FRONT" > "$FRONT/bin/sudo"
 printf '#!/bin/bash\nexit 0\n' > "$FRONT/bin/sleep"
 # No tunnel, whatever this machine has, unless a test says so
-printf '#!/bin/bash\n[[ -e "%s/tunnel" ]]\n' "$FRONT" > "$FRONT/bin/ip"
+printf '#!/bin/bash\n[[ -e "%s/tunnel_$3" ]]\n' "$FRONT" > "$FRONT/bin/ip"
 ln -s "$PROJECT_ROOT/tests/fakes/fake-stat-root" "$FRONT/bin/stat"
 mkdir -m 700 "$FRONT/lib"
 printf '#!/bin/bash\n' > "$FRONT/lib/vpn-tunnel-watch"
@@ -1441,7 +1441,10 @@ check "vpn reconnect: the check, the watcher, the VPN, then the connect, each wi
 touch "$FRONT/fails_reconnect-check"
 out=$(front_says reconnect | tr '\n' '|')
 check "nothing to connect to: the watcher and the VPN stay" "$out" test "$out" = "vpn-connector reconnect-check |"
-rm -f "$FRONT/fails_reconnect-check"
+touch "$FRONT/tunnel_tun0"
+front_says reconnect > /dev/null
+check "... and it says that the VPN was not stopped" "$(cat "$FRONT/out")" grep -q "was not stopped.*vpn disconnect" "$FRONT/out"
+rm -f "$FRONT/fails_reconnect-check" "$FRONT/tunnel_tun0"
 touch "$FRONT/fails_reconnect"
 for row in "0:blocked by the kill switch" "1:traffic is not protected" "2:vpn status"; do
     echo "${row%%:*}" > "$FRONT/kill_switch"
@@ -1457,16 +1460,23 @@ for args in "--accessible reconnect" "reconnect"; do
     check "a failed 'vpn $args' keeps the exit status and is plain text" "rc=$rc $(cat -v "$FRONT/out")" \
         bash -c '[[ $0 == 3 ]] && ! grep -q $'"'\\033'"' "$1"' "$rc" "$FRONT/out"
 done
-touch "$FRONT/tunnel"
-front_says reconnect > /dev/null
-check "a failed reconnect with a tunnel up never says traffic is unprotected" "$(cat "$FRONT/out")" \
-    bash -c '[[ $(tail -1 "$0") == *"tunnel is up"*"vpn status"* ]] && ! grep -q "not protected" "$0"' "$FRONT/out"
-rm -f "$FRONT/tunnel" "$FRONT/fails_reconnect"
+for link in tun0 wgproton0; do
+    touch "$FRONT/tunnel_$link"
+    front_says reconnect > /dev/null
+    check "a failed reconnect with $link up never says traffic is unprotected" "$(cat "$FRONT/out")" \
+        bash -c '[[ $(tail -1 "$0") == *"tunnel is up"*"vpn status"* ]] && ! grep -q "not protected" "$0"' "$FRONT/out"
+    rm -f "$FRONT/tunnel_$link"
+done
+rm -f "$FRONT/fails_reconnect"
 touch "$FRONT/int_reconnect"
 echo 1 > "$FRONT/kill_switch"
 front_says reconnect > /dev/null
 check "Ctrl+C during the reconnect: still says traffic is not protected" "$(cat "$FRONT/out")" \
     grep -q "traffic is not protected" "$FRONT/out"
+rc=0
+env -i PATH="$FRONT/bin:/usr/bin:/bin" HOME="$FRONT/home" VPN_TUNNEL_WATCH="$FRONT/lib/vpn-tunnel-watch" \
+    VPN_TUNNEL_WATCH_PID="$FRONT/pid" "$BASH" "$FRONT/src/vpn" reconnect < /dev/null > /dev/null 2>&1 || rc=$?
+check "... and it ends by the interrupt" "rc=$rc" test "$rc" -eq 130
 rm -f "$FRONT/int_reconnect" "$FRONT/kill_switch"
 out=$(front_says config dead-peer-recovery status)
 check "vpn config passes its arguments to vpn-manager config, and leaves the watcher alone" "$(tr '\n' '|' <<< "$out")" \

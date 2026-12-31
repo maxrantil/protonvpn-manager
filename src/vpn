@@ -105,18 +105,23 @@ stop_tunnel_watch() {
     return 0
 }
 
+# Is there a VPN tunnel (OpenVPN's or WireGuard's)?
+tunnel_is_up() {
+    ip link show tun0 > /dev/null 2>&1 || ip link show wgproton0 > /dev/null 2>&1
+}
+
 # After a reconnect that failed once the VPN was stopped: is traffic
 # protected now? (#476)
 say_not_reconnected() {
     local rc=0
-    if ip link show tun0 > /dev/null 2>&1 || ip link show wgproton0 > /dev/null 2>&1; then
+    if tunnel_is_up; then
         echo -e "${BOLD_YELLOW}Not reconnected, but a VPN tunnel is up. Check with: vpn status${NC}" >&2
         return 0
     fi
     "$VPN_DIR/vpn-kill-switch" is-enabled > /dev/null 2>&1 || rc=$?
     case $rc in
-        0) echo -e "${BOLD_YELLOW}Not reconnected. Traffic is blocked by the kill switch.${NC}" >&2 ;;
-        1) echo -e "${BOLD_RED}Not reconnected: traffic is not protected.${NC}" >&2 ;;
+        0) echo -e "${BOLD_YELLOW}Not reconnected. Traffic is blocked by the kill switch. Try again: vpn reconnect${NC}" >&2 ;;
+        1) echo -e "${BOLD_RED}Not reconnected: traffic is not protected. Try again: vpn reconnect${NC}" >&2 ;;
         *) echo -e "${BOLD_RED}Not reconnected. Is traffic protected? Check with: vpn status${NC}" >&2 ;;
     esac
 }
@@ -239,7 +244,12 @@ case "${1:-}" in
     "reconnect" | "r")
         if [[ -x "$VPN_MANAGER" && -x "$VPN_CONNECTOR" ]]; then
             # With nothing to connect to, the VPN that runs stays (#476)
-            "$VPN_CONNECTOR" reconnect-check "${2:-}" || exit 1
+            if ! "$VPN_CONNECTOR" reconnect-check "${2:-}"; then
+                if tunnel_is_up; then
+                    echo "The current VPN connection was not stopped. To stop it: vpn disconnect" >&2
+                fi
+                exit 1
+            fi
             stop_tunnel_watch
             "$VPN_MANAGER" stop
             # Stop returns once OpenVPN has exited; its tunnel goes with it.

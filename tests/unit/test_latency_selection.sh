@@ -69,7 +69,7 @@ case "$host" in
 	10.0.0.2) avg=12.25 ;;
 	10.0.0.3) avg=88 ;;
 	10.0.0.4) avg=5.1 ;;
-	10.0.0.9) avg=1.5 ;;
+	10.0.0.8) avg=1.5 ;;
 	# Rate limited: drops a ping while another one to it is in flight
 	127.0.0.3)
 		if ! mkdir "$PING_STATE/inflight" 2> /dev/null; then
@@ -269,7 +269,7 @@ else
 	test_fail "secure fails instead of using a regular server when no Secure Core profile exists" "$picked"
 fi
 ovpn ch-se-1 10.0.0.3
-ovpn is-se-1 10.0.0.9
+ovpn is-se-1 10.0.0.8
 state s2
 check "secure picks the fastest Secure Core server" "CONNECT is-se-1.ovpn" "$(connector secure_core_connect)"
 state s3
@@ -330,6 +330,12 @@ if [[ $picked == *"can't be checked"*"CONNECT dk-1.ovpn"* ]]; then
 else
 	test_fail "a last connection that can't be checked is said, then a regular server" "$picked"
 fi
+sha256sum < "$LOC/se-1.ovpn" | cut -d' ' -f1 > "$XDG_STATE_HOME/vpn/last_profile.sha256"
+check "after a regular server: the fastest regular one, with nothing said" "CONNECT dk-1.ovpn rc=0 " \
+	"$(says reconnect_connect | grep -v "Checking\|Fastest\|Selected" | tr '\n' ' ')"
+rm -f "$XDG_STATE_HOME/vpn/last_profile" "$XDG_STATE_HOME/vpn/last_profile.sha256"
+check "without a record: the same" "CONNECT dk-1.ovpn rc=0 " \
+	"$(says reconnect_connect | grep -v "Checking\|Fastest\|Selected" | tr '\n' ' ')"
 last "/gone/se-au-01.ovpn"
 check "the check passes with a Secure Core server left" "rc=0" "$(says reconnect_check)"
 printf '# header\nch-se-1\nis-se-1\n' > "$XDG_STATE_HOME/vpn/quarantine"
@@ -347,7 +353,10 @@ else
 	test_fail "and reconnect never takes a regular server then" "$picked"
 fi
 rm -f "$XDG_STATE_HOME/vpn/quarantine" "$XDG_STATE_HOME/vpn/last_profile"
-rm -f "$LOC/ch-se-1.ovpn" "$LOC/is-se-1.ovpn"
+rm -f "$LOC/is-se-1.ovpn"
+state s8
+check "a single Secure Core server is tried three times" "ch-se-1 3 rc=2 " "$(tries secure_core_connect)"
+rm -f "$LOC/ch-se-1.ovpn"
 
 # 12. Failover: a server that does not answer is skipped; other failures stop
 failover() {
@@ -458,7 +467,7 @@ state hang
 start=$SECONDS
 echo "$ODD/se-hang.ovpn" | VPN_LATENCY_PINGS=1 bash "$EVALUATOR" rank > /dev/null 2>&1
 elapsed=$((SECONDS - start))
-if [[ $elapsed -le 10 ]]; then
+if [[ $elapsed -le 10 ]] && grep -qx 10.0.0.9 "$PING_LOG" && [[ $elapsed -ge 1 ]]; then
 	test_pass "a hanging ping is stopped (${elapsed}s)"
 else
 	test_fail "a hanging ping is stopped" "rank took ${elapsed}s"

@@ -12,8 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `vpn best`, `vpn fast` and `vpn connect` no longer choose a Secure Core
   server. The latency check only reaches its entry, so a slow one could look the
   fastest (#476). Use `vpn secure` for them.
-- `vpn reconnect` after a Secure Core connection stays on Secure Core (#476). It
-  could move to a regular server without saying so.
+- `vpn reconnect` after a Secure Core connection stays on Secure Core, unless
+  you name a country (#476). It could move to a regular server without saying so.
 - `vpn reconnect` checks that there is a server to connect to before it stops the
   VPN, and after a failure says whether traffic is protected (#476).
 - `vpn secure` tries the next Secure Core server when one doesn't answer (#476).

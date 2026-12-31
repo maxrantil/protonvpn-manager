@@ -660,6 +660,24 @@ for k in timeout other; do
     check "failed Secure Core, $k: vpn secure, not vpn best" "$out" bash -c '[[ $0 == *"vpn secure"* && $0 != *"vpn best"* && $0 != *"vpn connect"* ]]' "$line"
     check "failed regular server, $k: still vpn best" "$out" has "$(grep "^$k se-1" <<< "$out")" "vpn best"
 done
+
+# One profile is not "1 profiles"
+profiles_dir
+out=$(connector 'connect_to_profile() { :; }; secure_core_connect')
+check "vpn secure counts one profile as one" "$out" has "$out" "Found 1 secure core profile"
+check "vpn secure counts one profile as one, no plural" "$out" lacks "$out" "1 secure core profiles"
+
+# WireGuard is up: a record that can't be saved must not stop the rest (#476)
+printf '[Interface]\n' > "$T/home/.config/vpn/locations/wg-SE-1.conf"
+out=$(connector 'set -e; unset VPN_KILL_SWITCH; validate_profile_path() { return 0; }
+    wg_profile_parse() { printf "endpoint=192.0.2.1\nport=51820\naddress=10.2.0.2/32\nmtu=1420\ndns=10.2.0.1\n" >&3; printf "[Interface]\n" >&3; }
+    check_vpn_processes() { return 0; }; prepare_session_dir() { return 0; }
+    write_session_file() { cat > /dev/null; }; drop_session_record() { :; }; notify_event() { :; }; pkill() { :; }
+    wg_setup() { return 0; }; save_reconnect_state() { return 1; }
+    apply_leak_protection() { echo PROTECTED; }; start_tunnel_watch() { echo WATCHED; }
+    connect_wireguard_profile "$LOCATIONS_DIR/wg-SE-1.conf"')
+check "WireGuard, a failed save: leak protection and the watcher still start" "$out" \
+    bash -c '[[ $0 == *PROTECTED*WATCHED*rc=0* ]]' "$out"
 # Any two-letter code is valid (a fixed list of 12 refused be, so the
 # countries listed above could name one vpn connect refused); the format
 # check stays

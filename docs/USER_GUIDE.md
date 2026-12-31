@@ -161,7 +161,7 @@ Disconnect from VPN and clean up processes.
 
 Disconnect, then connect to the fastest server (or a country's fastest).
 
-- After a Secure Core connection it stays on Secure Core
+- After a Secure Core connection it stays on Secure Core, unless you name a country
 - With nothing to connect to, the running VPN stays up
 
 ```bash

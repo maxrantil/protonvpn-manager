@@ -416,12 +416,14 @@ vpn latency test [country]   # Show measured latency per server
 `best`, `fast`, and the servers they try after a failure) never choose a Secure
 Core one. The latency check only reaches its entry server, so it would look much
 faster than it is. When only Secure Core profiles are left, they stop and say so.
-Use `vpn secure`, or `vpn custom <path>`.
+Use `vpn secure`, or `vpn custom <path>`. (`best-vpn-profile`, for scripts, only
+measures: it still ranks Secure Core profiles with the others.)
 
-`vpn reconnect` after a Secure Core connection stays on Secure Core: it takes
-another one or stops, never a regular server. For a regular server: `vpn
-disconnect`, then `vpn connect`. With nothing to connect to, `vpn reconnect`
-leaves the running VPN up.
+`vpn reconnect` after a Secure Core connection takes the fastest Secure Core
+server, or stops when there is none. It takes a regular server when you name a
+country (`vpn reconnect <cc>`), and when the last connection can't be checked,
+which it says. With nothing to connect to, it leaves the running VPN up. To go
+back to a regular server: `vpn disconnect`, then `vpn connect`.
 
 **Quarantine (#297).** A quarantined profile is skipped by every automatic
 choice: `connect`, `connect <country>`, `best`, `fast`, `secure`, random picks
@@ -1471,12 +1473,13 @@ package (`sudo pacman -S iproute2`). The rule and its catalogue:
 - **A connect fails** after every attempt: the message keeps OpenVPN's
   reason (`Reason: …`) and says what to try by its kind:
   - the server didn't answer: another server, `vpn best`, or another
-    country, `vpn connect <cc>`;
+    country, `vpn connect <cc>` (after Secure Core: `vpn secure`);
   - the network: check the connection, then `vpn doctor`;
   - the certificate or the profile was refused: download the profile again
     from account.protonvpn.com/downloads (not over a network you don't
     trust);
-  - anything else: `vpn best`, and the details with `vpn logs`.
+  - anything else: `vpn best` (after Secure Core: `vpn secure`), and the
+    details with `vpn logs`.
 - **Authentication failed**: Proton wants the **OpenVPN / IKEv2** username
   and password from account.protonvpn.com (Account → OpenVPN / IKEv2
   username), not your Proton login. Put the username on line 1 and the

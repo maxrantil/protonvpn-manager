@@ -372,7 +372,7 @@ test_last_connection_kind() {
     mkfifo "$d/last_profile"
     is unknown "a FIFO, without waiting"
     rm -f "$d/last_profile"
-    echo "$p/se-1.ovpn" > "$WORK_DIR/target"
+    echo "/gone/se-au-01.ovpn" > "$WORK_DIR/target"
     ln -s "$WORK_DIR/target" "$d/last_profile"
     is unknown "a symlink"
     rm -f "$d/last_profile"
@@ -449,7 +449,7 @@ test_reconnect_check_program() {
 test_failed_save_keeps_protection() {
     local p="$WORK_DIR/up.ovpn" got
     printf 'client\n' > "$p"
-    got=$(bash -c "source '$SRC_DIR/vpn-connector' > /dev/null 2>&1
+    got=$(env -u VPN_KILL_SWITCH bash -c "source '$SRC_DIR/vpn-connector' > /dev/null 2>&1
         save_reconnect_state() { return 1; }
         apply_leak_protection() { echo PROTECTED; }; start_tunnel_watch() { echo WATCHED; }
         notify_event() { :; }; pkill() { :; }; kill_switch_run() { :; }; ip() { :; }
