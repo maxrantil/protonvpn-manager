@@ -72,9 +72,9 @@ failover_servers() {
     connector failover_count
 }
 # The cache age each kind of connect passes on
-CACHE_AGE='find_profiles_by_country() { printf "/x/ch-se-1.ovpn\n/x/ch-se-2.ovpn\n"; }
+CACHE_AGE='find_profiles_by_country() { printf "/x/se-1.ovpn\n/x/se-2.ovpn\n"; }
     detect_secure_core_profiles() { find_profiles_by_country; }
-    select_fastest_profile() { cat > /dev/null; echo "$1" >&3; echo /x/ch-se-1.ovpn; }
+    select_fastest_profile() { cat > /dev/null; echo "$1" >&3; echo /x/se-1.ovpn; }
     connect_with_failover() { cat > /dev/null; }; connect_to_profile() { :; }; '
 country_cache_age() {
     echo "LATENCY_CACHE_MAX_AGE=$1" > "$CONFIG"

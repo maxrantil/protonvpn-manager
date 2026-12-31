@@ -671,22 +671,88 @@ detect_secure_core_profiles() {
 # se) and an exit country (ch-se-01), or its name or a comment in it says so.
 # Not us-ca-11: ca is the state. Args: $1 = profile path. Returns: 0 yes, 1 no
 is_secure_core() {
+    secure_core_name "$1" || grep -q "# Secure Core" "$1" 2> /dev/null
+}
+
+# Does a profile's name alone say Secure Core? The file need not exist. A
+# wg- prefix doesn't count (wg-ch-se-1.conf). Args: $1 = profile path
+secure_core_name() {
     local name=${1##*/}
     name=${name,,}
-    [[ $name =~ ^(ch|is|se)-[a-z]{2}-[0-9]+ || $name == *secure* || $name == *core* ]] ||
-        grep -q "# Secure Core" "$1" 2> /dev/null
+    name=${name#wg-}
+    [[ $name =~ ^(ch|is|se)-[a-z]{2}-[0-9]+ || $name == *secure* || $name == *core* ]]
+}
+
+# Print the Secure Core profiles, or the others, of the paths on stdin, in
+# the same order; is_secure_core for many files with few processes. A file
+# that can't be read counts as regular. Args: $1 = secure | regular
+split_secure_core() {
+    local want=$1 path kind i
+    local -a paths=() ask=()
+    local -A marked=()
+    while IFS= read -r path || [[ -n $path ]]; do
+        [[ -n $path ]] || continue
+        paths+=("$path")
+        if secure_core_name "$path"; then
+            marked[$path]=1
+        else
+            ask+=("$path")
+        fi
+    done
+    # In parts: a command line has a maximum length
+    for ((i = 0; i < ${#ask[@]}; i += 200)); do
+        while IFS= read -r path; do
+            [[ -n $path ]] && marked[$path]=1
+        done < <(grep -sl -- "# Secure Core" "${ask[@]:i:200}" < /dev/null)
+    done
+    for path in "${paths[@]}"; do
+        kind=regular
+        [[ -n ${marked[$path]:-} ]] && kind=secure
+        if [[ $kind == "$want" ]]; then
+            printf '%s\n' "$path"
+        fi
+    done
+    return 0
 }
 
 # Print the Secure Core profiles before quarantine is applied
 detect_secure_core_raw() {
     # Use cached profile list for performance (Issue #63)
-    local profile
-    get_cached_profiles | while IFS= read -r profile; do
-        # (if, not &&: the loop's status must not depend on the last profile)
-        if is_secure_core "$profile"; then
-            echo "$profile"
+    get_cached_profiles | split_secure_core secure
+}
+
+# The profiles a command may choose from by itself: a country's, or all,
+# without quarantined and Secure Core ones (#476). A Secure Core server is
+# measured only to its entry, so it would look faster than it is.
+# Args: $1 = country code (optional). Returns: 1 for an invalid country code
+find_choosable_profiles() {
+    local profiles
+    profiles=$(find_profiles_by_country "${1:-}") || return 1
+    split_secure_core regular <<< "$profiles"
+}
+
+# Say why find_choosable_profiles gave nothing, and what to do.
+# Args: $1 = country code (optional). Always returns 1
+nothing_to_choose() {
+    local country_code="${1:-}" all left
+    all=$(find_profiles_raw "$country_code" 2> /dev/null)
+    left=$(skip_quarantined_profiles <<< "$all")
+    if [[ -n $left ]]; then
+        echo -e "${BOLD_RED}Only Secure Core profiles are available${country_code:+ for $country_code}, and they are not chosen automatically${NC}"
+        echo "NEXT STEPS: connect with vpn secure, or add regular profiles"
+        if [[ $left != "$all" ]]; then
+            echo "  Some profiles are quarantined; see: vpn profiles quarantined"
         fi
-    done
+    elif [[ -n $all ]]; then
+        echo -e "${BOLD_RED}All ${country_code:-the} profiles are quarantined; see: vpn profiles quarantined${NC}"
+    elif [[ -n $country_code ]]; then
+        echo -e "${BOLD_RED}No profiles found for country: $country_code${NC}"
+        countries_step
+    else
+        echo -e "${BOLD_RED}No VPN profiles available${NC}"
+        echo "NEXT STEPS: $(no_profiles_step "$LOCATIONS_DIR")"
+    fi
+    return 1
 }
 
 # List the profiles (all, or one country's), read a number from the user
@@ -898,14 +964,19 @@ profile_country() {
 # the OpenVPN profiles, without Secure Core and quarantined ones (#191 PDR
 # D9). WireGuard profiles are chosen by name (vpn custom), not by country.
 get_available_countries() {
+    choosable_countries | uniq
+}
+
+# The country of each profile a country code can select, sorted
+choosable_countries() {
     local profile
     # Use cached profile list for performance (Issue #63)
-    get_cached_profiles | skip_quarantined_profiles | while IFS= read -r profile; do
+    get_cached_profiles | skip_quarantined_profiles | split_secure_core regular | while IFS= read -r profile; do
         profile_country "$profile"
         if [[ -n $REPLY ]]; then
             echo "$REPLY"
         fi
-    done | sort -u
+    done | sort
 }
 
 # What to do when a country has no profiles (#191 PDR D9): the countries
@@ -1320,11 +1391,15 @@ openvpn_kind_step() {
         network)
             echo "This computer couldn't reach the server. Check the network connection, then: vpn doctor"
             ;;
-        timeout)
-            echo "The server didn't answer. Try another: vpn best, or vpn connect <cc> for another country. Details: vpn logs"
-            ;;
-        *)
-            echo "Try another server: vpn best. Details: vpn logs"
+        timeout | other)
+            # Never off Secure Core unnoticed (#476)
+            if is_secure_core "$2"; then
+                echo "Try another Secure Core server: vpn secure. Details: vpn logs"
+            elif [[ $1 == other ]]; then
+                echo "Try another server: vpn best. Details: vpn logs"
+            else
+                echo "The server didn't answer. Try another: vpn best, or vpn connect <cc> for another country. Details: vpn logs"
+            fi
             ;;
     esac
 }
@@ -1454,6 +1529,21 @@ check_connection_progress() {
     return 0
 }
 
+# The SHA-256 of a profile, read as the user. From stdin: sha256sum changes
+# its line for a file name with a backslash. Args: $1 = path
+profile_hash() {
+    local hash
+    # shellcheck disable=SC2016  # expanded by the inner bash
+    hash=$(as_real_user bash -c '[[ -f $1 ]] && sha256sum < "$1"' _ "$1" 2> /dev/null) || return 1
+    hash=${hash%% *}
+    [[ $hash =~ ^[0-9a-f]{64}$ ]] || return 1
+    printf '%s\n' "$hash"
+}
+
+last_connection_not_saved() {
+    echo -e "${BOLD_YELLOW}Warning: this connection could not be saved: vpn reconnect and the automatic reconnect won't know it${NC}" >&2
+}
+
 # Save reconnect state for auto-reconnect feature (Issue #227)
 # Saves profile path and SHA256 hash for integrity verification
 # Args: profile_path
@@ -1472,6 +1562,7 @@ save_reconnect_state() {
     # hook (the hooks read the files back as the user)
     secure_user_dir "$state_dir" || {
         log_message "save_reconnect_state: Cannot create state directory" "$CONNECTION_LOG"
+        last_connection_not_saved
         return 1
     }
 
@@ -1479,18 +1570,22 @@ save_reconnect_state() {
     # hashed and both files written as the user, so a path swapped for a
     # symlink there never sends root's read or write elsewhere (#370). The
     # hooks read both files back as the user.
+    # The older record goes first: after a failure here, `vpn reconnect` and
+    # the hooks must not take an earlier connection for this one (#476)
+    as_real_user rm -f -- "$state_dir/last_profile" "$state_dir/last_profile.sha256" 2> /dev/null || true
     local hash
-    hash=$(as_real_user sha256sum -- "$profile_path" 2> /dev/null | cut -d' ' -f1)
-    if [[ ! $hash =~ ^[0-9a-f]{64}$ ]]; then
+    if ! hash=$(profile_hash "$profile_path"); then
         log_message "save_reconnect_state: Cannot hash profile: $profile_path" "$CONNECTION_LOG"
+        last_connection_not_saved
         return 1
     fi
 
-    # Save profile path atomically
-    printf '%s\n' "$profile_path" | write_user_file "$state_dir/last_profile" || return 1
-
-    # Save integrity hash atomically
-    printf '%s\n' "$hash" | write_user_file "$state_dir/last_profile.sha256" || return 1
+    # Save profile path atomically, then the integrity hash
+    if ! printf '%s\n' "$profile_path" | write_user_file "$state_dir/last_profile" ||
+        ! printf '%s\n' "$hash" | write_user_file "$state_dir/last_profile.sha256"; then
+        last_connection_not_saved
+        return 1
+    fi
 
     log_message "Saved reconnect state for: $profile_path" "$CONNECTION_LOG"
     return 0
@@ -1902,7 +1997,11 @@ connect_wireguard_profile() {
         drop_session_record
         echo -e "${BOLD_RED}${MARK_FAIL} Failed to connect to WireGuard $name${NC}"
         echo "  The setup was rolled back (reason above): no interface, route or DNS change is left behind."
-        echo "  NEXT STEPS: try another server: vpn best"
+        if is_secure_core "$profile_path"; then
+            echo "  NEXT STEPS: try another Secure Core server: vpn secure"
+        else
+            echo "  NEXT STEPS: try another server: vpn best"
+        fi
         echo "  If the reason is \"no handshake\", the key may be expired: download a new WireGuard configuration from account.protonvpn.com/downloads."
         log_message "Failed to connect to WireGuard $name" "$CONNECTION_LOG"
         notify_event "connection_failed" "$name"
@@ -1944,16 +2043,10 @@ connect_random() {
     local country_code="$1"
 
     local profiles
-    profiles=$(find_profiles_by_country "$country_code")
+    profiles=$(find_choosable_profiles "$country_code")
 
     if [[ -z $profiles ]]; then
-        if [[ -n $country_code ]]; then
-            echo -e "${BOLD_RED}No profiles found for country: $country_code${NC}"
-            countries_step
-        else
-            echo -e "${BOLD_RED}No VPN profiles available${NC}"
-            echo "NEXT STEPS: $(no_profiles_step "$LOCATIONS_DIR")"
-        fi
+        nothing_to_choose "$country_code"
         return 1
     fi
 
@@ -2045,17 +2138,9 @@ connect_by_country() {
     local country_code="${1:-}"
     local profiles count
 
-    profiles=$(find_profiles_by_country "$country_code") || return 1
+    profiles=$(find_choosable_profiles "$country_code") || return 1
     if [[ -z $profiles ]]; then
-        if [[ -n $(find_profiles_raw "$country_code" 2> /dev/null) ]]; then
-            echo -e "${BOLD_RED}All ${country_code:-the} profiles are quarantined; see: vpn profiles quarantined${NC}"
-        elif [[ -n $country_code ]]; then
-            echo -e "${BOLD_RED}No profiles found for country: $country_code${NC}"
-            countries_step
-        else
-            echo -e "${BOLD_RED}No VPN profiles available${NC}"
-            echo "NEXT STEPS: $(no_profiles_step "$LOCATIONS_DIR")"
-        fi
+        nothing_to_choose "$country_code"
         return 1
     fi
     count=$(wc -l <<< "$profiles")
@@ -2088,14 +2173,9 @@ best_server_connect() {
 
     [[ $use_cache == "fast" ]] && max_age=$PERF_CACHE_MAX_AGE
 
-    profiles=$(find_profiles_by_country "$country_filter") || return 1
+    profiles=$(find_choosable_profiles "$country_filter") || return 1
     if [[ -z $profiles ]]; then
-        echo -e "${BOLD_RED}No VPN profiles found${country_filter:+ for country: $country_filter}${NC}"
-        if [[ -n $country_filter ]]; then
-            countries_step
-        else
-            echo "NEXT STEPS: $(no_profiles_step "$LOCATIONS_DIR")"
-        fi
+        nothing_to_choose "$country_filter"
         return 1
     fi
 
@@ -2113,8 +2193,89 @@ best_server_connect() {
     connect_with_failover <<< "$best"
 }
 
+# Say why there is no Secure Core profile to connect
+no_secure_core_profiles() {
+    if [[ -n $(detect_secure_core_raw) ]]; then
+        echo -e "${BOLD_RED}All Secure Core profiles are quarantined; see: vpn profiles quarantined${NC}"
+        return 0
+    fi
+    echo -e "${BOLD_RED}No Secure Core profiles found in $LOCATIONS_DIR${NC}"
+    echo "Download Secure Core configs from ProtonVPN (names like ch-se-01) and try again."
+}
+
+# What the last successful connection was, from the record that
+# save_reconnect_state keeps (#476): secure, regular, unknown (it can't be
+# told or trusted) or none. Its path is never connected from here.
+last_connection_kind() {
+    local dir="${XDG_STATE_HOME:-$HOME/.local/state}/vpn" path hash saved
+    if [[ ! -e $dir/last_profile && ! -L $dir/last_profile ]]; then
+        echo none
+        return 0
+    fi
+    path=$(read_user_record "$dir/last_profile") || path=""
+    if [[ -n $path ]] && secure_core_name "$path"; then
+        echo secure
+        return 0
+    fi
+    saved=$(read_user_record "$dir/last_profile.sha256") || saved=""
+    if [[ -z $path || -z $saved ]] || ! hash=$(profile_hash "$path") || [[ $hash != "$saved" ]]; then
+        echo unknown
+    elif as_real_user grep -q -- "# Secure Core" "$path" 2> /dev/null; then
+        echo secure
+    else
+        echo regular
+    fi
+}
+
+# Print a one-line file of the user's, read as the user; never a symlink or
+# a FIFO. Args: $1 = path. Returns: 1 when it is not one line of 1-4096 bytes
+read_user_record() {
+    local text
+    # shellcheck disable=SC2016  # expanded by the inner bash
+    text=$(as_real_user timeout 5 bash -c '[[ -f $1 && ! -L $1 ]] && head -c 4098 -- "$1"' _ "$1" 2> /dev/null) || return 1
+    [[ -n $text && ${#text} -le 4096 && $text != *$'\n'* ]] || return 1
+    printf '%s\n' "$text"
+}
+
+# Is there a server for `vpn reconnect` to connect to? Asked before the VPN
+# is stopped (#476). Says why not. Args: $1 = country code (optional)
+reconnect_check() {
+    local country_code="${1:-}" profiles
+    if [[ -z $country_code && $(last_connection_kind) == secure ]]; then
+        [[ -z $(detect_secure_core_profiles) ]] || return 0
+        no_secure_core_profiles
+        echo "The last connection was Secure Core, so a regular server is not chosen."
+        echo "For a regular server: vpn disconnect, then vpn connect"
+        return 1
+    fi
+    profiles=$(find_choosable_profiles "$country_code") || return 1
+    [[ -z $profiles ]] || return 0
+    nothing_to_choose "$country_code"
+}
+
+# The connect of `vpn reconnect`: a country's fastest server, or without one
+# the fastest server, on Secure Core when the last connection was (#476).
+# Args: $1 = country code (optional)
+reconnect_connect() {
+    if [[ -z ${1:-} ]]; then
+        case "$(last_connection_kind)" in
+            secure)
+                echo "The last connection was Secure Core: staying on Secure Core."
+                echo "For a regular server: vpn disconnect, then vpn connect"
+                secure_core_connect
+                return
+                ;;
+            unknown)
+                echo -e "${BOLD_YELLOW}The last connection can't be checked: choosing a regular server. For Secure Core: vpn secure${NC}"
+                ;;
+        esac
+    fi
+    connect_by_country "${1:-}"
+}
+
 # Connect a Secure Core profile: the fastest by latency when several are
-# found, otherwise a random one. Never falls back to a regular server.
+# found, otherwise in random order; the next when one doesn't answer. Never
+# falls back to a regular server.
 # Returns: 1 when there is no Secure Core profile
 secure_core_connect() {
     echo -e "${BOLD_CYAN}Secure core server selection${NC}"
@@ -2124,30 +2285,25 @@ secure_core_connect() {
 
     # Never silently fall back to a regular server: the user asked for secure core
     if [[ -z $secure_profiles ]]; then
-        echo -e "${BOLD_RED}No Secure Core profiles found in $LOCATIONS_DIR${NC}"
-        echo "Download Secure Core configs from ProtonVPN (names like ch-se-01) and try again."
+        no_secure_core_profiles
         return 1
     fi
 
     count=$(wc -l <<< "$secure_profiles")
     echo -e "${BOLD_GREEN}Found $count secure core profiles${NC}"
 
-    local selected_profile=""
+    local picked=""
     if [[ $count -gt 1 ]]; then
         vpn_progress_start "Still checking latency"
-        selected_profile=$(select_fastest_profile "$(latency_cache_max_age)" <<< "$secure_profiles") || selected_profile=""
+        picked=$(select_fastest_profile "$(latency_cache_max_age)" "$(failover_count)" <<< "$secure_profiles") || picked=""
         vpn_progress_stop
     fi
-    if [[ -z $selected_profile ]]; then
-        local profile_array=()
-        while IFS= read -r profile; do
-            profile_array+=("$profile")
-        done <<< "$secure_profiles"
-        selected_profile="${profile_array[$((RANDOM % ${#profile_array[@]}))]}"
+    if [[ -z $picked ]]; then
+        picked=$(shuf -n "$(failover_count)" <<< "$secure_profiles")
     fi
 
-    echo -e "${BOLD_CYAN}Selected secure core: $(shown_name "$selected_profile")${NC}"
-    connect_to_profile "$selected_profile"
+    echo -e "${BOLD_CYAN}Selected secure core: $(shown_name "${picked%%$'\n'*}")${NC}"
+    connect_with_failover <<< "$picked"
 }
 
 # Connect one profile given by path (`vpn custom`), after checking it
@@ -2209,6 +2365,15 @@ if [[ ${BASH_SOURCE[0]} == "${0}" ]]; then
 
             connect_by_country "${2:-}"
             ;;
+        # vpn reconnect: the check before the VPN is stopped, then the connect
+        "reconnect-check")
+            reconnect_check "${2:-}"
+            ;;
+        "reconnect")
+            begin_connect || exit 1
+
+            reconnect_connect "${2:-}"
+            ;;
         "best" | "b")
             begin_connect || exit 1
 
@@ -2239,8 +2404,7 @@ if [[ ${BASH_SOURCE[0]} == "${0}" ]]; then
             ;;
         "countries")
             echo -e "${BOLD_CYAN}Available countries in profiles:${NC}"
-            get_available_countries | while read -r country; do
-                count=$(find_profiles_by_country "$country" | wc -l)
+            choosable_countries | uniq -c | while read -r count country; do
                 if vpn_accessible_mode; then
                     vpn_plural "$count" profile
                     echo "  ${country^^}: $REPLY"
@@ -2318,13 +2482,14 @@ if [[ ${BASH_SOURCE[0]} == "${0}" ]]; then
             ;;
         *)
             echo "VPN Connector - Advanced Connection Management (Phase 3)"
-            echo "Usage: $0 {connect|best|fast|secure|custom|interactive|list|countries|cache|test} [options]"
+            echo "Usage: $0 {connect|reconnect|best|fast|secure|custom|interactive|list|countries|cache|test} [options]"
             echo ""
             echo "Connection Commands:"
             echo "  connect [country]     - Connect to the fastest server (optional country filter)"
+            echo "  reconnect [country]   - As connect, but on Secure Core after Secure Core"
             echo "  best [country]        - Re-measure latency and connect to the fastest server"
             echo "  fast [country]        - Fastest server using latency results up to 2h old"
-            echo "  secure                - Connect to secure core server"
+            echo "  secure                - Connect to secure core server (connect, best and fast never do)"
             echo "  custom <profile>      - Connect using custom profile path"
             echo "  interactive [country] - Interactive profile selection menu"
             echo ""

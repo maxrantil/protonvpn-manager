@@ -263,8 +263,9 @@ run_state_writers() { # $1 = command prefix (empty: run unprivileged)
         secure_user_dir() { echo \"secure:\$1\" >> \"\$CALLS\"; mkdir -p \"\$1\"; }
         chown() { echo \"chown:\$*\" >> \"\$CALLS\"; }
         run_as_user() { echo \"as:\$1:\$2\" >> \"\$CALLS\"; shift; \"\$@\"; }
+        sha256sum() { echo root:sha256sum >> \"\$CALLS\"; command sha256sum \"\$@\"; }
         REAL_USER=alice REAL_GROUP=staff
-        eval \"\$(sed -n '/^save_reconnect_state() {/,/^}/p' '$SRC_DIR/vpn-connector')\"
+        eval \"\$(sed -n '/^\\(save_reconnect_state\\|profile_hash\\|last_connection_not_saved\\)() {/,/^}/p' '$SRC_DIR/vpn-connector')\"
         save_reconnect_state '$profile'
         pause_tailscale_dns" > /dev/null 2>&1
 }
@@ -285,10 +286,13 @@ test_root_run_leaves_state_to_user() {
     report $? "save_reconnect_state secures the state directory itself (owner, no symlink)" "$(grep secure: "$CALLS")"
     [[ $(cat "$victim") == untouched && ! -L $state/tailscale-dns-paused && -f $state/tailscale-dns-paused ]]
     report $? "the Tailscale marker is never written through a symlink" "victim: $(cat "$victim")"
-    [[ $(grep -cxF "as:alice:bash" "$CALLS") -eq 3 ]]
+    # The two files, the marker and the hash
+    [[ $(grep -cxF "as:alice:bash" "$CALLS") -eq 4 ]]
     report $? "state written as root (hooks) is written as the real user" "$(cat "$CALLS")"
-    called "as:alice:sha256sum"
-    report $? "root hashes the profile as the real user" "$(cat "$CALLS")"
+    ! called "root:sha256sum"
+    report $? "the profile is hashed as the real user, never by root" "$(cat "$CALLS")"
+    called "as:alice:rm"
+    report $? "the older record is removed as the real user" "$(cat "$CALLS")"
     local want got
     want="$profile $(sha256sum "$profile" | cut -d' ' -f1) mode=direct"
     got=$(cat "$state/last_profile" "$state/last_profile.sha256" "$state/tailscale-dns-paused" 2> /dev/null | tr '\n' ' ')

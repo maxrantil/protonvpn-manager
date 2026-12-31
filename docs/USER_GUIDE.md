@@ -139,7 +139,8 @@ chmod 600 credentials.txt
 
 Connect to a VPN server.
 
-- Without country: connects to random server
+- Without country: connects to the fastest server
+- Never a Secure Core server: use `vpn secure`
 - With country: connects to specified country (se, dk, nl, etc.)
 
 ```bash
@@ -158,10 +159,22 @@ Disconnect from VPN and clean up processes.
 
 #### `vpn reconnect`
 
-Disconnect and reconnect to current server.
+Disconnect, then connect to the fastest server (or a country's fastest).
+
+- After a Secure Core connection it stays on Secure Core
+- With nothing to connect to, the running VPN stays up
 
 ```bash
 ./src/vpn reconnect
+```
+
+#### `vpn secure`
+
+Connect to the Secure Core server with the fastest entry. If it doesn't answer,
+the next one is tried, never a regular server.
+
+```bash
+./src/vpn secure
 ```
 
 #### `vpn best`

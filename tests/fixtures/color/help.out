@@ -7,7 +7,7 @@
 [0;32m[1mConnection Commands:[0m
   connect [country]    - Connect to the fastest server (optional country code)
   disconnect          - Disconnect from VPN
-  reconnect           - Reconnect to current VPN server
+  reconnect [country] - Disconnect, then connect to the fastest server
   status              - Show VPN connection status
 
 [0;32m[1mServer Selection:[0m

@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `vpn best`, `vpn fast` and `vpn connect` no longer choose a Secure Core
+  server. The latency check only reaches its entry, so a slow one could look the
+  fastest (#476). Use `vpn secure` for them.
+- `vpn reconnect` after a Secure Core connection stays on Secure Core (#476). It
+  could move to a regular server without saying so.
+- `vpn reconnect` checks that there is a server to connect to before it stops the
+  VPN, and after a failure says whether traffic is protected (#476).
+- `vpn secure` tries the next Secure Core server when one doesn't answer (#476).
+- `vpn connect`, `best`, `reconnect` and `status` are faster: `vpn reconnect`
+  takes about a third of the time in a test setup, the others about 60 % (#475).
+
+### Fixed
+
+- When the last connection can't be saved, an older one is no longer kept in its
+  place, and a warning says so. A profile name with a backslash is saved (#476).
+
 ## [1.1.2] - 2026-12-31
 
 ### Fixed

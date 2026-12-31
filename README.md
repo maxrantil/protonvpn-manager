@@ -390,7 +390,7 @@ vpn custom ~/.config/vpn/locations/wg-SE-67.conf
 ```bash
 ./src/vpn connect [country]    # Connect to the fastest server (optional country code)
 ./src/vpn disconnect          # Disconnect from VPN
-./src/vpn reconnect          # Reconnect to current server
+./src/vpn reconnect [country]  # Disconnect, then connect to the fastest server
 ./src/vpn status             # Show connection status
 ./src/vpn status --accessible  # Plain text for screen readers (works with any command)
 ./src/vpn custom <path>      # Connect one profile: .ovpn, or a WireGuard .conf
@@ -401,6 +401,7 @@ vpn custom ~/.config/vpn/locations/wg-SE-67.conf
 ```bash
 ./src/vpn best [country]     # Re-measure latency, connect to the fastest server
 ./src/vpn fast [country]     # Fastest server, reusing latency results up to 2h old
+./src/vpn secure             # Secure Core: the fastest entry server
 ./src/vpn list               # List available servers
 ./src/vpn profiles quarantine se-66.protonvpn.udp   # set a slow server aside
 ./src/vpn profiles quarantined                      # what is set aside
@@ -410,6 +411,17 @@ vpn custom ~/.config/vpn/locations/wg-SE-67.conf
 ./src/vpn test               # Test current connection performance
 vpn latency test [country]   # Show measured latency per server
 ```
+
+**Secure Core (#476).** Commands that choose a server by themselves (`connect`,
+`best`, `fast`, and the servers they try after a failure) never choose a Secure
+Core one. The latency check only reaches its entry server, so it would look much
+faster than it is. When only Secure Core profiles are left, they stop and say so.
+Use `vpn secure`, or `vpn custom <path>`.
+
+`vpn reconnect` after a Secure Core connection stays on Secure Core: it takes
+another one or stops, never a regular server. For a regular server: `vpn
+disconnect`, then `vpn connect`. With nothing to connect to, `vpn reconnect`
+leaves the running VPN up.
 
 **Quarantine (#297).** A quarantined profile is skipped by every automatic
 choice: `connect`, `connect <country>`, `best`, `fast`, `secure`, random picks

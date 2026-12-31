@@ -217,6 +217,8 @@ the `41-vpn-server-route` hook (Scenario 6) in place.
 vpn reconnect                       # if that fails: vpn cleanup && vpn connect se
 ```
 
+After a Secure Core connection, use `vpn secure` in place of `vpn connect se`.
+
 Suspend took the wifi down, which drops the route to the VPN server. OpenVPN
 still runs and keeps its tunnel routes, but can't reach the server: nothing
 gets through, VPN or plain internet (#294). The `41-vpn-server-route` hook

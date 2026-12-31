@@ -261,11 +261,14 @@ echo "$LOC/dk-1.ovpn" > "$STATE/connect_fails"
 out=$(speedtest se-1)
 check "a failed reconnect to the original profile is reported and never recorded as a measurement" "$out; $(hist)" \
     bash -c '[[ $0 == *"Could not reconnect"* ]] && ! grep -q "dk-1" <<< "$1"' "$out" "$(hist)"
+check "and it names that profile, not a command that chooses another" "$out" \
+    bash -c '[[ $0 == *"vpn custom"*"dk-1.ovpn"* && $0 != *"vpn connect"* ]]' "$out"
 setup
 echo "$LOC/gone.ovpn" > "$STATE/connected"
 printf '%s\n' "$WORK/elsewhere/gone.ovpn" > "$VSTATE/last_profile"
 out=$(speedtest se-1)
 check "connected but the original profile is unknown: it says so" "$out" grep -q "original profile" <<< "$out"
+check "and it names vpn reconnect, which stays on Secure Core" "$out" grep -q "vpn reconnect" <<< "$out"
 setup
 ln -s "$WORK/outside.ovpn" "$LOC/zz-link.ovpn"
 printf 'client\nremote 203.0.113.9 1194\n' > "$WORK/outside.ovpn"

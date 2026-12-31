@@ -162,7 +162,7 @@ restore_original() {
             if [[ $connected == 1 ]]; then
                 say "Back on $shown."
             else
-                err "Could not reconnect to $shown: run vpn connect"
+                err "Could not reconnect to $shown: run vpn custom ${ORIGINAL//[[:cntrl:]]/?}"
                 RESTORE_RC=1
             fi
         fi
@@ -458,7 +458,7 @@ main() {
         return 1
     fi
     if vpn_running && [[ -z $ORIGINAL ]]; then
-        err "Connected, but the original profile is unknown: you stay disconnected afterwards (reconnect with: vpn connect)"
+        err "Connected, but the original profile is unknown: you stay disconnected afterwards (reconnect with: vpn reconnect)"
     fi
     SAVED_DIR=$(mktemp -d "$RUN_DIR/speedtest.XXXXXX") || return 1
     for arg in last_profile last_profile.sha256; do

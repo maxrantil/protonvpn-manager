@@ -1406,8 +1406,9 @@ FRONT="$WORK/front"
 mkdir -p "$FRONT/src" "$FRONT/bin"
 command cp -f "$PROJECT_ROOT"/src/* "$FRONT/src/"
 for prog in vpn-manager vpn-connector; do
-    printf '#!/bin/bash\necho "%s $*" >> "%s/calls"\nexit 0\n' "$prog" "$FRONT" > "$FRONT/src/$prog"
+    printf '#!/bin/bash\necho "%s $*" >> "%s/calls"\n[[ ! -e "%s/fails_$1" ]] || exit 3\nexit 0\n' "$prog" "$FRONT" "$FRONT" > "$FRONT/src/$prog"
 done
+printf '#!/bin/bash\nexit "$(cat "%s/kill_switch" 2> /dev/null || echo 1)"\n' "$FRONT" > "$FRONT/src/vpn-kill-switch"
 printf '#!/bin/bash\necho "sudo $*" >> "%s/calls"\n[[ $1 == -n && -e %s/sudo_n_fails ]] && exit 1\nexit 0\n' "$FRONT" "$FRONT" > "$FRONT/bin/sudo"
 printf '#!/bin/bash\nexit 0\n' > "$FRONT/bin/sleep"
 ln -s "$PROJECT_ROOT/tests/fakes/fake-stat-root" "$FRONT/bin/stat"
@@ -1423,13 +1424,30 @@ front_says() {
         "$BASH" "$FRONT/src/vpn" "$@" < /dev/null > "$FRONT/out" 2>&1
     cat "$FRONT/calls" 2> /dev/null
 }
-for cmd in connect disconnect reconnect best fast secure "custom /x.ovpn" kill cleanup emergency-reset; do
+for cmd in connect disconnect best fast secure "custom /x.ovpn" kill cleanup emergency-reset; do
     read -ra args <<< "$cmd"
     out=$(front_says "${args[@]}")
     first=$(head -1 <<< "$out")
     check "vpn $cmd stops the watcher before it runs vpn-manager or vpn-connector" "$(tr '\n' '|' <<< "$out")" \
         bash -c '[[ $0 == "sudo -n $1 stop" && $(wc -l <<< "$2") -ge 2 ]]' "$first" "$FRONT/lib/vpn-tunnel-watch" "$out"
 done
+
+# vpn reconnect asks first whether there is anything to connect to (#476)
+want="vpn-connector reconnect-check se|sudo -n $FRONT/lib/vpn-tunnel-watch stop|vpn-manager stop|vpn-connector reconnect se|"
+out=$(front_says reconnect se | tr '\n' '|')
+check "vpn reconnect: the check, the watcher, the VPN, then the connect, each with the country" "$out" test "$out" = "$want"
+touch "$FRONT/fails_reconnect-check"
+out=$(front_says reconnect | tr '\n' '|')
+check "nothing to connect to: the watcher and the VPN stay" "$out" test "$out" = "vpn-connector reconnect-check |"
+rm -f "$FRONT/fails_reconnect-check"
+touch "$FRONT/fails_reconnect"
+for row in "0:blocked by the kill switch" "1:traffic is not protected" "2:vpn status"; do
+    echo "${row%%:*}" > "$FRONT/kill_switch"
+    front_says reconnect > /dev/null
+    check "a failed reconnect, kill switch ${row%%:*}: ${row#*:}" "$(cat "$FRONT/out")" \
+        bash -c '[[ $(tail -1 "$0") == *"$1"* ]]' "$FRONT/out" "${row#*:}"
+done
+rm -f "$FRONT/fails_reconnect" "$FRONT/kill_switch"
 out=$(front_says config dead-peer-recovery status)
 check "vpn config passes its arguments to vpn-manager config, and leaves the watcher alone" "$(tr '\n' '|' <<< "$out")" \
     test "$out" = "vpn-manager config dead-peer-recovery status"
