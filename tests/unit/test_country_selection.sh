@@ -202,6 +202,33 @@ test_control_characters() {
     find "$HOME" -name vpn_profiles.cache -delete
 }
 
+# The rest of the way of a name (#471): a written-out \x1b, which echo -e
+# would make an escape code, the path check's message, and the log
+test_control_characters_later() {
+    local esc=$'\033' got dir="$WORK_DIR/downloads"
+    mkdir -p "$dir"
+    printf 'client\nremote 203.0.113.9 1194\n' | tee "$dir/fi-9\\x1b[31m.ovpn" > "$dir/fi-9${esc}[31m.ovpn"
+    got=$(NO_COLOR=1 bash -c "source '$SRC_DIR/vpn-connector' > /dev/null 2>&1; set +e
+        connect_to_profile() { :; }
+        connect_custom_profile '$dir/fi-9\\x1b[31m.ovpn'; connect_custom_profile '$dir/no\\x1b[31m.ovpn'
+        shown_name '$dir/fi-9\\x1b[31m.ovpn'" 2>&1)
+    [[ $got == *"Connecting to custom profile: fi-9?x1b"* && $got == *"not found: "*"/no?x1b"* && $got == *$'\n'"fi-9?x1b[31m" && $got != *"$esc"* ]]
+    report $? "a written-out escape code in a name stays text" "$(command cat -v <<< "$got")"
+
+    got=$(bash -c "source '$SRC_DIR/vpn-validators'
+        validate_profile_path '$dir/fi-9${esc}[31m.ovpn' '$LOCATIONS_DIR'
+        validate_profile_path '$dir/no${esc}[31m.ovpn' '$LOCATIONS_DIR'
+        validate_profile_content '$dir/no${esc}[31m.ovpn'" 2>&1)
+    [[ $got == *"Profile: "*"fi-9?[31m"* && $got == *"does not exist: "*"no?[31m"* && $got == *"regular file: "*"no?[31m"* && $got != *"$esc"* ]]
+    report $? "the path check shows no control characters" "$(command cat -v <<< "$got")"
+
+    got=$(bash -c "source '$SRC_DIR/vpn-utils'
+        log_message 'Saved: fi${esc}[31m' '$WORK_DIR/name.log'; log_message 'Saved: fi${esc}[31m'" 2>&1)
+    got+=$(< "$WORK_DIR/name.log")
+    [[ $(grep -o 'Saved: fi \[31m' <<< "$got" | wc -l) -eq 2 && $got != *"$esc"* ]]
+    report $? "the log gets no control characters" "$(command cat -v <<< "$got")"
+}
+
 # The callers keep its output as the profile's name, for the log and the
 # notifications (#471)
 test_connection_attempt_name() {
@@ -255,6 +282,7 @@ test_country_selection
 test_malicious_country_codes_rejected
 test_secure_core
 test_control_characters
+test_control_characters_later
 test_connection_attempt_name
 test_quarantine_selection
 

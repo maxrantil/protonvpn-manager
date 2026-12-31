@@ -9,6 +9,8 @@
 - Control characters in a profile's file name or `remote` line are shown as
   `?`: `vpn list`, the connector's lists, the picker, connect messages and
   `vpn speedtest` (`shown_name` in `src/vpn-connector`).
+  Backslashes too where `echo -e` prints the name. `log_message` and the path
+  check's messages drop them as well.
 - The picker cancels on `Q` too.
 - `vpn doctor`: "1 .ovpn profile", "2 OpenVPN processes", no "(s)".
 - `VPN_TAILSCALE_TAKEOVER_WAIT`: `08` is 8, anything but a number is 5.
@@ -20,6 +22,12 @@
 **Tests**: new checks for all of it but the speedtest's names and the doctor's
 "processes"; every new check failed without its change. No live connect was
 made.
+
+### Agent Validation Status
+
+- [x] code-quality-analyzer: code quality 4, security 3 for the first version.
+  Its three findings (a written-out `\x1b`, the path check, the log) are fixed,
+  each with a test; not scored again.
 
 ### Left as they are
 

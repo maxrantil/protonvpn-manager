@@ -564,12 +564,14 @@ begin_connect() {
 
 # A profile's name to show, without control characters: file names come from
 # downloads, and an escape code would reach the terminal (#471)
+# (backslashes too: echo -e makes an escape code of a written-out \x1b, and
+# no valid profile path has one)
 # Args: $1 = profile path
 shown_name() {
     local name=${1##*/}
     name=${name%.ovpn}
     name=${name%.conf}
-    printf '%s\n' "${name//[[:cntrl:]]/?}"
+    printf '%s\n' "${name//[[:cntrl:]\\]/?}"
 }
 
 # Print the profiles, all or those of one country, with a [quarantined]
@@ -615,7 +617,7 @@ list_profiles() {
             local server_ip country_info secure_core="" words=""
             # (|| true: a profile without a remote line is listed as N/A)
             server_ip=$(grep -m1 "^remote " "$profile" | awk '{print $2}') || true
-            server_ip=${server_ip//[[:cntrl:]]/?}
+            server_ip=${server_ip//[[:cntrl:]\\]/?}
 
             country_info=""
             if is_secure_core "$profile"; then
@@ -828,7 +830,7 @@ skip_quarantined_profiles() {
 find_profiles_raw() {
     local country_code="$1"
     # (shown without control characters: it is the user's argument)
-    local shown_code=${country_code//[[:cntrl:]]/?}
+    local shown_code=${country_code//[[:cntrl:]\\]/?}
 
     if [[ -z $country_code ]]; then
         # Use cached profile list for performance (Issue #63)
@@ -988,7 +990,7 @@ connect_to_profile() {
             connect_wireguard_profile "$profile_path"
             ;;
         *)
-            echo -e "${BOLD_RED}Error: Unsupported protocol for ${profile_path//[[:cntrl:]]/?}${NC}"
+            echo -e "${BOLD_RED}Error: Unsupported protocol for ${profile_path//[[:cntrl:]\\]/?}${NC}"
             return 1
             ;;
     esac
@@ -1779,8 +1781,8 @@ connect_wireguard_profile() {
     local profile_path="$1" all values conf_text endpoint port address mtu dns name
     # The file name is the user's: no terminal escapes or forged log lines
     name=$(basename "$profile_path" .conf)
-    name=${name//[[:cntrl:]]/?}
-    local safe_path=${profile_path//[[:cntrl:]]/?}
+    name=${name//[[:cntrl:]\\]/?}
+    local safe_path=${profile_path//[[:cntrl:]\\]/?}
     # As root on a user's behalf (sudo, the reconnect hook): read the profile
     # as that user, never as root
     # shellcheck disable=SC2034  # read by _wg_profile_parse (dynamic scope)
@@ -2127,7 +2129,7 @@ connect_custom_profile() {
 
     # Validate file existence
     if [[ ! -f $profile_path ]]; then
-        echo -e "${BOLD_RED}Error: Custom profile not found: ${profile_path//[[:cntrl:]]/?}${NC}"
+        echo -e "${BOLD_RED}Error: Custom profile not found: ${profile_path//[[:cntrl:]\\]/?}${NC}"
         return 1
     fi
 
@@ -2158,7 +2160,7 @@ connect_custom_profile() {
     esac
 
     local shown_file=${profile_path##*/}
-    echo -e "${BOLD_CYAN}Connecting to custom profile: ${shown_file//[[:cntrl:]]/?}${NC}"
+    echo -e "${BOLD_CYAN}Connecting to custom profile: ${shown_file//[[:cntrl:]\\]/?}${NC}"
     connect_to_profile "$profile_path"
 }
 
