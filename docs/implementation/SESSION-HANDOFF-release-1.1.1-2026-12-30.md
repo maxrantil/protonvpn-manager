@@ -3,36 +3,37 @@
 **Date**: 2026-12-30
 **Issues in it**: #455, #457, #459, #460
 **Branch**: chore/release-1.1.1
-**PR**: from this branch; merge it after the live checks only
+**PR**: #465, merged after the live check passed
 
 ## Completed Work
 
-- `docs/releases/v1.1.1.md` and the `1.1.1` heading in `CHANGELOG.md`. Its date
-  has to be the day of the tag: change it if that is not 2026-12-30.
+- `docs/releases/v1.1.1.md` and the `1.1.1` heading in `CHANGELOG.md`. Its date,
+  2026-12-31, is the day of the tag.
+- The live check with OpenVPN on a dead server, run by Doctor Hubert with the
+  test build 1.1.0-1.3 (`tests/live/dead-peer-gate.sh on`): all checks passed.
+  `vpn status` was right in all 36 reports; the VPN reconnected by itself 36 s
+  after the server answered again.
 
 ## Current Project State
 
 **Tests**: no code changes here; `scripts/release-notes.sh 1.1.1` accepts the
-notes. The live check of #455 and #457 with OpenVPN is still to do.
+notes. Not run live: `wireguard-gate.sh` since #464, and `vpn kill-switch
+emergency` since #462.
 
 ## Next Session Priorities
 
-1. The live check with Doctor Hubert (`tests/live/dead-peer-gate.sh on`, OpenVPN).
-2. Merge this PR, tag `v1.1.1`, check the release, then a PR with
-   `packaging/aur` set to 1.1.1.
-3. #167: the AUR upload, when the AUR takes new accounts again.
+1. Tag `v1.1.1`, check the release, then a PR with `packaging/aur` set to 1.1.1.
+2. #167: the AUR upload, when the AUR takes new accounts again.
 
 ## Startup Prompt for Next Session
 
 Read CLAUDE.md to understand our workflow, then continue Doctor Hubert's queue
 in SESSION_HANDOVER.md, from the first item not done.
 
-**Immediate priority**: the live check, then v1.1.1
-**Context**: a test build of master, 1.1.0-1.3, is in
-`~/.cache/protonvpn-manager-build`
+**Immediate priority**: tag v1.1.1 if that is not done, then `packaging/aur`
+**Context**: the test build 1.1.0-1.3 is installed on Doctor Hubert's machine
 **Reference docs**: SESSION_HANDOVER.md, docs/MACHINE-VALIDATION.md (§14),
 docs/RELEASE_PROCESS.md
-**Ready state**: VPN up (WireGuard) and kill switch on: no live connects
-without asking
+**Ready state**: no live connects without asking
 
-**Expected scope**: the live check and the release
+**Expected scope**: the release and the package files
