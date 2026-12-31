@@ -290,6 +290,62 @@ test_connect_clears_stale_state() {
     report $? "connect removes a stale VPN DNS entry" "$(cat "$CALLS")"
 }
 
+# vpn-connector's own cleanup before its first server, right after
+# begin_connect cleared everything, doesn't clear it again; any other does
+test_cleared_state_is_not_cleared_twice() {
+    local out flag want
+    for flag in "" 1 parent; do
+        out=$(WORK_DIR="$WORK_DIR" bash -c "VPN_STATE_CLEARED=$flag; [[ '$flag' != parent ]] || VPN_STATE_CLEARED=\$PPID
+            $(stubbed_source vpn-manager)
+            hierarchical_process_cleanup() { return 0; }
+            cleanup_files() { :; }
+            cleanup_routes_light() { :; }
+            notify_event() { :; }
+            clear_stale_vpn_state() { echo STALE; }
+            full_cleanup" 2> /dev/null | grep -c STALE)
+        want=1
+        [[ $flag == parent ]] && want=0
+        [[ $out -eq $want ]]
+        report $? "cleanup with VPN_STATE_CLEARED='$flag' clears the stale state $want times" "got: $out"
+    done
+    reset_state
+    out=$(WORK_DIR="$WORK_DIR" VPN_STALE_STATE_CLEARED=1 bash -c "$(stubbed_source vpn-connector)
+        pgrep() { return 0; }
+        clear_stale_vpn_state > /dev/null 2>&1
+        echo \"flag=\$VPN_STALE_STATE_CLEARED\"" 2> /dev/null)
+    [[ $out == "flag=" ]]
+    report $? "with an OpenVPN running nothing counts as cleared, whatever the environment says" "got: $out"
+}
+
+# What the connector tells its cleanup: 1 only for a clear that worked, lately
+test_connector_passes_on_a_recent_clear() {
+    local out age want
+    mkdir -p "$WORK_DIR/flag"
+    printf '#!/bin/bash\n[[ $VPN_STATE_CLEARED == "$PPID" ]] && c=1; echo "cleared=$c" > "%s/flag/out"\n' "$WORK_DIR" > "$WORK_DIR/flag/vpn-manager"
+    printf '#!/bin/bash\n[[ $1 == is-enabled ]] && exit 1\nexit 4\n' > "$WORK_DIR/flag/vpn-kill-switch"
+    chmod +x "$WORK_DIR/flag"/vpn-*
+    for age in 0 60; do
+        bash -c "$(stubbed_source vpn-connector)
+            VPN_DIR='$WORK_DIR/flag'
+            VPN_STALE_STATE_CLEARED=\$((EPOCHSECONDS - $age))
+            initialize_connection_attempt /x/se-1.ovpn" > /dev/null 2>&1
+        want="cleared=1"
+        [[ $age -eq 0 ]] || want="cleared="
+        out=$(cat "$WORK_DIR/flag/out" 2>&1)
+        [[ $out == "$want" ]]
+        report $? "a clear $age s ago gives the cleanup $want" "got: $out"
+    done
+    out=$(bash -c "$(stubbed_source vpn-connector)
+        VPN_DIR='$WORK_DIR/flag'
+        pgrep() { return 1; }; ip() { return 1; }; sudo() { return 0; }
+        clear_vpn_dns() { :; }; restore_system_dns() { :; }; restore_tailscale_dns() { :; }
+        remove_stale_server_routes() { :; }
+        clear_stale_vpn_state > /dev/null 2>&1
+        echo \"flag=\$VPN_STALE_STATE_CLEARED\"" 2> /dev/null)
+    [[ $out == "flag=" ]]
+    report $? "a guard that could not be removed is not counted as cleared" "got: $out"
+}
+
 test_connect_keeps_live_vpn_state() {
     reset_state
     touch "$VPN_UP"
@@ -513,6 +569,8 @@ test_disconnect_survives_signal TERM
 test_disconnect_survives_signal INT
 test_disconnect_does_not_claim_skipping_dns
 test_connect_clears_stale_state
+test_cleared_state_is_not_cleared_twice
+test_connector_passes_on_a_recent_clear
 test_connect_keeps_live_vpn_state
 test_connect_keep_kill_switch
 test_begin_connect_order

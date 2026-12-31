@@ -6,7 +6,13 @@ set -euo pipefail
 # Libraries come from this script's own directory: /usr/local/bin when
 # installed (install.sh copies every component there), src/ otherwise.
 # Never mix: a src/ script must not load an installed library.
-VPN_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+VPN_DIR=$(realpath "${BASH_SOURCE[0]}")
+VPN_DIR=${VPN_DIR%/*}
+
+# This script's children load their own libraries: don't hand them ours, which
+# every child bash would parse again at its start
+# shellcheck disable=SC2034  # read by the libraries
+VPN_NO_EXPORT=1
 
 # Detect the real user when running as root (sleep/network hooks, sudo).
 # HOME may be unset or /root there; never guess between several logged-in users.
@@ -31,14 +37,25 @@ export REAL_USER REAL_GROUP
 
 # Create secure log directory (private, never a symlink; see secure_user_dir)
 LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/vpn"
-secure_user_dir "$LOG_DIR" || exit 1
 
 # Security: Use XDG cache directory for temporary files (prevents symlink attacks)
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/vpn"
-secure_user_dir "$CACHE_DIR" || exit 1
 
-# Lock files live in the private runtime directory (vpn-utils, #178)
-LOCK_DIR=$(vpn_lock_dir) || exit 1
+# `health`, which every vpn connect runs first, only counts processes: it
+# uses no directory, lock or log
+MANAGER_USES_FILES=1
+if [[ ${BASH_SOURCE[0]} == "${0}" ]]; then
+    case "${1:-}" in
+        health | check | h) MANAGER_USES_FILES="" ;;
+    esac
+fi
+LOCK_DIR=""
+if [[ -n $MANAGER_USES_FILES ]]; then
+    secure_user_dir "$LOG_DIR" || exit 1
+    secure_user_dir "$CACHE_DIR" || exit 1
+    # Lock files live in the private runtime directory (vpn-utils, #178)
+    LOCK_DIR=$(vpn_lock_dir) || exit 1
+fi
 
 # PID file of the OpenVPN daemon (root-owned). Like VPN_SESSION_DIR, the
 # location can be overridden so that tests never touch the system's file
@@ -49,13 +66,12 @@ LOCK_FILE="$LOCK_DIR/vpn_manager.lock"
 # Security: the log is a private (600) regular file, never a symlink; as the
 # user when root runs for one (#372). A log that can't be made safe isn't
 # fatal: log_vpn_event then writes to stderr.
-prepare_user_file "$VPN_LOG_FILE" 2> /dev/null || true
+[[ -z $MANAGER_USES_FILES ]] || prepare_user_file "$VPN_LOG_FILE" 2> /dev/null || true
 
 # Source centralized utilities and color management
 # Note: vpn-colors must be sourced first as it defines color variables used by other modules
 source "$VPN_DIR/vpn-colors"
 source "$VPN_DIR/vpn-error-handler"
-source "$VPN_DIR/vpn-utils"
 source "$VPN_DIR/vpn-validators"
 # WireGuard support (#223); an older install without it keeps OpenVPN only
 if [[ -f "$VPN_DIR/vpn-wireguard" ]]; then
@@ -319,10 +335,13 @@ get_vpn_pid() {
 }
 
 # Does this tool's OpenVPN run (get_vpn_pid, checked with kill -0 or ps,
-# which also sees a root process)? Returns: 0 running
+# which also sees a root process)? Sets VPN_RUNNING_PID to the PID found, so
+# that a status report need not look again. Returns: 0 running
+VPN_RUNNING_PID=""
 is_vpn_running() {
     local pid
     pid=$(get_vpn_pid)
+    VPN_RUNNING_PID=$pid
 
     if [[ -n $pid ]]; then
         # First try kill -0 (works if we have permission)
@@ -381,9 +400,9 @@ get_vpn_interface() {
 }
 
 # Print the VPN gateway: the "via" of the tunnel's 0.0.0.0/1 route
+# Args: $1 = the VPN's interface (get_vpn_interface)
 get_vpn_gateway() {
-    local interface
-    interface=$(get_vpn_interface)
+    local interface=${1:-}
     if [[ -n $interface ]]; then
         ip route 2> /dev/null | awk -v dev="$interface" '$1 ~ /^0\.0\.0\.0/ && $2 == "via" && $0 ~ (" dev " dev "( |$)") { print $3; exit }'
     fi
@@ -541,7 +560,7 @@ show_status() {
     elif is_vpn_running; then
         running=yes
         local pid interface external_ip
-        pid=$(get_vpn_pid)
+        pid=${VPN_RUNNING_PID:-$(get_vpn_pid)}
         interface=$(get_vpn_interface)
 
         # Log credential status for audit (helps with credential validation testing)
@@ -563,7 +582,7 @@ show_status() {
             echo -e "  Interface: $interface"
             local vpn_ip gateway
             vpn_ip=$(get_interface_ip "$interface")
-            gateway=$(get_vpn_gateway)
+            gateway=$(get_vpn_gateway "$interface")
 
             if [[ -n $vpn_ip ]]; then
                 echo -e "  VPN IP: $vpn_ip"
@@ -1179,7 +1198,9 @@ full_cleanup() {
         cleanup_files
         cleanup_routes_light
         # No OpenVPN is left: what it could not undo itself goes too
-        clear_stale_vpn_state
+        # (vpn-connector sets VPN_STATE_CLEARED to its PID when it has just done
+        # that: nobody else's value counts)
+        [[ ${VPN_STATE_CLEARED:-} == "$PPID" ]] || clear_stale_vpn_state
 
         # The kill switch is then still as it was (clear_stale_vpn_state)
         if wg_link_is_wireguard; then
@@ -1264,7 +1285,7 @@ show_status_accessible() {
     elif is_vpn_running; then
         running=yes
         local pid interface vpn_ip uptime
-        pid=$(get_vpn_pid)
+        pid=${VPN_RUNNING_PID:-$(get_vpn_pid)}
         interface=$(get_vpn_interface)
 
         watch=$(show_watch_state accessible yes) || dead=yes

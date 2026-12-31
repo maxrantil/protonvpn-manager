@@ -7,7 +7,13 @@ set -euo pipefail
 # Libraries come from this script's own directory: /usr/local/bin when
 # installed (install.sh copies every component there), src/ otherwise.
 # Never mix: a src/ script must not load an installed library.
-VPN_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+VPN_DIR=$(realpath "${BASH_SOURCE[0]}")
+VPN_DIR=${VPN_DIR%/*}
+
+# This script's children load their own libraries: don't hand them ours, which
+# every child bash would parse again at its start
+# shellcheck disable=SC2034  # read by the libraries
+VPN_NO_EXPORT=1
 
 # Source dependencies
 source "$VPN_DIR/vpn-colors"
@@ -75,9 +81,6 @@ if [[ ! $VPN_INTERFACE =~ ^[a-zA-Z0-9_.-]{1,15}$ ]]; then
     echo -e "${RED}Error: Invalid VPN interface name: $VPN_INTERFACE${NC}" >&2
     exit 2 # Not 1: that is is-enabled's "off"
 fi
-
-# Ensure state directory exists (private, not a symlink, owned by the real user)
-secure_user_dir "$STATE_DIR" 2> /dev/null || true
 
 # Check if running as root or can use sudo
 check_privileges() {
@@ -620,6 +623,32 @@ remove_output_jumps() {
     return 1
 }
 
+# Remove a chain and every OUTPUT jump to it with one read and one restore
+# transaction (all or nothing), where one command each took up to six
+# privileged calls. Changes nothing when the chain and its jumps are absent.
+# Returns: 0 absent or removed, 1 can't tell or refused: the caller then
+# removes them step by step, with its own error handling
+# Args: $1 = v4 | v6, $2 = chain
+chain_remove_at_once() {
+    local family=$1 chain=$2 runner restore rules line exists="" body="*filter"
+    runner=$(guard_runner "$family")
+    restore=$(guard_restore "$family")
+    rules=$("$runner" -S 2> /dev/null) || return 1
+    while IFS= read -r line; do
+        case $line in
+            "-N $chain") exists=1 ;;
+            "-A OUTPUT -j $chain") body+=$'\n'"-D OUTPUT -j $chain" ;;
+        esac
+    done <<< "$rules"
+    if [[ -z $exists ]]; then
+        # No chain, so no jump to it; without any chain listed, can't tell
+        [[ $rules == *"-P OUTPUT "* ]]
+        return
+    fi
+    body+=$'\n'"-F $chain"$'\n'"-X $chain"$'\nCOMMIT'
+    "$restore" <<< "$body" > /dev/null 2>&1
+}
+
 # Disable the kill switch (intentional disconnect)
 disable_kill_switch() {
     echo -e "${YELLOW}Disabling VPN kill switch...${NC}"
@@ -628,23 +657,27 @@ disable_kill_switch() {
         return 1
     fi
 
-    # Remove IPv4 chain from OUTPUT (every jump: an interrupted run can leave
-    # duplicates, and the chain cannot be deleted while one remains)
-    remove_output_jumps run_iptables "$CHAIN_NAME" || true
+    if ! chain_remove_at_once v4 "$CHAIN_NAME"; then
+        # Remove IPv4 chain from OUTPUT (every jump: an interrupted run can leave
+        # duplicates, and the chain cannot be deleted while one remains)
+        remove_output_jumps run_iptables "$CHAIN_NAME" || true
 
-    # Flush and delete IPv4 chain
-    if chain_exists; then
-        run_iptables -F "$CHAIN_NAME"
-        run_iptables -X "$CHAIN_NAME"
+        # Flush and delete IPv4 chain
+        if chain_exists; then
+            run_iptables -F "$CHAIN_NAME"
+            run_iptables -X "$CHAIN_NAME"
+        fi
     fi
 
-    # Remove IPv6 chain from OUTPUT (every jump, see above)
-    remove_output_jumps run_ip6tables "$CHAIN_NAME_V6" || true
+    if ! chain_remove_at_once v6 "$CHAIN_NAME_V6"; then
+        # Remove IPv6 chain from OUTPUT (every jump, see above)
+        remove_output_jumps run_ip6tables "$CHAIN_NAME_V6" || true
 
-    # Flush and delete IPv6 chain
-    if chain_exists_v6; then
-        run_ip6tables -F "$CHAIN_NAME_V6"
-        run_ip6tables -X "$CHAIN_NAME_V6"
+        # Flush and delete IPv6 chain
+        if chain_exists_v6; then
+            run_ip6tables -F "$CHAIN_NAME_V6"
+            run_ip6tables -X "$CHAIN_NAME_V6"
+        fi
     fi
 
     # Update state
@@ -671,15 +704,21 @@ guard_restore() { [[ $1 == v6 ]] && echo run_ip6tables_restore || echo run_iptab
 # (created, or flushed and refilled atomically) and its OUTPUT jump inserted
 # first unless one exists. REJECT targets fall back to DROP when the REJECT
 # module cannot load (e.g. kernel upgraded but not rebooted yet); then
-# GUARD_DROPPED=1. A failed transaction changes nothing.
+# GUARD_DROPPED=1. A failed transaction changes nothing. GUARD_FIRST=1: this
+# call has just put the only jump first, so pin_output_order has nothing to do.
 # Args: $1 = v4 | v6, $2 = chain, $3 = rules, one per line, without "-A <chain>"
 GUARD_DROPPED=0
+GUARD_FIRST=0
 guard_chain_on() {
-    local family=$1 chain=$2 rules=$3 runner restore jump="" body attempt rule
+    local family=$1 chain=$2 rules=$3 runner restore jump="" body attempt rule out
     runner=$(guard_runner "$family")
     restore=$(guard_restore "$family")
     GUARD_DROPPED=0
-    if ! "$runner" -C OUTPUT -j "$chain" 2> /dev/null; then
+    GUARD_FIRST=0
+    if out=$("$runner" -S OUTPUT 2> /dev/null); then
+        [[ $'\n'$out$'\n' == *$'\n'"-A OUTPUT -j $chain"$'\n'* ]] || GUARD_FIRST=1
+    fi
+    if [[ $GUARD_FIRST == 1 ]] || ! "$runner" -C OUTPUT -j "$chain" 2> /dev/null; then
         jump="
 -I OUTPUT 1 -j $chain"
     fi
@@ -744,6 +783,7 @@ COMMIT"
 # Args: $1 = v4 | v6, $2 = chain
 guard_chain_off() {
     local runner
+    chain_remove_at_once "$1" "$2" && return 0
     runner=$(guard_runner "$1")
     remove_output_jumps "$runner" "$2" || return 1
     if "$runner" -L "$2" -n &> /dev/null; then
@@ -822,7 +862,7 @@ dns_guard_on() {
 -p udp -m udp --dport 53 -j REJECT --reject-with $unreach
 -p tcp -m tcp --dport 53 -j REJECT --reject-with tcp-reset"; then
             [[ $GUARD_DROPPED == 1 ]] && dropped=1
-            pin_output_order "$family" || rc=1
+            [[ $GUARD_FIRST == 1 ]] || pin_output_order "$family" || rc=1
         else
             echo -e "${RED}Error: Failed to block DNS outside the tunnel (${family/v/IPv})${NC}" >&2
             rc=1
@@ -1167,8 +1207,12 @@ show_help() {
     echo "This prevents data leaks when VPN disconnects unexpectedly."
 }
 
-# The tunnel to let through, from the session (PDR-WIREGUARD D5)
-resolve_vpn_interface
+# The tunnel to let through, from the session (PDR-WIREGUARD D5). The guards
+# and is-enabled don't name it, and run at every connect and disconnect
+case "${1:-}" in
+    is-enabled | check | dns-guard | ipv6-guard) ;;
+    *) resolve_vpn_interface ;;
+esac
 
 # Main command handler
 case "${1:-}" in

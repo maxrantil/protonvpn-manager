@@ -135,6 +135,11 @@ secure_user_dir() {
         [[ $(stat -c %U "$dir" 2> /dev/null) == root ]]; then
         chown -h "$REAL_USER:" "$dir" 2> /dev/null || true
     fi
+    # A plain user's own directory: the same checks without a child bash
+    if own_user_path "$dir" && [[ -d $dir && ! -L $dir && -O $dir ]]; then
+        chmod 700 -- "$dir" 2> /dev/null || true
+        return 0
+    fi
     # shellcheck disable=SC2016  # expanded by the inner bash
     as_real_user bash -c 'cd / || exit 1
         umask 077
@@ -243,6 +248,13 @@ root_for_user() {
     [[ $EUID -eq 0 && -n ${REAL_USER:-} && $REAL_USER != root ]]
 }
 
+# True when a plain (non-root) user works on an absolute path: its files are
+# then handled in this process. Only root needs another process, to become
+# the user (#370, #372) or to be bounded by a timeout.
+own_user_path() {
+    [[ $EUID -ne 0 && $1 == /* ]]
+}
+
 # Append one line to a file in the user's directories: private (600) when
 # created, never through a symlink or into anything but a regular file (also
 # unprivileged: the line then goes nowhere and the caller falls back). With
@@ -258,6 +270,20 @@ append_user_line() {
     # One line is one entry: control characters (newlines, colour codes)
     # become spaces, so no message can write an entry of its own
     local line=${2//[[:cntrl:]]/ }
+    # A plain user's own file: the same without a child bash
+    if own_user_path "$1" && [[ -f $1 && ! -L $1 ]]; then
+        local f=$1 max=$((10#${3:-0})) tmp
+        local -a lines=()
+        printf '%s\n' "$line" >> "$f" || return 1
+        ((max > 0)) || return 0
+        mapfile -t lines < "$f" || return 0
+        ((${#lines[@]} > max)) || return 0
+        tmp=$(umask 077 && mktemp "$f.XXXXXX") || return 0
+        if ! printf '%s\n' "${lines[@]: -max}" > "$tmp" || ! mv -f -T -- "$tmp" "$f"; then
+            rm -f -- "$tmp"
+        fi
+        return 0
+    fi
     # A file swapped for a FIFO after the check would block the open: the
     # write gets 5 s (the hooks must never hang on a user's file)
     # shellcheck disable=SC2016  # expanded by the inner bash
@@ -283,6 +309,11 @@ append_user_line() {
 # root for no user works on its own files the same way, as root.
 # Args: $1 = file. Returns: 1 when the file can't be made safe
 prepare_user_file() {
+    # A plain user's file that is already right: only its mode is set
+    if own_user_path "$1" && [[ -f $1 && ! -L $1 && -O $1 ]]; then
+        chmod 600 -- "$1"
+        return
+    fi
     # 5 s, as in append_user_line: a FIFO in the file's place must not hang
     # shellcheck disable=SC2016  # expanded by the inner bash
     as_real_user timeout 5 bash -c 'cd / || exit 1
@@ -382,22 +413,27 @@ restore_tailscale_dns() {
 # and the kill switch. Callers that keep the kill switch on purpose
 # (sleep/reconnect hooks) set VPN_KEEP_KILL_SWITCH=1; it blocks IPv6 and DNS
 # leaks itself (the DNS guard is removed anyway; the reconnect loads it again).
+# Args: $1 = "kill-switch-off" when the caller has just read it as off
+# Sets VPN_RELEASE_FAILED=1 when a guard could not be removed.
 # Uses $VPN_DIR of the calling script.
 release_vpn_network_state() {
     # Callers set VPN_DIR; the fallback is this library's own directory
     local kill_switch="${VPN_DIR:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")}/vpn-kill-switch"
+    VPN_RELEASE_FAILED=""
     clear_vpn_dns
     # Before DNS goes back to the system and Tailscale, which use port 53
     # outside the tunnel
     if [[ -x $kill_switch ]]; then
-        "$kill_switch" dns-guard off > /dev/null 2>&1 || true
+        "$kill_switch" dns-guard off > /dev/null 2>&1 || VPN_RELEASE_FAILED=1
     fi
     # Before Tailscale takes resolv.conf back, so it keeps a working upstream
     restore_system_dns || true
     restore_tailscale_dns || true
     [[ -x $kill_switch ]] || return 0
-    "$kill_switch" ipv6-guard off > /dev/null 2>&1 || true
+    "$kill_switch" ipv6-guard off > /dev/null 2>&1 || VPN_RELEASE_FAILED=1
     [[ ${VPN_KEEP_KILL_SWITCH:-} == 1 ]] && return 0
+    # Read a moment ago as off (clear_stale_vpn_state)
+    [[ ${1:-} == kill-switch-off ]] && return 0
     "$kill_switch" is-enabled 2> /dev/null || return 0
     echo "Disabling kill switch..."
     "$kill_switch" disable
@@ -418,17 +454,25 @@ release_vpn_network_state() {
 clear_stale_vpn_state() {
     # This tool's WireGuard is wgproton0 only: another program's WireGuard
     # link is not ours (PDR-WIREGUARD D9)
+    VPN_STALE_STATE_CLEARED=""
     if pgrep -x openvpn > /dev/null 2>&1 || ip link show tun0 > /dev/null 2>&1 ||
         ip link show wgproton0 > /dev/null 2>&1; then
         return 0
     fi
-    local kill_switch="$VPN_DIR/vpn-kill-switch"
-    if [[ ${VPN_KEEP_KILL_SWITCH:-} != 1 && -x $kill_switch ]] && "$kill_switch" is-enabled 2> /dev/null; then
-        echo -e "${BOLD_YELLOW:-}Removing a kill switch left from an earlier connection (no VPN is running)${NC:-}"
+    local kill_switch="$VPN_DIR/vpn-kill-switch" enabled=0 known=""
+    if [[ ${VPN_KEEP_KILL_SWITCH:-} != 1 && -x $kill_switch ]]; then
+        "$kill_switch" is-enabled 2> /dev/null || enabled=$?
+        case $enabled in
+            0) echo -e "${BOLD_YELLOW:-}Removing a kill switch left from an earlier connection (no VPN is running)${NC:-}" ;;
+            1) known=kill-switch-off ;;
+        esac
     fi
-    release_vpn_network_state > /dev/null 2>&1 || true
+    release_vpn_network_state "$known" > /dev/null 2>&1 || VPN_RELEASE_FAILED=1
     # OpenVPN's host route to its server, which a crash leaves behind (#306)
     remove_stale_server_routes || true
+    # For the caller (vpn-connector): when all of it was done, without a failure
+    # shellcheck disable=SC2034
+    [[ -n $VPN_RELEASE_FAILED || $enabled -gt 1 ]] || VPN_STALE_STATE_CLEARED=$EPOCHSECONDS
 }
 
 # Print the private directory for this user's lock files:
@@ -1291,63 +1335,6 @@ remove_stale_server_routes() {
     return 0
 }
 
-# Export functions for use in other scripts
-export -f notify_event
-export -f log_message
-export -f detect_real_user
-export -f secure_user_dir
-export -f clear_vpn_dns
-export -f release_vpn_network_state
-export -f clear_stale_vpn_state
-export -f restore_system_dns
-export -f tailscale_dns_record
-export -f give_to_real_user
-export -f run_as_user
-export -f as_real_user
-export -f root_for_user
-export -f append_user_line
-export -f prepare_user_file
-export -f write_user_file
-export -f pause_tailscale_dns
-export -f restore_tailscale_dns
-export -f vpn_config_value
-export -f nameserver_set
-export -f same_nameservers
-export -f vpn_dns_mismatch
-export -f kill_switch_blocks
-export -f vpn_dns_state
-export -f openvpn_is_ours
-export -f vpn_is_ours
-export -f wg_link_is_wireguard
-export -f wg_is_ours
-export -f session_record_load
-export -f session_interface
-export -f session_token
-export -f session_setup_in_progress
-export -f session_server_addresses
-export -f vpn_is_healthy
-export -f is_ipv4
-export -f path_private
-export -f is_root_private
-export -f run_dir_private
-export -f rate_times
-export -f rate_write
-export -f rate_args_ok
-export -f rate_exceeded
-export -f rate_prune
-export -f rate_record
-export -f root_log_append
-export -f is_unicast_ipv4
-export -f ipv4_canonical
-export -f default_routes
-export -f vpn_restore_server_route
-export -f remove_stale_server_routes
-export -f tunnel_gateway_probe
-export -f restore_grace_active
-export -f restore_record_read
-export -f openvpn_pid_read
-export -f restore_record_update
-
 # --- The dead-peer watcher's state (#381, PDR-DEAD-PEER-RECOVERY D6) ---
 # vpn-tunnel-watch (root) writes it; vpn status and vpn doctor read it
 # (only to show it: root never reads it, so the path may be pointed
@@ -1515,3 +1502,63 @@ quote_path() {
 no_profiles_step() {
     echo "Download OpenVPN profiles from account.protonvpn.com/downloads into $(quote_path "${1:-}")"
 }
+
+# Export functions for use in other scripts; not when the script that loads
+# this says that its children need none (VPN_NO_EXPORT=1)
+[[ -z ${VPN_NO_EXPORT:-} ]] || return 0
+export -f notify_event
+export -f log_message
+export -f detect_real_user
+export -f secure_user_dir
+export -f clear_vpn_dns
+export -f release_vpn_network_state
+export -f clear_stale_vpn_state
+export -f restore_system_dns
+export -f tailscale_dns_record
+export -f give_to_real_user
+export -f run_as_user
+export -f as_real_user
+export -f root_for_user
+export -f own_user_path
+export -f append_user_line
+export -f prepare_user_file
+export -f write_user_file
+export -f pause_tailscale_dns
+export -f restore_tailscale_dns
+export -f vpn_config_value
+export -f nameserver_set
+export -f same_nameservers
+export -f vpn_dns_mismatch
+export -f kill_switch_blocks
+export -f vpn_dns_state
+export -f openvpn_is_ours
+export -f vpn_is_ours
+export -f wg_link_is_wireguard
+export -f wg_is_ours
+export -f session_record_load
+export -f session_interface
+export -f session_token
+export -f session_setup_in_progress
+export -f session_server_addresses
+export -f vpn_is_healthy
+export -f is_ipv4
+export -f path_private
+export -f is_root_private
+export -f run_dir_private
+export -f rate_times
+export -f rate_write
+export -f rate_args_ok
+export -f rate_exceeded
+export -f rate_prune
+export -f rate_record
+export -f root_log_append
+export -f is_unicast_ipv4
+export -f ipv4_canonical
+export -f default_routes
+export -f vpn_restore_server_route
+export -f remove_stale_server_routes
+export -f tunnel_gateway_probe
+export -f restore_grace_active
+export -f restore_record_read
+export -f openvpn_pid_read
+export -f restore_record_update

@@ -6,7 +6,13 @@ set -euo pipefail
 # Libraries come from this script's own directory: /usr/local/bin when
 # installed (install.sh copies every component there), src/ otherwise.
 # Never mix: a src/ script must not load an installed library.
-VPN_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+VPN_DIR=$(realpath "${BASH_SOURCE[0]}")
+VPN_DIR=${VPN_DIR%/*}
+
+# This script's children load their own libraries: don't hand them ours, which
+# every child bash would parse again at its start
+# shellcheck disable=SC2034  # read by the libraries
+VPN_NO_EXPORT=1
 
 # Detect the real user when running as root (sleep/network hooks, sudo).
 # HOME may be unset or /root there; never guess between several logged-in users.
@@ -43,6 +49,7 @@ OPENVPN_BINARY="/usr/bin/openvpn"
 # swapped in between validation and use. The log is group-readable for us.
 SESSION_DIR="${VPN_SESSION_DIR:-/run/protonvpn-manager-session}"
 OPENVPN_LOG="$SESSION_DIR/openvpn.log"
+SESSION_GROUP="" # set by prepare_session_dir
 
 # PID file the root daemon writes (same location and override as in vpn-manager)
 VPN_PID_FILE="${VPN_PID_FILE:-/var/run/openvpn.pid}"
@@ -123,7 +130,6 @@ STAT_MTIME_FLAG=$(detect_stat_format)
 
 source "$VPN_DIR/vpn-colors"
 source "$VPN_DIR/vpn-error-handler"
-source "$VPN_DIR/vpn-utils"
 source "$VPN_DIR/vpn-validators"
 # WireGuard support (#223); an older install without it keeps OpenVPN only
 if [[ -f "$VPN_DIR/vpn-wireguard" ]]; then
@@ -146,21 +152,24 @@ is_cache_valid() {
     # Check 1: Cache file must exist and be a regular file (not symlink)
     [[ -f $cache_file ]] && [[ ! -L $cache_file ]] || return 1
 
-    # Check 2: Cache must have secure permissions (600)
-    [[ "$(stat -c %a "$cache_file" 2> /dev/null)" == "600" ]] || return 1
-
-    # Check 3: Cache must be owned by current user (prevent substitution attacks)
-    [[ "$(stat -c %U "$cache_file" 2> /dev/null)" == "$(whoami)" ]] || return 1
+    # Check 2: Cache must have secure permissions (600), and Check 3: be owned
+    # by current user (prevent substitution attacks)
+    [[ -O $cache_file && "$(stat -c %a "$cache_file" 2> /dev/null)" == "600" ]] || return 1
 
     # Check 4: Cache must have been built for the current locations directory
-    # (mtime alone collides when LOCATIONS_DIR changes within the same second)
-    local cached_dir
-    cached_dir=$(grep -m1 "^# CACHE_DIR=" "$cache_file" 2> /dev/null | cut -d= -f2-)
+    # (mtime alone collides when LOCATIONS_DIR changes within the same second),
+    # and Check 5: name that directory's mtime once
+    local line cached_dir="" cached_mtime=""
+    while IFS= read -r line; do
+        case $line in
+            "# CACHE_DIR="*) [[ -n $cached_dir ]] || cached_dir=${line#*=} ;;
+            "# CACHE_MTIME="*)
+                [[ -z $cached_mtime ]] || return 1
+                cached_mtime=${line#*=}
+                ;;
+        esac
+    done < "$cache_file" 2> /dev/null
     [[ $cached_dir == "$LOCATIONS_DIR" ]] || return 1
-
-    # Check 5: Extract cached directory mtime
-    local cached_mtime
-    cached_mtime=$(grep "^# CACHE_MTIME=" "$cache_file" 2> /dev/null | cut -d= -f2)
     [[ -n $cached_mtime ]] || return 1
 
     # Check 6: Get current directory mtime
@@ -1102,7 +1111,12 @@ initialize_connection_attempt() {
     # Clean stale state (PID file, leftover tunnels) before connecting.
     # check_vpn_processes already guaranteed no OpenVPN is running, so no
     # settle delay is needed. Failure here must not abort the connect.
-    "$VPN_DIR/vpn-manager" cleanup > /dev/null 2>&1 || true
+    # When begin_connect has cleared a dead VPN's network state in the last
+    # 10 s (not before a long wait in a menu), the first attempt need not do
+    # that again.
+    local cleared="" cleared_at=${VPN_STALE_STATE_CLEARED:-}
+    [[ -n $cleared_at ]] && ((EPOCHSECONDS - cleared_at <= 10)) && cleared=$BASHPID
+    VPN_STATE_CLEARED=$cleared "$VPN_DIR/vpn-manager" cleanup > /dev/null 2>&1 || true
 
     echo "$profile_name"
 }
@@ -1207,12 +1221,14 @@ start_openvpn_daemon() {
 # runs this (the reconnect and sleep hooks), so the user can still read
 # openvpn.log after an auto-reconnect
 session_group() {
-    printf '%s\n' "${REAL_GROUP:-$(id -gn)}"
+    printf '%s\n' "${SESSION_GROUP:-${REAL_GROUP:-$(id -gn)}}"
 }
 
 # Create the root-owned session directory (group-readable for the user)
 prepare_session_dir() {
-    sudo install -d -m 750 -o root -g "$(session_group)" "$SESSION_DIR"
+    # Asked once for all the session's files
+    SESSION_GROUP=$(session_group)
+    sudo install -d -m 750 -o root -g "$SESSION_GROUP" "$SESSION_DIR"
 }
 
 # The next step when a session file can't be written (#191): sudo is what
@@ -1333,16 +1349,20 @@ remove_session_secrets() {
 dns_helper_usable() {
     [[ "$(connector_config_value DNS_MODE resolvconf)" != "none" ]] || return 1
     command -v resolvconf > /dev/null 2>&1 || return 1
-    local p="$DNS_HELPER" mode
-    [[ -f $p && -x $p ]] || return 1
-    while [[ -n $p && $p != "/" ]]; do
+    local p="$DNS_HELPER" uid mode checked=0
+    local -a paths=()
+    [[ $p == /* && -f $p && -x $p ]] || return 1
+    while [[ -n $p ]]; do
         [[ -e $p && ! -L $p ]] || return 1
-        [[ "$(stat -c %u "$p" 2> /dev/null)" == "0" ]] || return 1
-        mode=$(stat -c %a "$p" 2> /dev/null) || return 1
-        (((8#$mode & 8#022) == 0)) || return 1
-        p=$(dirname "$p")
+        paths+=("$p")
+        p=${p%/*}
     done
-    return 0
+    while read -r uid mode; do
+        [[ $uid == 0 && $mode =~ ^[0-7]+$ ]] || return 1
+        (((8#$mode & 8#022) == 0)) || return 1
+        checked=$((checked + 1))
+    done < <(stat -c '%u %a' -- "${paths[@]}" 2> /dev/null)
+    ((checked == ${#paths[@]}))
 }
 
 # Warn that the VPN's DNS won't be applied (resolvconf missing, or the DNS
@@ -1358,6 +1378,20 @@ warn_dns_not_managed() {
     fi
 }
 
+# Read OpenVPN's log into the caller's log_text without starting a process:
+# it is polled many times a second. Empty for a missing file or a symlink.
+# A connect attempt's log is a few KB. Args: $1 = log file
+openvpn_log_text() {
+    log_text=""
+    [[ -f $1 && ! -L $1 && -r $1 ]] || return 0
+    # (in parts: a NUL byte ends one)
+    local part
+    while IFS= read -r -d '' part || [[ -n $part ]]; do
+        log_text+=$part
+    done < "$1" 2> /dev/null
+    return 0
+}
+
 # Checks for authentication failures in OpenVPN logs
 # Args: profile_name
 # Returns: 0 if no auth failure, 1 if AUTH_FAILED detected (exits connection)
@@ -1366,7 +1400,9 @@ check_authentication_failure() {
 
     # Security: only our own private log is consulted (never a shared /tmp path)
     local log_location="$OPENVPN_LOG"
-    if [[ -f $log_location && ! -L $log_location ]] && grep -q "AUTH_FAILED" "$log_location" 2> /dev/null; then
+    local log_text=""
+    openvpn_log_text "$log_location"
+    if [[ $log_text == *AUTH_FAILED* ]]; then
         # Issue #147: Use semantic announcement for accessibility
         announce_connection_status "failed" "Authentication failed: Proton refused the username or password in $CREDENTIALS_FILE"
         echo "  It needs the OpenVPN / IKEv2 username and password from account.protonvpn.com"
@@ -1397,16 +1433,15 @@ check_connection_progress() {
     # Log-based detection (authoritative): vpn-manager status needs an external
     # curl, which the kill switch may block during reconnect.
     # Security: only our own private log is consulted (never a shared /tmp path).
-    if [[ -f $log_file && ! -L $log_file ]]; then
-        if grep -q "Initialization Sequence Completed" "$log_file" 2> /dev/null; then
-            echo "connected"
-            return 0
-        fi
-        if [[ $connection_stage != "configuring" && $connection_stage != "verifying" ]] &&
-            grep -q "Peer Connection Initiated" "$log_file" 2> /dev/null; then
-            echo "configuring"
-            return 0
-        fi
+    local log_text=""
+    openvpn_log_text "$log_file"
+    if [[ $log_text == *"Initialization Sequence Completed"* ]]; then
+        echo "connected"
+        return 0
+    fi
+    if [[ $connection_stage != "configuring" && $connection_stage != "verifying" && $log_text == *"Peer Connection Initiated"* ]]; then
+        echo "configuring"
+        return 0
     fi
 
     # Update to verifying stage if we've been configuring for a while
@@ -1564,10 +1599,10 @@ cleanup_failed_connection_processes() {
 monitor_connection_establishment_with_backoff() {
     local profile_name="$1" attempt_words=""
     [[ -n ${2:-} && -n ${3:-} ]] && attempt_words="attempt $2 of $3"
-    # Poll the OpenVPN log 4 times per second instead of sleeping in growing
-    # steps, so an established tunnel is noticed within 0.25s. The total
+    # Poll the OpenVPN log 10 times per second instead of sleeping in growing
+    # steps, so an established tunnel is noticed within 0.1s. The total
     # budget (CONNECT_TIMEOUT, default 35s) still covers post-wake restarts.
-    local poll_interval=0.25 polls_per_second=4
+    local poll_interval=0.1 polls_per_second=10
     local timeout
     timeout=$(number_setting "$(connector_config_value CONNECT_TIMEOUT 35)" 5 300 35)
     local max_polls=$((timeout * polls_per_second))
@@ -1652,6 +1687,7 @@ connect_openvpn_profile() {
     # Initialize connection attempt and get profile name
     local profile_name
     profile_name=$(initialize_connection_attempt "$profile_path")
+    VPN_STALE_STATE_CLEARED="" # true for the first server only
 
     # The last attempt's reason, for the final message (#191 PDR D6)
     local last_reason="" last_lines=""

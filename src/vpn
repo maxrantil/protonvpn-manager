@@ -6,7 +6,13 @@ set -euo pipefail
 # Libraries come from this script's own directory: /usr/local/bin when
 # installed (install.sh copies every component there), src/ otherwise.
 # Never mix: a src/ script must not load an installed library.
-VPN_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+VPN_DIR=$(realpath "${BASH_SOURCE[0]}")
+VPN_DIR=${VPN_DIR%/*}
+
+# This script's children load their own libraries: don't hand them ours, which
+# every child bash would parse again at its start
+# shellcheck disable=SC2034  # read by the libraries
+VPN_NO_EXPORT=1
 VPN_MANAGER="$VPN_DIR/vpn-manager"
 VPN_CONNECTOR="$VPN_DIR/vpn-connector"
 
@@ -218,7 +224,12 @@ case "${1:-}" in
         stop_tunnel_watch
         if [[ -x "$VPN_MANAGER" ]]; then
             "$VPN_MANAGER" stop
-            sleep 2
+            # Stop returns once OpenVPN has exited; its tunnel goes with it.
+            # Give a slow one up to 2 s
+            for _ in {1..20}; do
+                ip link show tun0 > /dev/null 2>&1 || break
+                sleep 0.1
+            done
             "$VPN_CONNECTOR" connect "${2:-}"
         else
             component_missing "$VPN_MANAGER"

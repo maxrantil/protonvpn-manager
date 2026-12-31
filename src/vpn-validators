@@ -414,10 +414,19 @@ validate_cache_metadata() {
 
     [[ -f "$cache_file" ]] || return 1
 
-    # Extract and validate CACHE_MTIME (must be numeric Unix timestamp)
-    local mtime
-    mtime=$(grep "^# CACHE_MTIME=" "$cache_file" 2> /dev/null | cut -d= -f2)
+    # One read: both headers (a repeated one is not a number) and the entries.
+    # A last line without its newline was cut off: it doesn't count
+    local line mtime="" count="" actual=0
+    while IFS= read -r line; do
+        case $line in
+            "# CACHE_MTIME="*) mtime+="${mtime:+ }${line#*=}" ;;
+            "# CACHE_COUNT="*) count+="${count:+ }${line#*=}" ;;
+            "#"*) ;;
+            *) actual=$((actual + 1)) ;;
+        esac
+    done < "$cache_file" 2> /dev/null
 
+    # Validate CACHE_MTIME (must be numeric Unix timestamp)
     if [[ -z "$mtime" ]]; then
         echo "ERROR: Missing CACHE_MTIME in cache metadata" >&2
         return 1
@@ -428,10 +437,7 @@ validate_cache_metadata() {
         return 1
     fi
 
-    # Extract and validate CACHE_COUNT (must be numeric)
-    local count
-    count=$(grep "^# CACHE_COUNT=" "$cache_file" 2> /dev/null | cut -d= -f2)
-
+    # Validate CACHE_COUNT (must be numeric)
     if [[ -z "$count" ]]; then
         echo "ERROR: Missing CACHE_COUNT in cache metadata" >&2
         return 1
@@ -443,9 +449,6 @@ validate_cache_metadata() {
     fi
 
     # Verify COUNT matches actual entries (defense against tampering)
-    local actual
-    actual=$(grep -v "^#" "$cache_file" 2> /dev/null | wc -l)
-
     if [[ $count -ne $actual ]]; then
         echo "ERROR: Metadata count ($count) doesn't match actual entries ($actual)" >&2
         return 1
@@ -500,7 +503,7 @@ validate_pid() {
 
     # Check against system PID_MAX (read from /proc if available)
     local system_pid_max
-    system_pid_max=$(cat /proc/sys/kernel/pid_max 2> /dev/null || echo "4194304")
+    { read -r system_pid_max < /proc/sys/kernel/pid_max; } 2> /dev/null || system_pid_max=4194304
     [[ "$pid" -lt "$system_pid_max" ]] || return 1
 
     return 0
@@ -604,7 +607,9 @@ validate_and_discover_processes() {
     echo "$pids"
 }
 
-# Export functions for use in other scripts
+# Export functions for use in other scripts; not when the script that loads
+# this says that its children need none (VPN_NO_EXPORT=1)
+[[ -z ${VPN_NO_EXPORT:-} ]] || return 0
 export -f validate_profile_path
 export -f profile_owner_expected
 export -f profile_owner_allowed
