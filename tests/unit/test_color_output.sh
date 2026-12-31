@@ -91,7 +91,7 @@ capture_all() {
         for st in initializing establishing configuring verifying connected failed; do
             announce_connection_status "$st" "stage $st"
         done' "${env[@]}" > "$dir/progress.out"
-    run_fns vpn-connector 'list_profiles|is_secure_core|shown_name' '
+    run_fns vpn-connector 'list_profiles|is_secure_core|secure_core_name|shown_name' '
         LOCATIONS_DIR=$WORK/home/.config/vpn/locations
         get_cached_profiles() { printf "%s\n" "$LOCATIONS_DIR"/*.ovpn; }
         find_profiles_by_country() { printf "%s\n" "$LOCATIONS_DIR"/se-*.ovpn; }

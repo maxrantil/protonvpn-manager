@@ -849,10 +849,10 @@ job budget accessible 'source "$BIN/vpn-colors"; set +e
 
 # The three latency checks: a line while the check runs, none once it is done
 LATENCY='source "$BIN/vpn-connector" > /dev/null 2>&1; set +e
-    find_profiles_by_country() { printf "/x/ch-se-1.ovpn\n/x/ch-se-2.ovpn\n"; }
+    find_profiles_by_country() { printf "/x/se-1.ovpn\n/x/se-2.ovpn\n"; }
     detect_secure_core_profiles() { find_profiles_by_country; }
     connector_config_value() { echo "$2"; }
-    select_fastest_profile() { cat > /dev/null; sleep 1.5; [[ -z ${NONE:-} ]] && echo /x/ch-se-1.ovpn; }
+    select_fastest_profile() { cat > /dev/null; sleep 1.5; [[ -z ${NONE:-} ]] && echo /x/se-1.ovpn; }
     after() { echo "ticker: [$_VPN_PROGRESS_PID]"; }
     connect_with_failover() { cat > /dev/null; after; }; connect_random() { after; }; connect_to_profile() { after; }
     $CALL; after'

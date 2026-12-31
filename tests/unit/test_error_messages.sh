@@ -458,7 +458,12 @@ for mode in NO_COLOR VPN_ACCESSIBLE_MODE; do
         check_vpn_processes() { return 0; }; prepare_session_dir() { return 0; }
         write_session_file() { cat > /dev/null; }; drop_session_record() { :; }; notify_event() { :; }
         wg_setup() { echo "WireGuard: no handshake within 20s (the key may be expired or revoked, the endpoint wrong, or UDP 51820 blocked)" >&2; return 1; }
-        connect_wireguard_profile "$LOCATIONS_DIR/wg-SE-1.conf"' "$mode=1")
+        connect_wireguard_profile "$LOCATIONS_DIR/wg-SE-1.conf"; echo ==SECURE; cp "$LOCATIONS_DIR/wg-SE-1.conf" "$LOCATIONS_DIR/wg-ch-se-1.conf"
+        connect_wireguard_profile "$LOCATIONS_DIR/wg-ch-se-1.conf"' "$mode=1")
+    secure=${out#*==SECURE}
+    out="${out%%==SECURE*}rc=${out##*rc=}"
+    check "wireguard ($mode): after Secure Core, vpn secure and not vpn best" "$secure" \
+        bash -c '[[ $0 == *"vpn secure"* && $0 != *"vpn best"* ]]' "$secure"
     check "wireguard ($mode): the failure line stays" "$out" has "$out" "Failed to connect to WireGuard wg-SE-1"
     check "wireguard ($mode): wg_setup's reason stays" "$out" has "$out" "no handshake within 20s"
     check "wireguard ($mode): the setup was rolled back" "$out" has "$out" "rolled back"
@@ -616,6 +621,63 @@ for mode in NO_COLOR VPN_ACCESSIBLE_MODE; do
     check "invalid code ($mode): returns 1" "$out" has "$out" "rc=1"
     check "invalid code ($mode): plain text" "$out" plain "$out"
 done
+# Only Secure Core profiles left (#476): said, nothing connects. nl-2 is
+# quarantined, se-1 moved away
+for mode in NO_COLOR VPN_ACCESSIBLE_MODE; do
+    profiles_dir
+    mv "$T/home/.config/vpn/locations/se-1.ovpn" "$T/se-1.aside"
+    for call in "connect_by_country ''" "best_server_connect full" "best_server_connect fast" "connect_random ''"; do
+        out=$(connector 'connect_to_profile() { echo CONNECTED; }; '"$call" "$mode=1")
+        check "only Secure Core left ($mode), $call: says so" "$out" has "$out" "Only Secure Core profiles are available"
+        check "only Secure Core left ($mode), $call: names vpn secure" "$out" has "$out" "vpn secure"
+        check "only Secure Core left ($mode), $call: connects nothing, returns 1" "$out" \
+            bash -c '[[ $0 != *CONNECTED* && $0 == *rc=1* ]]' "$out"
+        check "only Secure Core left ($mode), $call: plain text" "$out" plain "$out"
+    done
+    out=$(connector "best_server_connect full de" "$mode=1")
+    check "a country without profiles ($mode) is not answered with Secure Core" "$out" lacks "$out" "Secure Core"
+    check "a country without profiles ($mode): it says so" "$out" has "$out" "No profiles found for country: de"
+    state="$T/home/.local/state/vpn"
+    for last in "/gone/is-br-02.ovpn staying on Secure Core" "/gone/x.ovpn can't be checked"; do
+        echo "${last%% *}" > "$state/last_profile"
+        out=$(connector 'secure_core_connect() { :; }; connect_by_country() { :; }; reconnect_connect' "$mode=1")
+        check "reconnect ($mode): ${last#* }" "$out" has "$out" "${last#* }"
+        check "reconnect ($mode): ${last#* }, plain text" "$out" plain "$out"
+    done
+    rm -f "$state/last_profile"
+    echo ch-se-1 >> "$T/home/.local/state/vpn/quarantine"
+    out=$(connector "best_server_connect full" "$mode=1")
+    check "every profile quarantined ($mode): vpn best says so too" "$out" has "$out" "profiles are quarantined"
+    out=$(connector "secure_core_connect" "$mode=1")
+    check "vpn secure, all quarantined ($mode): says so" "$out" has "$out" "All Secure Core profiles are quarantined"
+    check "vpn secure, all quarantined ($mode): doesn't say to download any" "$out" lacks "$out" "Download"
+done
+
+# After a failed Secure Core connection the step stays on Secure Core
+out=$(connector 'for k in timeout other; do for p in se-au-01 se-1; do echo "$k $p: $(openvpn_kind_step $k "/x/$p.ovpn")"; done; done')
+for k in timeout other; do
+    line=$(grep "^$k se-au-01" <<< "$out")
+    check "failed Secure Core, $k: vpn secure, not vpn best" "$out" bash -c '[[ $0 == *"vpn secure"* && $0 != *"vpn best"* && $0 != *"vpn connect"* ]]' "$line"
+    check "failed regular server, $k: still vpn best" "$out" has "$(grep "^$k se-1" <<< "$out")" "vpn best"
+done
+
+# One profile is not "1 profiles"
+profiles_dir
+out=$(connector 'connect_to_profile() { :; }; secure_core_connect')
+check "vpn secure counts one profile as one" "$out" has "$out" "Found 1 secure core profile"
+check "vpn secure counts one profile as one, no plural" "$out" lacks "$out" "1 secure core profiles"
+
+# WireGuard is up: a record that can't be saved must not stop the rest (#476)
+printf '[Interface]\n' > "$T/home/.config/vpn/locations/wg-SE-1.conf"
+out=$(connector 'set -e; unset VPN_KILL_SWITCH; validate_profile_path() { return 0; }
+    wg_profile_parse() { printf "endpoint=192.0.2.1\nport=51820\naddress=10.2.0.2/32\nmtu=1420\ndns=10.2.0.1\n" >&3; printf "[Interface]\n" >&3; }
+    check_vpn_processes() { return 0; }; prepare_session_dir() { return 0; }
+    write_session_file() { cat > /dev/null; }; drop_session_record() { :; }; notify_event() { :; }; pkill() { :; }
+    wg_setup() { return 0; }; save_reconnect_state() { return 1; }
+    apply_leak_protection() { echo PROTECTED; }; start_tunnel_watch() { echo WATCHED; }
+    connect_wireguard_profile "$LOCATIONS_DIR/wg-SE-1.conf"')
+check "WireGuard, a failed save: leak protection and the watcher still start" "$out" \
+    bash -c '[[ $0 == *PROTECTED*WATCHED*rc=0* ]]' "$out"
 # Any two-letter code is valid (a fixed list of 12 refused be, so the
 # countries listed above could name one vpn connect refused); the format
 # check stays
@@ -1005,7 +1067,7 @@ check "src/vpn has no 'Check installation and file permissions'" "$bad" test -z 
 n=$(grep -cE '^component_missing\(\) \{' "$SRC/vpn")
 check "component_missing is defined once" "defined $n times" test "$n" -eq 1
 n=$(calls_of component_missing "$SRC/vpn" | wc -l)
-check "the 20 component checks use component_missing" "$n calls" test "$n" -eq 20
+check "the 21 component checks use component_missing" "$n calls" test "$n" -eq 21
 n=$(calls_of file_not_found_error "$SRC/vpn" | wc -l)
 check "src/vpn calls file_not_found_error only in component_missing and for the profiles directory" "$n calls" test "$n" -eq 2
 

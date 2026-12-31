@@ -390,7 +390,7 @@ vpn custom ~/.config/vpn/locations/wg-SE-67.conf
 ```bash
 ./src/vpn connect [country]    # Connect to the fastest server (optional country code)
 ./src/vpn disconnect          # Disconnect from VPN
-./src/vpn reconnect          # Reconnect to current server
+./src/vpn reconnect [country]  # Disconnect, then connect to the fastest server
 ./src/vpn status             # Show connection status
 ./src/vpn status --accessible  # Plain text for screen readers (works with any command)
 ./src/vpn custom <path>      # Connect one profile: .ovpn, or a WireGuard .conf
@@ -401,6 +401,7 @@ vpn custom ~/.config/vpn/locations/wg-SE-67.conf
 ```bash
 ./src/vpn best [country]     # Re-measure latency, connect to the fastest server
 ./src/vpn fast [country]     # Fastest server, reusing latency results up to 2h old
+./src/vpn secure             # Secure Core: the fastest entry server
 ./src/vpn list               # List available servers
 ./src/vpn profiles quarantine se-66.protonvpn.udp   # set a slow server aside
 ./src/vpn profiles quarantined                      # what is set aside
@@ -410,6 +411,19 @@ vpn custom ~/.config/vpn/locations/wg-SE-67.conf
 ./src/vpn test               # Test current connection performance
 vpn latency test [country]   # Show measured latency per server
 ```
+
+**Secure Core (#476).** Commands that choose a server by themselves (`connect`,
+`best`, `fast`, and the servers they try after a failure) never choose a Secure
+Core one. The latency check only reaches its entry server, so it would look much
+faster than it is. When only Secure Core profiles are left, they stop and say so.
+Use `vpn secure`, or `vpn custom <path>`. (`best-vpn-profile`, for scripts, only
+measures: it still ranks Secure Core profiles with the others.)
+
+`vpn reconnect` after a Secure Core connection takes the fastest Secure Core
+server, or stops when there is none. It takes a regular server when you name a
+country (`vpn reconnect <cc>`), and when the last connection can't be checked,
+which it says. With nothing to connect to, it leaves the running VPN up. To go
+back to a regular server: `vpn disconnect`, then `vpn connect`.
 
 **Quarantine (#297).** A quarantined profile is skipped by every automatic
 choice: `connect`, `connect <country>`, `best`, `fast`, `secure`, random picks
@@ -1459,12 +1473,13 @@ package (`sudo pacman -S iproute2`). The rule and its catalogue:
 - **A connect fails** after every attempt: the message keeps OpenVPN's
   reason (`Reason: …`) and says what to try by its kind:
   - the server didn't answer: another server, `vpn best`, or another
-    country, `vpn connect <cc>`;
+    country, `vpn connect <cc>` (after Secure Core: `vpn secure`);
   - the network: check the connection, then `vpn doctor`;
   - the certificate or the profile was refused: download the profile again
     from account.protonvpn.com/downloads (not over a network you don't
     trust);
-  - anything else: `vpn best`, and the details with `vpn logs`.
+  - anything else: `vpn best` (after Secure Core: `vpn secure`), and the
+    details with `vpn logs`.
 - **Authentication failed**: Proton wants the **OpenVPN / IKEv2** username
   and password from account.protonvpn.com (Account → OpenVPN / IKEv2
   username), not your Proton login. Put the username on line 1 and the

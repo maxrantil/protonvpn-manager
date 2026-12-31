@@ -69,6 +69,7 @@ case "$host" in
 	10.0.0.2) avg=12.25 ;;
 	10.0.0.3) avg=88 ;;
 	10.0.0.4) avg=5.1 ;;
+	10.0.0.8) avg=1.5 ;;
 	# Rate limited: drops a ping while another one to it is in flight
 	127.0.0.3)
 		if ! mkdir "$PING_STATE/inflight" 2> /dev/null; then
@@ -268,10 +269,94 @@ else
 	test_fail "secure fails instead of using a regular server when no Secure Core profile exists" "$picked"
 fi
 ovpn ch-se-1 10.0.0.3
-ovpn is-se-1 10.0.0.2
+ovpn is-se-1 10.0.0.8
 state s2
 check "secure picks the fastest Secure Core server" "CONNECT is-se-1.ovpn" "$(connector secure_core_connect)"
-rm -f "$LOC/ch-se-1.ovpn" "$LOC/is-se-1.ovpn"
+state s3
+check "vpn best with no country never takes Secure Core, though it is faster" "CONNECT dk-1.ovpn" "$(connector best_server_connect full)"
+state s4
+check "neither does vpn connect" "CONNECT dk-1.ovpn" "$(connector connect_by_country)"
+
+# 11b. All the servers a command tries, in order, when none answers
+tries() {
+	bash -c '
+		source "$1/vpn-connector" > /dev/null 2>&1
+		set +e
+		connect_to_profile() { echo "TRY $(basename "$1" .ovpn) $2"; return 2; }
+		shift
+		"$@"
+		echo "TRY rc=$?"
+	' _ "$SRC_DIR" "$@" 2> /dev/null | sed -n 's/^TRY //p' | tr '\n' ' '
+}
+state s5
+picked=$(tries best_server_connect full)
+if [[ $picked == "dk-1 1 "* && $picked != *ch-se* && $picked != *is-se* ]]; then
+	test_pass "the servers tried after a failure are regular ones"
+else
+	test_fail "the servers tried after a failure are regular ones" "$picked"
+fi
+state s6
+check "vpn secure tries the next Secure Core server, never a regular one" "is-se-1 1 ch-se-1 1 rc=2 " "$(tries secure_core_connect)"
+state s7
+picked=$(PATH="$WORK_DIR/deadbin:$PATH" tries secure_core_connect | tr ' ' '\n' | grep -- - | sort | tr '\n' ' ')
+check "also when no latency could be measured" "ch-se-1 is-se-1 " "$picked"
+
+# 11c. vpn reconnect stays on Secure Core (#476)
+last() {
+	mkdir -p "$XDG_STATE_HOME/vpn"
+	printf '%s\n' "$1" > "$XDG_STATE_HOME/vpn/last_profile"
+}
+says() {
+	bash -c '
+		source "$1/vpn-connector" > /dev/null 2>&1
+		set +e
+		connect_to_profile() { echo "CONNECT $(basename "$1")"; }
+		shift
+		"$@"
+		echo "rc=$?"
+	' _ "$SRC_DIR" "$@" 2>&1
+}
+state r1
+last "/gone/se-au-01.ovpn"
+check "after Secure Core, its profile deleted: reconnect takes Secure Core" "is-se-1 1 ch-se-1 1 rc=2 " "$(tries reconnect_connect)"
+state r2
+last "/gone/se-au-01.ovpn"
+check "reconnect with a country is a request for that country" "CONNECT se-2.ovpn" "$(connector reconnect_connect se)"
+state r3
+last "$LOC/se-1.ovpn"
+picked=$(says reconnect_connect)
+if [[ $picked == *"can't be checked"*"CONNECT dk-1.ovpn"* ]]; then
+	test_pass "a last connection that can't be checked is said, then a regular server"
+else
+	test_fail "a last connection that can't be checked is said, then a regular server" "$picked"
+fi
+sha256sum < "$LOC/se-1.ovpn" | cut -d' ' -f1 > "$XDG_STATE_HOME/vpn/last_profile.sha256"
+check "after a regular server: the fastest regular one, with nothing said" "CONNECT dk-1.ovpn rc=0 " \
+	"$(says reconnect_connect | grep -v "Checking\|Fastest\|Selected" | tr '\n' ' ')"
+rm -f "$XDG_STATE_HOME/vpn/last_profile" "$XDG_STATE_HOME/vpn/last_profile.sha256"
+check "without a record: the same" "CONNECT dk-1.ovpn rc=0 " \
+	"$(says reconnect_connect | grep -v "Checking\|Fastest\|Selected" | tr '\n' ' ')"
+last "/gone/se-au-01.ovpn"
+check "the check passes with a Secure Core server left" "rc=0" "$(says reconnect_check)"
+printf '# header\nch-se-1\nis-se-1\n' > "$XDG_STATE_HOME/vpn/quarantine"
+chmod 600 "$XDG_STATE_HOME/vpn/quarantine"
+picked=$(says reconnect_check)
+if [[ $picked == *"All Secure Core profiles are quarantined"*"rc=1"* && $picked != *Download* ]]; then
+	test_pass "all Secure Core profiles quarantined: the check fails and says so"
+else
+	test_fail "all Secure Core profiles quarantined: the check fails and says so" "$picked"
+fi
+picked=$(says reconnect_connect)
+if [[ $picked != *CONNECT* && $picked == *rc=1* ]]; then
+	test_pass "and reconnect never takes a regular server then"
+else
+	test_fail "and reconnect never takes a regular server then" "$picked"
+fi
+rm -f "$XDG_STATE_HOME/vpn/quarantine" "$XDG_STATE_HOME/vpn/last_profile"
+rm -f "$LOC/is-se-1.ovpn"
+state s8
+check "a single Secure Core server is tried three times" "ch-se-1 3 rc=2 " "$(tries secure_core_connect)"
+rm -f "$LOC/ch-se-1.ovpn"
 
 # 12. Failover: a server that does not answer is skipped; other failures stop
 failover() {
@@ -382,7 +467,7 @@ state hang
 start=$SECONDS
 echo "$ODD/se-hang.ovpn" | VPN_LATENCY_PINGS=1 bash "$EVALUATOR" rank > /dev/null 2>&1
 elapsed=$((SECONDS - start))
-if [[ $elapsed -le 10 ]]; then
+if [[ $elapsed -le 10 ]] && grep -qx 10.0.0.9 "$PING_LOG" && [[ $elapsed -ge 1 ]]; then
 	test_pass "a hanging ping is stopped (${elapsed}s)"
 else
 	test_fail "a hanging ping is stopped" "rank took ${elapsed}s"

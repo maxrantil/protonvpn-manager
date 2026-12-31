@@ -105,6 +105,27 @@ stop_tunnel_watch() {
     return 0
 }
 
+# Is there a VPN tunnel (OpenVPN's or WireGuard's)?
+tunnel_is_up() {
+    ip link show tun0 > /dev/null 2>&1 || ip link show wgproton0 > /dev/null 2>&1
+}
+
+# After a reconnect that failed once the VPN was stopped: is traffic
+# protected now? (#476)
+say_not_reconnected() {
+    local rc=0
+    if tunnel_is_up; then
+        echo -e "${BOLD_YELLOW}Not reconnected, but a VPN tunnel is up. Check with: vpn status${NC}" >&2
+        return 0
+    fi
+    "$VPN_DIR/vpn-kill-switch" is-enabled > /dev/null 2>&1 || rc=$?
+    case $rc in
+        0) echo -e "${BOLD_YELLOW}Not reconnected. Traffic is blocked by the kill switch. Try again: vpn reconnect${NC}" >&2 ;;
+        1) echo -e "${BOLD_RED}Not reconnected: traffic is not protected. Try again: vpn reconnect${NC}" >&2 ;;
+        *) echo -e "${BOLD_RED}Not reconnected. Is traffic protected? Check with: vpn status${NC}" >&2 ;;
+    esac
+}
+
 show_banner() {
     print_title "VPN Manager v1.0.0 - Artix/Arch Linux"
     echo
@@ -117,7 +138,7 @@ show_help() {
     echo -e "${GREEN}${BOLD}Connection Commands:${NC}"
     echo "  connect [country]    - Connect to the fastest server (optional country code)"
     echo "  disconnect          - Disconnect from VPN"
-    echo "  reconnect           - Reconnect to current VPN server"
+    echo "  reconnect [country] - Disconnect, then connect to the fastest server"
     echo "  status              - Show VPN connection status"
     echo
     echo -e "${GREEN}${BOLD}Server Selection:${NC}"
@@ -221,8 +242,15 @@ case "${1:-}" in
         fi
         ;;
     "reconnect" | "r")
-        stop_tunnel_watch
-        if [[ -x "$VPN_MANAGER" ]]; then
+        if [[ -x "$VPN_MANAGER" && -x "$VPN_CONNECTOR" ]]; then
+            # With nothing to connect to, the VPN that runs stays (#476)
+            if ! "$VPN_CONNECTOR" reconnect-check "${2:-}"; then
+                if tunnel_is_up; then
+                    echo "The current VPN connection was not stopped. To stop it: vpn disconnect" >&2
+                fi
+                exit 1
+            fi
+            stop_tunnel_watch
             "$VPN_MANAGER" stop
             # Stop returns once OpenVPN has exited; its tunnel goes with it.
             # Give a slow one up to 2 s
@@ -230,7 +258,17 @@ case "${1:-}" in
                 ip link show tun0 > /dev/null 2>&1 || break
                 sleep 0.1
             done
-            "$VPN_CONNECTOR" connect "${2:-}"
+            # Ctrl+C now leaves no VPN either: say so, then end by it
+            trap 'say_not_reconnected; trap - INT; kill -INT $$' INT
+            reconnect_rc=0
+            "$VPN_CONNECTOR" reconnect "${2:-}" || reconnect_rc=$?
+            if [[ $reconnect_rc -ne 0 ]]; then
+                say_not_reconnected
+                exit "$reconnect_rc"
+            fi
+            trap - INT
+        elif [[ -x "$VPN_MANAGER" ]]; then
+            component_missing "$VPN_CONNECTOR"
         else
             component_missing "$VPN_MANAGER"
         fi

@@ -188,7 +188,7 @@ check "the profile files are byte-identical afterwards" "" test "$sha_before" = 
 
 echo -e "${T_BLUE}Every consumer of the profile cache filters, marks, or is a named exception${T_NC}"
 consumers=$(awk '/^[a-z_]+\(\) \{$/ {fn=$1} /get_cached_profiles/ && !/^[[:space:]]*#/ && fn != "get_cached_profiles()" {print fn}' "$PROJECT_ROOT/src/vpn-connector" | sort -u | tr '\n' ' ')
-allowed="detect_secure_core_raw() find_profiles_raw() get_available_countries() interactive_profile_selection() list_profiles() "
+allowed="choosable_countries() detect_secure_core_raw() find_profiles_raw() interactive_profile_selection() list_profiles() "
 check "consumers: $consumers" "a new consumer must filter (via find_profiles_by_country / detect_secure_core_profiles), mark, or be listed here" \
     test "$consumers" = "$allowed"
 

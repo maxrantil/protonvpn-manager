@@ -1406,10 +1406,13 @@ FRONT="$WORK/front"
 mkdir -p "$FRONT/src" "$FRONT/bin"
 command cp -f "$PROJECT_ROOT"/src/* "$FRONT/src/"
 for prog in vpn-manager vpn-connector; do
-    printf '#!/bin/bash\necho "%s $*" >> "%s/calls"\nexit 0\n' "$prog" "$FRONT" > "$FRONT/src/$prog"
+    printf '#!/bin/bash\necho "%s $*" >> "%s/calls"\n[[ ! -e "%s/int_$1" ]] || { kill -INT "$PPID"; kill -INT $$; }\n[[ ! -e "%s/fails_$1" ]] || exit 3\nexit 0\n' "$prog" "$FRONT" "$FRONT" "$FRONT" > "$FRONT/src/$prog"
 done
+printf '#!/bin/bash\nexit "$(cat "%s/kill_switch" 2> /dev/null || echo 1)"\n' "$FRONT" > "$FRONT/src/vpn-kill-switch"
 printf '#!/bin/bash\necho "sudo $*" >> "%s/calls"\n[[ $1 == -n && -e %s/sudo_n_fails ]] && exit 1\nexit 0\n' "$FRONT" "$FRONT" > "$FRONT/bin/sudo"
 printf '#!/bin/bash\nexit 0\n' > "$FRONT/bin/sleep"
+# No tunnel, whatever this machine has, unless a test says so
+printf '#!/bin/bash\n[[ -e "%s/tunnel_$3" ]]\n' "$FRONT" > "$FRONT/bin/ip"
 ln -s "$PROJECT_ROOT/tests/fakes/fake-stat-root" "$FRONT/bin/stat"
 mkdir -m 700 "$FRONT/lib"
 printf '#!/bin/bash\n' > "$FRONT/lib/vpn-tunnel-watch"
@@ -1423,13 +1426,58 @@ front_says() {
         "$BASH" "$FRONT/src/vpn" "$@" < /dev/null > "$FRONT/out" 2>&1
     cat "$FRONT/calls" 2> /dev/null
 }
-for cmd in connect disconnect reconnect best fast secure "custom /x.ovpn" kill cleanup emergency-reset; do
+for cmd in connect disconnect best fast secure "custom /x.ovpn" kill cleanup emergency-reset; do
     read -ra args <<< "$cmd"
     out=$(front_says "${args[@]}")
     first=$(head -1 <<< "$out")
     check "vpn $cmd stops the watcher before it runs vpn-manager or vpn-connector" "$(tr '\n' '|' <<< "$out")" \
         bash -c '[[ $0 == "sudo -n $1 stop" && $(wc -l <<< "$2") -ge 2 ]]' "$first" "$FRONT/lib/vpn-tunnel-watch" "$out"
 done
+
+# vpn reconnect asks first whether there is anything to connect to (#476)
+want="vpn-connector reconnect-check se|sudo -n $FRONT/lib/vpn-tunnel-watch stop|vpn-manager stop|vpn-connector reconnect se|"
+out=$(front_says reconnect se | tr '\n' '|')
+check "vpn reconnect: the check, the watcher, the VPN, then the connect, each with the country" "$out" test "$out" = "$want"
+touch "$FRONT/fails_reconnect-check"
+out=$(front_says reconnect | tr '\n' '|')
+check "nothing to connect to: the watcher and the VPN stay" "$out" test "$out" = "vpn-connector reconnect-check |"
+touch "$FRONT/tunnel_tun0"
+front_says reconnect > /dev/null
+check "... and it says that the VPN was not stopped" "$(cat "$FRONT/out")" grep -q "was not stopped.*vpn disconnect" "$FRONT/out"
+rm -f "$FRONT/fails_reconnect-check" "$FRONT/tunnel_tun0"
+touch "$FRONT/fails_reconnect"
+for row in "0:blocked by the kill switch" "1:traffic is not protected" "2:vpn status"; do
+    echo "${row%%:*}" > "$FRONT/kill_switch"
+    front_says reconnect > /dev/null
+    check "a failed reconnect, kill switch ${row%%:*}: ${row#*:}" "$(cat "$FRONT/out")" \
+        bash -c '[[ $(tail -1 "$0") == *"$1"* ]]' "$FRONT/out" "${row#*:}"
+done
+for args in "--accessible reconnect" "reconnect"; do
+    read -ra words <<< "$args"
+    rc=0
+    env -i PATH="$FRONT/bin:/usr/bin:/bin" HOME="$FRONT/home" NO_COLOR=1 VPN_TUNNEL_WATCH="$FRONT/lib/vpn-tunnel-watch" \
+        VPN_TUNNEL_WATCH_PID="$FRONT/pid" "$BASH" "$FRONT/src/vpn" "${words[@]}" < /dev/null > "$FRONT/out" 2>&1 || rc=$?
+    check "a failed 'vpn $args' keeps the exit status and is plain text" "rc=$rc $(cat -v "$FRONT/out")" \
+        bash -c '[[ $0 == 3 ]] && ! grep -q $'"'\\033'"' "$1"' "$rc" "$FRONT/out"
+done
+for link in tun0 wgproton0; do
+    touch "$FRONT/tunnel_$link"
+    front_says reconnect > /dev/null
+    check "a failed reconnect with $link up never says traffic is unprotected" "$(cat "$FRONT/out")" \
+        bash -c '[[ $(tail -1 "$0") == *"tunnel is up"*"vpn status"* ]] && ! grep -q "not protected" "$0"' "$FRONT/out"
+    rm -f "$FRONT/tunnel_$link"
+done
+rm -f "$FRONT/fails_reconnect"
+touch "$FRONT/int_reconnect"
+echo 1 > "$FRONT/kill_switch"
+front_says reconnect > /dev/null
+check "Ctrl+C during the reconnect: still says traffic is not protected" "$(cat "$FRONT/out")" \
+    grep -q "traffic is not protected" "$FRONT/out"
+rc=0
+env -i PATH="$FRONT/bin:/usr/bin:/bin" HOME="$FRONT/home" VPN_TUNNEL_WATCH="$FRONT/lib/vpn-tunnel-watch" \
+    VPN_TUNNEL_WATCH_PID="$FRONT/pid" "$BASH" "$FRONT/src/vpn" reconnect < /dev/null > /dev/null 2>&1 || rc=$?
+check "... and it ends by the interrupt" "rc=$rc" test "$rc" -eq 130
+rm -f "$FRONT/int_reconnect" "$FRONT/kill_switch"
 out=$(front_says config dead-peer-recovery status)
 check "vpn config passes its arguments to vpn-manager config, and leaves the watcher alone" "$(tr '\n' '|' <<< "$out")" \
     test "$out" = "vpn-manager config dead-peer-recovery status"
