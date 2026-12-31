@@ -4,7 +4,7 @@
 # shellcheck shell=bash disable=SC2034,SC2154  # makepkg reads the variables and sets srcdir and pkgdir
 
 pkgname=protonvpn-manager
-pkgver=1.1.0
+pkgver=1.1.1
 pkgrel=1
 pkgdesc="Command-line manager for ProtonVPN connections, without systemd"
 arch=('any')
@@ -36,7 +36,7 @@ optdepends=(
 )
 install=protonvpn-manager.install
 source=("$url/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz")
-sha256sums=('8c8616bb2965a4d14259017659662f5f0d09f10dc1a721a037c1afcb376b9502')
+sha256sums=('90f0c745b3b4c00e23c599ef0d8cd8c76609aae123d29efd24f9d786c484d985')
 
 package() {
     "$srcdir/$pkgname-$pkgver/packaging/build-tree.sh" "$srcdir/$pkgname-$pkgver" "$pkgdir"
