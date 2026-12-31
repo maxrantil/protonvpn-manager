@@ -3,7 +3,7 @@
 **Date**: 2026-12-31
 **Issues in it**: #469, #471
 **Branch**: chore/release-1.1.2
-**PR**: from this branch; merge it after the live check only
+**PR**: #473, from this branch; the live check passed
 
 ## Completed Work
 
@@ -16,23 +16,30 @@
 ## Current Project State
 
 **Tests**: no code changes here; `scripts/release-notes.sh 1.1.2` accepts the
-notes. #469 and #471 are not tried with a real connection yet.
+notes.
+
+**Live check**: passed on 2026-12-31 with the test build. Doctor Hubert
+connected to se-45 with OpenVPN and turned the kill switch on. "Connecting to
+OpenVPN profile" was on the screen, `connection_established` had only the
+profile's name, and the status was CONNECTED.
+
+**Not run live**: `vpn secure` (#469), and names with control characters
+(#471). The tests cover both.
 
 ## Next Session Priorities
 
-1. Doctor Hubert installs the test build and connects once with OpenVPN.
-2. With their word: merge this PR, tag `v1.1.2`, check the release, then a PR
-   with `packaging/aur` set to 1.1.2.
-3. #167: the AUR upload, when the AUR takes new accounts again.
+1. Merge this PR, tag `v1.1.2` (Doctor Hubert approved it), check the release,
+   then a PR with `packaging/aur` set to 1.1.2.
+2. #167: the AUR upload, when the AUR takes new accounts again.
 
 ## Startup Prompt for Next Session
 
 Read CLAUDE.md to understand our workflow, then continue Doctor Hubert's queue
 in SESSION_HANDOVER.md, from the first item not done.
 
-**Immediate priority**: the live check, then v1.1.2 with Doctor Hubert's word
-**Context**: the release PR is open; the test build is 1.1.1-1.1
+**Immediate priority**: tag v1.1.2 if it isn't yet, then `packaging/aur`
+**Context**: the live check passed; publishing v1.1.2 is approved
 **Reference docs**: SESSION_HANDOVER.md, docs/RELEASE_PROCESS.md
-**Ready state**: no live connects and no tag without asking
+**Ready state**: no live connects and no other tag without asking
 
-**Expected scope**: the live check and the release
+**Expected scope**: the release and the package files
