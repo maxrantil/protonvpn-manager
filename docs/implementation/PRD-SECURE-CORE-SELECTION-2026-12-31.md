@@ -2,7 +2,7 @@
 
 **Document Version**: 0.2 (revised after agent review)
 **Date**: 2026-12-31
-**Status**: Draft, waiting for Doctor Hubert's approval
+**Status**: Approved 2026-12-31 by Doctor Hubert (v0.2), with the recommended answers to Q1 to Q3
 **Related Issue**: #476 (related: #469, #297, #191)
 
 ---
@@ -144,7 +144,7 @@ error, quarantine, and advice that leads out of Secure Core.
 
 ## 9. Approval
 
-- [ ] Doctor Hubert: requirements R1 to R10
-- [ ] Doctor Hubert: Q1 to Q3
+- [x] Doctor Hubert: requirements R1 to R10
+- [x] Doctor Hubert: Q1 to Q3
 
 A PDR follows after approval.
